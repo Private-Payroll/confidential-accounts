@@ -49,10 +49,5 @@ _to_delete/
 # project. Their reports live in logs/, which is ignored above.
 *.command
 
-# Vendored proving-key material (`npm run vendor-keys`), re-downloadable and checked against pins.
-# The manifest of SHA-256 pins is committed.
-src/app/public/keys/*
-!src/app/public/keys/manifest.json
-
 # Working notes about how a change was made, never part of the software.
 docs/HANDOFF-*.md

@@ -1,11 +1,9 @@
 /** Where an act's calls go is the company's choice of service, read from its own record, and the wallet falls back on its own, saying so in one line. */
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
 import { readActEnded } from 'midnight-identity/profile/act-channel';
 import type { ActEnded, CalledOver, StepAt } from 'midnight-identity/profile/channel';
 import type { ActIntentName, ActRequest } from 'midnight-identity/profile/request';
-import { of } from 'rxjs';
 import { type Hex, newSigningKeypair, unwrapKey } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
@@ -40,7 +38,7 @@ import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
+import { ownWalletOverAFacade, type WalletInATest } from '../chain/own-wallet-over-a-facade.test-support.js';
 import {
   aCompanyOfOneSeat,
   anActingChannel,
@@ -159,34 +157,27 @@ const ledger = async () => ({
   }
 });
 /* The person's wallet: no DUST of its own to pay with, and every call it sends logged. */
-const aChain = (log: unknown[]) => ({
-  ownWallet: () => ({
-    ledger,
-    signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
-    facade: async () =>
-      facadeOf({
-        dust: {
-          state: {
-            subscribe: (w: { next: (s: unknown) => void }) => {
-              w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => undefined };
-            }
-          }
-        },
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        adoptTransaction: finishedFrom,
-        estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
-        balanceFinalizedTransaction: async () => {
-          throw new Error('no fee is paid from this wallet');
-        },
-        signRecipe: async (r: unknown) => r,
-        finalizeRecipe: async (r: unknown) => r,
-        submitTransaction: async () => {
-          log.push('sent to the chain');
-        },
-        revert: async () => undefined
-      })
-  }),
+const aChain = (log: unknown[], over: Parameters<typeof facadeOf>[0] = {}) => ({
+  ownWallet: () =>
+    ownWalletOverAFacade({
+      ledger,
+      signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
+      facade: async () =>
+        facadeOf({
+          adoptTransaction: finishedFrom,
+          estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
+          balanceFinalizedTransaction: async () => {
+            throw new Error('no fee is paid from this wallet');
+          },
+          signRecipe: async (r: unknown) => r,
+          finalizeRecipe: async (r: unknown) => r,
+          submitTransaction: async () => {
+            log.push('sent to the chain');
+          },
+          revert: async () => undefined,
+          ...over
+        })
+    }),
   ownServiceSend: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     log.push({ url: input instanceof Request ? input.url : String(input), init: init ?? {} });
     return new Response('{}', { status: 200 });
@@ -336,7 +327,7 @@ describe('A SIGNER SEATED AFTER THE CHOICE WAS FILED, WITH NOBODY FILING IT AGAI
       )
     );
     const log: unknown[] = [];
-    const over = handOverFor(anAct({}), aChain(log), service, Date.now, sponsorship(log));
+    const over = handOverFor(anAct({}), aChain(log), service, sponsorship(log));
     /* RED WHEN: an unread choice sends a call through our service, or stops it, when the chain can take it. */
     expect(over.path).toBe('chain');
     expect(await handing(over)).toEqual({ refused: null, nothingWasSent: undefined });
@@ -603,7 +594,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     const service = { unread: "the company's records name version 2 of it and the service did not give it" };
     /* RED WHEN: a choice that could not be read stops the call, or sends it through our service. */
     const got = await handing(
-      handOverFor(anAct({}, 'approve-proposal', shown), aChain(log), service, Date.now, sponsorship(log))
+      handOverFor(anAct({}, 'approve-proposal', shown), aChain(log), service, sponsorship(log))
     );
     expect(got).toEqual({ refused: null, nothingWasSent: undefined });
     expect(log).toEqual(['sponsored', 'sent to the chain']);
@@ -616,7 +607,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     const shown: unknown[] = [];
     /* RED WHEN: a company that chose no service has a call relayed by one, or refused. */
     const got = await handing(
-      handOverFor(anAct({}, 'approve-proposal', shown), aChain(log), { choice: NONE }, Date.now, sponsorship(log))
+      handOverFor(anAct({}, 'approve-proposal', shown), aChain(log), { choice: NONE }, sponsorship(log))
     );
     expect(got).toEqual({ refused: null, nothingWasSent: undefined });
     expect(log).toEqual(['sponsored', 'sent to the chain']);
@@ -629,13 +620,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     /* RED WHEN: a company that chose our service has its call sent by it, or not sent by the person's own wallet. */
     expect(
       await handing(
-        handOverFor(
-          anAct({}, 'approve-proposal', shown),
-          aChain(log),
-          { choice: OUR_SERVICE },
-          Date.now,
-          sponsorship(log)
-        )
+        handOverFor(anAct({}, 'approve-proposal', shown), aChain(log), { choice: OUR_SERVICE }, sponsorship(log))
       )
     ).toEqual({ refused: null, nothingWasSent: undefined });
     expect(log).toEqual(['sponsored', 'sent to the chain']);
@@ -645,24 +630,12 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
   it("the sponsorship unable to pay, the person's wallet sends and pays, said in one line", async () => {
     const log: unknown[] = [];
     const shown: unknown[] = [];
-    const chain = aChain(log);
-    const paying = {
-      ...chain,
-      ownWallet: () => {
-        const own = chain.ownWallet();
-        return {
-          ...own,
-          facade: async () =>
-            facadeOf({
-              ...(await own.facade()),
-              balanceFinalizedTransaction: async (call: Finished) => {
-                log.push('own DUST');
-                return { originalTransaction: call, balancingTransaction: theFeeFor(call) };
-              }
-            })
-        };
+    const paying = aChain(log, {
+      balanceFinalizedTransaction: async (call: Finished) => {
+        log.push('own DUST');
+        return { originalTransaction: call, balancingTransaction: theFeeFor(call) };
       }
-    };
+    });
     const down = async () => {
       log.push('sponsorship down');
       throw Object.assign(new Error('the fee payer did not pay this fee'), {
@@ -671,7 +644,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
         nothingWasSent: true
       });
     };
-    const over = handOverFor(anAct({}, 'approve-proposal', shown), paying, { choice: OUR_SERVICE }, Date.now, down);
+    const over = handOverFor(anAct({}, 'approve-proposal', shown), paying, { choice: OUR_SERVICE }, down);
     /* RED WHEN: a payer that refuses stops a call the person's wallet can pay for, or the window says it in more than one line. */
     expect(await handing(over)).toEqual({ refused: null, nothingWasSent: undefined });
     expect(log).toEqual(['sponsorship down', 'own DUST', 'sent to the chain']);
@@ -693,10 +666,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
         })
     };
     const handed = { over: false };
-    const over = handOverMarked(
-      handOverFor(act, aChain(log), { choice: OUR_SERVICE }, Date.now, sponsorship(log)),
-      handed
-    );
+    const over = handOverMarked(handOverFor(act, aChain(log), { choice: OUR_SERVICE }, sponsorship(log)), handed);
     /* RED WHEN: a call proved for the signers as they were is paid for after one joined or left, and the chain refuses it. */
     expect(await handing(over)).toEqual({ refused: 'a signer joined', nothingWasSent: true });
     expect(log).toEqual(['the company read again']);
@@ -705,7 +675,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
 
   it('its own: the call with only its fee added goes to the address the company chose, and nothing else is handed to it', async () => {
     const log: (string | { url: string; init: RequestInit })[] = [];
-    const over = handOverFor(anAct({}), aChain(log), { choice: OWN }, Date.now, sponsorship(log));
+    const over = handOverFor(anAct({}), aChain(log), { choice: OWN }, sponsorship(log));
     /* RED WHEN: the window cannot say where the call goes. */
     expect(over).toMatchObject({ path: 'company-service', at: 'https://relay.example.com' });
     let keptBefore: number | null = null;
@@ -739,7 +709,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
 
   it("its own: a call that is not the step's is refused before anything is paid or reaches that address", async () => {
     const log: unknown[] = [];
-    const over = handOverFor(anAct({}), aChain(log), { choice: OWN }, Date.now, sponsorship(log));
+    const over = handOverFor(anAct({}), aChain(log), { choice: OWN }, sponsorship(log));
     const handed = { over: false };
     const e = await handOverMarked(over, handed).toChain!(b64({ circuit: 'cancel', to: ACCOUNT }), APPROVE).then(
       () => null,
@@ -758,7 +728,6 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
         anAct({}),
         aChain(log),
         { choice: { service: 'own', at: 'http://relay.example.com' } },
-        Date.now,
         sponsorship(log)
       )
     );
@@ -797,7 +766,7 @@ describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE O
   const sendsStraight = (log: unknown[], next: () => Promise<void>): ActionStep => ({
     title: { key: 'x' },
     run: async (c: StepContext) => {
-      const over = handOverFor(c, aChain(log), { choice: NONE }, Date.now, sponsorship(log));
+      const over = handOverFor(c, aChain(log), { choice: NONE }, sponsorship(log));
       try {
         await handedOver(over, {
           tx: b64({ circuit: 'approve', to: ACCOUNT }),
@@ -916,14 +885,7 @@ describe('A COMPANY THAT CHANGED AFTER THE STEP BEGAN STOPS ITS CALL BEFORE ANYB
         });
         await view.current().holders();
         between(seats);
-        const over = handOverFor(
-          c,
-          aChain(log),
-          { choice: way.choice },
-          Date.now,
-          sponsorship(log),
-          way.ownWalletChosen
-        );
+        const over = handOverFor(c, aChain(log), { choice: way.choice }, sponsorship(log), way.ownWalletChosen);
         await handedOver(over, {
           tx: b64({ circuit: 'approve', to: ACCOUNT }),
           call: APPROVE,

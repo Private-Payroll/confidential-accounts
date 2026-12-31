@@ -16,19 +16,28 @@ export type ChainAnswer =
       readonly segments?: readonly ChainSegment[] | undefined;
     };
 
+export interface ChainBlock {
+  readonly height: number;
+  /** The block's own time, epoch ms. */
+  readonly time: number;
+}
+
 /** The chain as a send reads it beside its submission. */
 export interface ChainReader {
   readonly status: (identifier: string) => Promise<ChainAnswer>;
-  /** The newest block's own time, epoch ms, or null when the indexer names no block. */
-  readonly newestBlockTime: () => Promise<number | null>;
+  /** The newest block, or null when the indexer names none. */
+  readonly newestBlock: () => Promise<ChainBlock | null>;
 }
 
 const KNOWN_STATUSES: readonly string[] = ['SUCCESS', 'FAILURE', 'PARTIAL_SUCCESS'];
 
+/** One transaction can be listed more than once: what a block applied counts before what failed. */
+const APPLIED_FIRST: readonly string[] = ['SUCCESS', 'PARTIAL_SUCCESS'];
+
 /** Whether an answer is one this wallet may act on: the indexer's type says it may one day answer another. */
 export const isKnownStatus = (status: string): boolean => KNOWN_STATUSES.includes(status);
 
-/** The indexer's answer, with the result of each part kept. */
+/** The indexer's answer, with the result of each part kept. What it shows with no result to read is there all the same. */
 export function answerFromTransactions(
   transactions: readonly {
     readonly __typename?: string;
@@ -38,39 +47,37 @@ export function answerFromTransactions(
     };
   }[]
 ): ChainAnswer {
-  for (const tx of transactions) {
-    if (tx.__typename === 'RegularTransaction' && tx.transactionResult) {
-      const segments = tx.transactionResult.segments ?? undefined;
-      return {
-        found: true,
-        status: tx.transactionResult.status,
-        segments: segments?.map((seg) => ({ id: seg.id, success: seg.success }))
-      };
-    }
-  }
-  return { found: false };
+  const results = transactions.flatMap(({ __typename, transactionResult }) =>
+    __typename === 'RegularTransaction' && transactionResult ? [transactionResult] : []
+  );
+  const applied = APPLIED_FIRST.map((status) => results.find((one) => one.status === status));
+  /* A failure is final, so it is read only where nothing else is listed. */
+  const result = [...applied, results.find(({ status }) => status !== 'FAILURE'), results[0]].find(Boolean);
+  if (result === undefined) return transactions.length === 0 ? { found: false } : { found: true, status: '' };
+  const { status, segments } = result;
+  return { found: true, status, segments: segments?.map(({ id, success }) => ({ id, success })) };
 }
 
 /**
  * One transaction asked about under each of its identifiers until one is found.
  *
- * @returns What was found; `found: false` when the indexer answered and held none; null when it answered nothing.
+ * @returns What was found; `found: false` when every ask was answered and none held it; null when any gave no answer.
  */
 export async function answerFor(
   identifiers: readonly string[],
   status: ChainReader['status']
 ): Promise<ChainAnswer | null> {
-  let answer: ChainAnswer | null = null;
+  let isAnswered = identifiers.length > 0;
   for (const identifier of identifiers) {
     try {
       const said = await status(identifier);
       if (said.found) return said;
-      answer = said;
     } catch {
       /* Silence says nothing of the chain, so it is never read as "not found". */
+      isAnswered = false;
     }
   }
-  return answer;
+  return isAnswered ? { found: false } : null;
 }
 
 /** Where a transaction's own part stands; `unread` when the chain gave no answer this wallet can act on. */
@@ -81,7 +88,7 @@ export type OwnPart = 'landed' | 'failed' | 'not-yet' | 'unread';
  * transaction's status decides only when every part shares it.
  *
  * @param answer What the chain said, or null when it said nothing.
- * @param own The numbers of the parts that are this wallet's; absent when every part is.
+ * @param own The numbers of the parts that are this wallet's; absent when they are not known.
  */
 export function ownPartOf(answer: ChainAnswer | null, own?: readonly number[]): OwnPart {
   if (answer === null) return 'unread';
@@ -89,13 +96,16 @@ export function ownPartOf(answer: ChainAnswer | null, own?: readonly number[]): 
   if (answer.status === 'SUCCESS') return 'landed';
   if (answer.status === 'FAILURE') return 'failed';
   if (!isKnownStatus(answer.status)) return 'unread';
-  if (own === undefined) return 'failed';
+  if (own === undefined) return 'unread';
+  /* A transaction applied in part has applied the part that always runs. */
+  if (own.length > 0 && own.every((id) => id === 0)) return 'landed';
   if (answer.segments === undefined) return 'unread';
   const results = own
     .filter((id) => id !== 0)
     .map((id) => answer.segments?.find((segment) => segment.id === id)?.success);
   if (results.every((success) => success === true)) return 'landed';
-  return results.every((success) => success === false) ? 'failed' : 'unread';
+  const isAllRefused = !own.includes(0) && results.every((success) => success === false);
+  return isAllRefused ? 'failed' : 'unread';
 }
 
 /** How long the indexer is waited for to show a transaction the node says is final. */

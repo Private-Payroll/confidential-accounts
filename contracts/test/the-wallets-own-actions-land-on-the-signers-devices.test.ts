@@ -36,7 +36,7 @@ import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { attestedIn, deviceSignerFrom, directoryJudge, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import { vaultsReadInTheView } from 'vaults-web-shared/vaults-read-in-the-view.js';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { theMembersScope } from '../../src/testing/scopes-through-their-checks.js';
 import * as accountModule from '../managed/contract/index.js';
@@ -64,6 +64,18 @@ describe.skipIf(!KEYS_ON_DISK)(
   "ONE RUN, RAISED, APPROVED, CHARGED AND PAID ON THE SIGNERS' DEVICES [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]",
   () => {
     const w = aRunOnTheSignersDevices();
+
+    /* The wallet's own address, which serves every proving key: a payment is charged only once they are seen there. */
+    beforeAll(() => {
+      const { fetch } = globalThis;
+      vi.stubGlobal('location', { origin: 'http://wallet.test' });
+      vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+        String(input).startsWith('http://wallet.test/keys/') ? Promise.resolve(new Response()) : fetch(input, init)
+      );
+    });
+    afterAll(() => {
+      vi.unstubAllGlobals();
+    });
 
     /* The wallet's own reach into the company as the founding signer's wallet holds it: the chain, the service's routes and the builder. */
     const theWalletsReach = async (here: Awaited<ReturnType<typeof w.recordsHere>>, leaf: string) => {

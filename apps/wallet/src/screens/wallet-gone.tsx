@@ -5,8 +5,8 @@ import { Button, Section, useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { ErrorNote, Moon, StatusNote } from '../components/ui.js';
-import { ORIGIN } from '../config.js';
 import { FRAMING } from '../framing.js';
+import { ORIGIN } from '../page-origin.js';
 import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
 

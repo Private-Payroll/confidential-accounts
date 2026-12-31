@@ -38,9 +38,9 @@ import { accountOfCreation, type SavedCreation } from './keyring-blob.js';
 import { NotOnTheService, sessionIsLive } from './service-transport.js';
 import type { AccountPresenceOnTheWire } from './vault-worker-client.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
-import { doneWaiting, openTheWallet, putAway, walletsIndexerNamed } from './wallet-asks.js';
+import { putAway, walletsIndexerNamed } from './wallet-asks.js';
 import { walletInThisPage } from './wallet-frame.js';
-import { type Openable, WalletClosed } from './wallet-sign-in.js';
+import { type Openable, openWalletDialog, WalletClosed } from './wallet-sign-in.js';
 
 /** Whether `person` is the one signed in here now, read afresh each time because a sign-in can change under a step. */
 const signedInAs = (person: string): boolean => {
@@ -116,7 +116,7 @@ async function foundCompany(
   if (!sessionIsLive() || me === null) throw new Error('not signed in');
   /* The window opens in the press every time: the label is the wallet's to draw, even in a tab it already read for. */
   const startedBy = me.id;
-  const dialog = openTheWallet(view, walletOrigin);
+  const dialog = openWalletDialog(view, walletOrigin);
   try {
     const handedIn = await savedKeysForTheWallet();
     const signer = spec.signers[0]!;
@@ -152,8 +152,6 @@ async function foundCompany(
   } catch (e) {
     putAway(dialog);
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 
@@ -509,7 +507,7 @@ export async function finishCompanyInTheWallet(
     throw new NoCreationKeptHere('this browser keeps no creation for this company.');
   if (saved !== undefined) refuseWhenNotTheStarter(saved);
   const person = me.id;
-  const dialog = openTheWallet(view, walletOrigin);
+  const dialog = openWalletDialog(view, walletOrigin);
   const send = walletCallsOnPage(() => currentUser()?.id ?? null);
   try {
     const label = saved !== undefined ? saved.label : (await companyNamedFor(accountId)).label;
@@ -552,7 +550,6 @@ export async function finishCompanyInTheWallet(
     putAway(dialog);
     throw e;
   } finally {
-    doneWaiting();
     /* The finish gives the company its account on the chain: whatever this page read of the company before is stale, and whoever holds it is told. */
     readsAreStale({ company: accountId, why: STALE.actedInTheWallet, signedIn: true });
   }

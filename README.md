@@ -46,8 +46,7 @@ it. PostgreSQL refuses to run as root, so run the tests as an ordinary user. No 
 for them.
 
 On Linux, if Chromium does not start, `npx playwright install-deps chromium` installs the system
-libraries it needs. Setup records the keys it put in place in `apps/wallet/public/keys/manifest.json`;
-leave that change out of your commits.
+libraries it needs.
 
 Running the product against a chain is not covered by this page yet.
 

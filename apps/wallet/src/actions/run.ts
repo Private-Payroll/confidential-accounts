@@ -92,6 +92,8 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   let sentStraight = 0;
   /* Those of them that went through, so a later one refused is never told as if nothing had been paid. */
   let went = 0;
+  /* Whether the last of them was one the network can never take. */
+  let notTaken = false;
   let current = 1;
   let says: Words | null = null;
   /* The kind of refusal the step that refused named, if it named one. */
@@ -257,8 +259,16 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
           handed = true;
           handedOver += 1;
           sentStraight += 1;
+          notTaken = false;
           /* From here to its end the send waits on its fee and the network: said so by a step that says what it does. */
           if (seen.doing !== undefined) nowDoing('awaiting-network');
+        },
+        refusedForGood: () => {
+          if (!handed) return;
+          handed = false;
+          handedOver -= 1;
+          sentStraight -= 1;
+          notTaken = true;
         }
       });
       if (handed) went += 1;
@@ -376,6 +386,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       more: end.ended === 'done' ? shownAtTheEnd.slice(1) : shownAtTheEnd.filter(({ key }) => key === MARK_UNREAD),
       abandoned: !stepSettled,
       ...(end.ended === 'done' ? {} : mayLandYet.held),
+      ...(end.ended !== 'done' && notTaken && { notTaken }),
       listed: listedOnceOver(definition, request, where(), end)
     });
     let sent: ActEnded = mustBeRead(asItEnded(answer)) ? Object.freeze({ ...answer, stays: true as const }) : answer;

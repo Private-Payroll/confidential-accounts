@@ -32,7 +32,7 @@ import {
 import { PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
 import { StepOvertaken } from 'vaults-web-shared/vault-step-out-refused.js';
 
-import { walletHoldsTheMergeKey } from '../chain/key-material.js';
+import { saysAKeyFailed } from '../lib/failure-text.js';
 import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, paidAmongFor, pureCircuits } from './company-records-in-the-wallet.js';
 import {
@@ -52,12 +52,6 @@ import { payrollKind, type RaiseRunReach } from './raise-run.js';
 import { ActionStopped } from './run.js';
 import { runShownLines, runShownOf } from './run-shown.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-
-/** What paying a run is done with: what raising one is, and whether this wallet can prove a merge of the vault's notes. */
-export type PayRunReach = RaiseRunReach & {
-  /** Whether this wallet holds the key a merge is proved with; read from its own pinned keys unless given. */
-  readonly mergesProvedHere?: () => Promise<boolean>;
-};
 
 const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
   key: `act.pay-run.why.${key}`,
@@ -85,12 +79,12 @@ interface Paying {
 }
 
 /**
- * How many people the leg pays, and who it has paid, as what it did says: a payment found only by what it left counts
- * as sent, and one that may still be landing (`unseen`) is counted apart, never as owed.
+ * How many people the run has paid, those paid before this press among them, and how many it still owes: a payment found
+ * only by what it left counts as sent, and one that may still be landing (`unseen`) is counted apart, never as owed.
  */
 const countedOf = (done: LegPaid, payees: number, unseen = 0) => {
-  const sent = done.paid.length + done.sentNotNamed.length;
-  return { paid: sent, unseen, owed: Math.max(0, payees - done.alreadyPaid.length - sent - unseen) };
+  const paid = done.alreadyPaid.length + done.paid.length + done.sentNotNamed.length;
+  return { paid, unseen, owed: Math.max(0, payees - paid - unseen) };
 };
 
 /** A stop after a payment was handed over that may still land: it is waited for and looked at again, never paid again at once. */
@@ -100,10 +94,11 @@ const mayStillLand = (e: unknown): boolean =>
   e instanceof PaymentStillInFlight ||
   e instanceof PaymentLandedUnrecorded;
 
-/**
- * Why a stop before any step was sent stopped, in the words of the step that stopped it; a stop after a step was sent
- * is a `LegStopped`, told with how many were paid.
- */
+/** Whether something was handed over that nobody has said was refused. A step refused by the chain or overtaken is over. */
+const mayBeSent = (e: unknown, handed: Handed): boolean =>
+  handed.over && !nothingWasSentBy(e) && !(e instanceof PaymentRefusedOnChain || e instanceof StepOvertaken);
+
+/** Why a run that has paid nobody stopped, in the words of the step that stopped it: any other is a `LegStopped`. */
 const refusalOf = (e: unknown, handed: Handed): Words => {
   if (e instanceof LegNotPayable) return why('not-payable', { says: said(e) });
   if (e instanceof NotProvedHere) return why('not-proved', { says: said(e) });
@@ -114,9 +109,7 @@ const refusalOf = (e: unknown, handed: Handed): Words => {
   if (e instanceof PaymentLandedUnrecorded) return why('payment-not-recorded', { says: said(e) });
   if (e instanceof PaymentStillInFlight) return why('payment-on-its-way', { says: said(e) });
   if (e instanceof PaymentNotAsBuilt) return why('payment-not-as-built', { says: said(e) });
-  /* Over, whatever was handed over: the chain refused it, or another step spent its note first. */
-  if (e instanceof PaymentRefusedOnChain || e instanceof StepOvertaken) return why('not-paid', { says: said(e) });
-  return why(!handed.over || nothingWasSentBy(e) ? 'not-paid' : 'may-be-sent', { says: said(e) });
+  return why(mayBeSent(e, handed) ? 'may-be-sent' : 'not-paid', { says: said(e) });
 };
 
 /** Says the run is paid and nothing was sent now. */
@@ -127,7 +120,7 @@ const toldAsPaid = (ctx: StepContext): StepEnd => {
 };
 
 /** Opens the run's proposal through the payroll kind, and reads from the chain whether it may be paid now. */
-function checkStep(reach: PayRunReach, read: ReadCompany, intent: ActIntent, here: Paying): ActionStep {
+function checkStep(reach: RaiseRunReach, read: ReadCompany, intent: ActIntent, here: Paying): ActionStep {
   const kind = payrollKind(reach);
   return {
     title: { key: 'act.pay-run.step.check' },
@@ -164,26 +157,23 @@ function checkStep(reach: PayRunReach, read: ReadCompany, intent: ActIntent, her
   };
 }
 
-/** Tells the page how far a leg stopped part way got, and the refusal saying so. */
-function stoppedPartWay(ctx: StepContext, e: LegStopped): StepRefused {
-  const landing = mayStillLand(e.cause);
+/** Tells the page how far a leg stopped part way got, and the refusal saying so, for `cause`. */
+function stoppedPartWay(ctx: StepContext, e: LegStopped, handed: Handed, cause = e.cause): StepRefused {
+  /* Once a step of this press was seen sent, what was handed over says nothing of the one that stopped. */
+  const landing = mayStillLand(cause) || (e.done.steps.length === 0 && mayBeSent(cause, handed));
   const counted = countedOf(e.done, e.done.payees, landing ? 1 : 0);
   ctx.tell({
     state: PAY_RUN_STATE.partlyPaid,
     ...counted,
     charge: e.done.steps.some((s) => s.kind === 'charge') ? PAY_RUN_CHARGE.charged : PAY_RUN_CHARGE.none
   });
-  return new StepRefused(
-    why(landing ? 'stopped-unseen' : 'stopped', {
-      paid: counted.paid,
-      payees: e.done.payees,
-      says: said(e.cause)
-    })
-  );
+  const says = said(cause);
+  const stop = landing ? 'stopped-unseen' : saysAKeyFailed(says) ? 'stopped-no-key' : 'stopped';
+  return new StepRefused(why(stop, { paid: counted.paid, payees: e.done.payees, says }));
 }
 
 /** Pays the leg, or the retry, the proposal raised, through the one payment path. */
-function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionStep {
+function payStep(reach: RaiseRunReach, read: ReadCompany, here: Paying): ActionStep {
   return {
     title: { key: 'act.pay-run.step.pay' },
     run: async (ctx) => {
@@ -229,8 +219,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
         }
         const pay = payDoorsFor(ctx, r, reach, handed);
         const doors: LegDoors = {
-          ...pay,
-          mergesProvedHere: reach.mergesProvedHere ?? (() => walletHoldsTheMergeKey())
+          ...pay
         };
         const done = await payAnApprovedLeg(
           doors,
@@ -253,9 +242,10 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
           charge: done.steps.some((s) => s.kind === 'charge') ? PAY_RUN_CHARGE.charged : PAY_RUN_CHARGE.none
         });
         return counted.owed === 0 ? 'done' : 'not-finished';
-      } catch (e) {
+      } catch (thrown) {
+        if (thrown instanceof LegStopped && thrown.done.steps.length > 0) throw stoppedPartWay(ctx, thrown, handed);
+        const e = thrown instanceof LegStopped ? thrown.cause : thrown;
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-        if (e instanceof LegStopped) throw stoppedPartWay(ctx, e);
         if (!handed.over && notEnoughApprovalsYet(e)) {
           ctx.tell({ state: PAY_RUN_STATE.awaitingApprovals });
           return 'needs-approvals';
@@ -266,6 +256,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
             ? await paidMeanwhile(ctx, r, reach, { proposal: here.round.chainId, vault })
             : null;
         if (since === 'paid') return toldAsPaid(ctx);
+        if (thrown instanceof LegStopped) throw stoppedPartWay(ctx, thrown, handed, since ?? e);
         throw new StepRefused(refusalOf(since ?? e, handed));
       }
     }
@@ -273,7 +264,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
 }
 
 /** The `pay-run` action: one window, one passkey, for an approved run's leg or retry. */
-export function payRunAction(reach: PayRunReach): ActionDefinition {
+export function payRunAction(reach: RaiseRunReach): ActionDefinition {
   const registry = reach.assets ?? theAssets;
   return Object.freeze({
     headline: 'act.pay-run.headline',
@@ -287,12 +278,7 @@ export function payRunAction(reach: PayRunReach): ActionDefinition {
       ...provedOnShown(intent),
       { key: 'act.pay-run.shown.matched', from: 'action' as const },
       { key: 'act.pay-run.shown.pay', from: 'action' as const },
-      {
-        key: (await (reach.mergesProvedHere ?? (() => walletHoldsTheMergeKey()))())
-          ? 'act.pay-run.shown.merge'
-          : 'act.pay-run.shown.no-merge',
-        from: 'action' as const
-      },
+      { key: 'act.pay-run.shown.merge', from: 'action' as const },
       { key: 'act.pay-run.shown.again', from: 'action' as const },
       ...upkeepShown(),
       { key: 'act.pay-run.shown.nothing-else', from: 'action' as const }

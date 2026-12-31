@@ -2,11 +2,13 @@
  * A private deposit is made whole in the wallet, and nothing the page answers can make it lose track of one it built. The
  * shared deposit step is stood in, so each door the wallet hands it is tried.
  */
+import type { Identity } from 'midnight-identity';
 import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
 import { vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { createTranslator } from 'vaults-ui/i18n/provider';
 import { DepositLineNotEnded } from 'vaults-web-shared/deposit-line-ended.js';
 import { VaultSecretBeingChanged } from 'vaults-web-shared/deposit-on-device.js';
+import { type CallKept, refusedBeforeSending, refusedForItsProof } from 'vaults-web-shared/hand-over.js';
 import {
   DepositLandedNotYetRecorded,
   DepositNotAsBuilt,
@@ -20,9 +22,10 @@ import type * as VaultPrivateDeposit from 'vaults-web-shared/vault-private-depos
 import type { DepositDoors } from 'vaults-web-shared/vault-private-deposit.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OwnFeeNotPaid } from '../chain/paid-from-own-dust.js';
+import { OwnFeeNotPaid } from '../chain/fee-refused.js';
 import EN from '../locales/en.json' with { type: 'json' };
 import { type Held, StepRefused } from './definition.js';
+import { depositWalletFor } from './deposit-in-the-wallet.js';
 import {
   ACCOUNT,
   balance,
@@ -69,7 +72,7 @@ beforeEach(() => {
   t.named = { state: 'named', name: 'Payroll' };
 });
 /** The wallet its person's account pays from, unread by these doors. */
-const walletOf = (doors: ReturnType<typeof balance>) => ({ doors, stop: async () => undefined });
+const walletOf = (payer: ReturnType<typeof balance>) => depositWalletFor(payer, standIn<Identity>({}), 0);
 const en: Record<string, string> = EN;
 
 /** One run of the deposit's own steps, as the runner would run them. */
@@ -172,6 +175,31 @@ describe('the window says exactly what the wallet does, no more', () => {
 
 describe('the deposit is paid only as the wallet built it, from its own account', () => {
   const ask = { company: LABEL, account: ACCOUNT, vault: VAULT, transaction: 'AAAA' };
+  it('gives its coins back when the network refuses its proof, though a payer held it, and for no other refusal then', async () => {
+    const givenBack = async (e: Error) => {
+      const used: boolean[] = [];
+      const wallet = walletOf(balance(builtTx(1n), []));
+      wallet.paid({ finished: 'AQID', end: (isUsed) => void used.push(isUsed) });
+      const { toChain } = wallet.watched({
+        path: 'chain',
+        toChain: async (_tx, _call, kept) => {
+          await kept?.feeAdded(null);
+          throw e;
+        }
+      });
+      const kept: CallKept = { heldBefore: false, feeAdded: async () => undefined, payerSaidNo: async () => undefined };
+      await expect(toChain!('AQID', { kind: 'deposit', contract: VAULT, circuit: 'deposit' }, kept)).rejects.toBe(e);
+      wallet.end();
+      return used;
+    };
+    /* RED WHEN: the coins of a deposit that can never land stay set aside. */
+    expect(await givenBack(refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid'))))).toEqual([
+      false
+    ]);
+    /* RED WHEN: coins a payer's copy may still spend are offered for another payment. */
+    expect(await givenBack(refusedBeforeSending(new Error('you chose not to pay')))).toEqual([true]);
+  });
+
   it('pays for the coin of the amount and token asked, into the vault asked, and nothing else', async () => {
     const { ctx } = ctxWith(NAME);
     const paid: string[] = [];

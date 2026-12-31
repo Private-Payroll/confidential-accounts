@@ -737,7 +737,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     const stopped = await setUp();
     const c = stopped.doors(landsWhenSent());
     c.builder.confirmPayment = async () => {
-      throw new Error('the part of this page that builds vault transactions stopped');
+      throw new Error("the part of this page that works with the company's vaults stopped");
     };
     const e3 = await payPrivatelyFromCompanyVault(c, order()).catch((x) => x);
     expect(e3).toBeInstanceOf(PaymentNotYetSeen);
@@ -760,7 +760,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
         throw new VaultAskFailed(
           'confirm-payment',
           'stopped',
-          'the part of this page that builds and proves vault transactions stopped before it answered. Try again; if it happens again, reload the page.'
+          "the part of this page that works with the company's vaults stopped before it answered. Try again; if it happens again, reload the page."
         );
       }
       return confirm(input);
@@ -776,7 +776,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
       throw new VaultAskFailed(
         'confirm-payment',
         'took-too-long',
-        'the part of this page that builds and proves vault transactions said nothing for 10 minutes, so this page stopped it. Try again with this page open in front and other heavy work closed.'
+        "the part of this page that works with the company's vaults said nothing for 10 minutes, so this page stopped it. Try again with this page open in front and other heavy work closed."
       );
     };
     const e = await payPrivatelyFromCompanyVault(n, order()).catch((x) => x);

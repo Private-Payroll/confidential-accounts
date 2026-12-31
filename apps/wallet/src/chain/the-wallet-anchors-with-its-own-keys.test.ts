@@ -1,28 +1,27 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as L from '@midnightntwrk/ledger-v9';
-import * as accountModule from 'vaults-contracts/account';
 import { Chain } from 'vaults-contracts/test/a-chain-of-one-transaction-a-block';
 import { keysOnDisk, provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
 import { accountDeployOf, privateStateFor } from 'vaults-contracts/test/simulator';
 import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
 import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
-import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
-import { ACCOUNT_KEYS_FOLDER, makePinnedKeyMaterialProvider } from './key-material.js';
+import { contractKeys, contractKeySources } from './contract-keys.js';
+import { walletKeyMaterial } from './key-material.js';
 import { keptProvers } from './proving.js';
+import { KEYS_AT, servedKeys } from './the-wallets-own-keys-served.test-support.js';
 import { vaultBuilderDeps } from './vault-builder.js';
 
 /* The wallet moves a company's record anchor with its own pinned keys, in its own vault builder and on its own proving worker. */
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 const ACCOUNT_KEYS = join(ROOT, 'contracts', 'managed', 'keys');
-const WALLET_KEYS = join(ROOT, 'apps', 'wallet', 'public', 'keys');
 const NET = 'undeployed';
 
 /** Whether this run has the compiled keys: false only in a run declared to have none. */
@@ -49,29 +48,11 @@ describe.skipIf(!KEYS_HERE)(
       blinding: hex(founder.blinding),
       scope: hex(founder.scope)
     };
-    const fetched: string[] = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = String(input);
-      fetched.push(url);
-      const file = join(WALLET_KEYS, url.replace(/^\/keys\//u, ''));
-      return existsSync(file)
-        ? new Response(new Uint8Array(readFileSync(file)))
-        : new Response('none', { status: 404 });
-    };
-    const store = new Map<string, Uint8Array>();
+    const served = servedKeys();
+    beforeAll(() => vi.stubGlobal('fetch', served.serve));
+    afterAll(() => vi.unstubAllGlobals());
     const base = vaultBuilderDeps({
-      keyMaterial: {
-        fetchFn,
-        cache: {
-          get: async (p) => store.get(p)?.slice() ?? null,
-          put: async (p, b) => {
-            store.set(p, b.slice());
-          },
-          remove: async (p) => {
-            store.delete(p);
-          }
-        }
-      },
+      keysAt: KEYS_AT,
       provers: keptProvers(() => new ProverThread())
     });
     let reads = 0;
@@ -158,22 +139,10 @@ describe.skipIf(!KEYS_HERE)(
       expect(chain.apply(tx, false)).toEqual({ ok: true, error: '' });
       // RED WHEN: the proving key the wallet serves for the anchor is not the account's own, at the account's own location
       const vk = new Uint8Array(readFileSync(join(ACCOUNT_KEYS, 'anchor.verifier')));
-      const keys = makePinnedKeyMaterialProvider({
-        fetchFn,
-        cache: {
-          get: async () => null,
-          put: async () => {
-            /* nothing is kept */
-          },
-          remove: async () => {
-            /* nothing is kept */
-          }
-        },
-        accountCircuits: ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
-        compiledVerifierKeys: accountModule.expectedVk
-      });
-      const served = await keys.lookupKey(`contract:${company}/anchor?vk=${sha(vk)}`);
-      expect(sha(served!.proverKey)).toBe(sha(new Uint8Array(readFileSync(join(ACCOUNT_KEYS, 'anchor.prover')))));
+      const held = await walletKeyMaterial(KEYS_AT, contractKeys(contractKeySources(KEYS_AT))).lookupKey(
+        `contract:${company}/anchor?vk=${sha(vk)}`
+      );
+      expect(sha(held!.proverKey)).toBe(sha(new Uint8Array(readFileSync(join(ACCOUNT_KEYS, 'anchor.prover')))));
     }, 170_000);
 
     it("the anchor is built and proved in the wallet's vault builder, and the chain checks its proof and moves the head on", async () => {
@@ -205,7 +174,7 @@ describe.skipIf(!KEYS_HERE)(
       const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', Buffer.from(answer.tx, 'base64'));
       expect(chain.apply(tx, true)).toEqual({ ok: true, error: '' });
       // RED WHEN: the anchor's proving key comes from anywhere but the wallet's own pinned folder
-      expect(fetched.some((u) => u.endsWith(`${ACCOUNT_KEYS_FOLDER}/anchor.prover`))).toBe(true);
+      expect(served.asked).toContain('account/keys/anchor.prover');
       const after = answeredTo(
         await answerVaultAsk(deps, {
           id: 3,

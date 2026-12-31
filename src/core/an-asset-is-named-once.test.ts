@@ -483,7 +483,7 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
 };
 
 /** Files that ask the ledger for its native token at run time: the wallet's own balances and sends of it, which pay no run. */
-const READS_THE_LEDGERS_NATIVE_TOKEN: string[] = ['rehearsal', 'send-recipe', 'send-steps', 'unshielded'].map(
+const READS_THE_LEDGERS_NATIVE_TOKEN: string[] = ['balance-state', 'rehearsal', 'send-recipe', 'send-steps'].map(
   (name) => `apps/wallet/src/chain/${name}.ts`
 );
 

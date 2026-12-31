@@ -17,7 +17,6 @@ const FILES = [
   'fee-routes.ts',
   'contract-holders-routes.ts',
   'vault-records-route.ts',
-  'vault-artefacts.ts',
   'proposal-withdrawal-routes.ts',
   'proposal-raise-routes.ts',
   'proposal-closed-routes.ts',

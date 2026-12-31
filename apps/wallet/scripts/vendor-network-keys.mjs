@@ -1,104 +1,94 @@
-// The network's own proving keys and parameters the wallet serves: where each is fetched from and what each must hash to.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// The network's own circuit keys and public parameters, fetched and checked by the wallet SDK's own provider.
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { WasmProver } from '@midnightntwrk/wallet-sdk/prover-client/effect';
 import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
 
-import { WALLET_DIR } from './vendor-places.mjs';
+import CIRCUITS from '../src/chain/network-circuits.json' with { type: 'json' };
+import { watched } from './vendor-fetch.mjs';
 
-/* The bucket the SDK's prover fetches its ledger keys and parameters from; it serves no browser (CORS is off), so only this
- * script dials it and the app proves from its own origin. */
-const BUCKET = 'https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com';
-/* The trusted-setup publication host, which serves the SRS parameters; each size is fetched from both hosts and must match. */
-const SRS = 'https://srs.midnight.network';
+/** Each of the ledger's circuits, by the location a proof names, and where that provider looks for its files. Listed by us
+ * because the wallet SDK exports the provider and not its list; a test compares these paths with the ones it asks for. */
+export const NETWORK_CIRCUITS = Object.freeze({ ...CIRCUITS });
+const KINDS = { prover: 'proverKey', verifier: 'verifierKey', bzkir: 'ir' };
 
-/* The ledger's own circuits the wallet proves with, read from the file the wallet serves them by, three files each. */
-export const LEDGER_CIRCUITS = Object.values(
-  JSON.parse(readFileSync(path.join(WALLET_DIR, 'src', 'chain', 'ledger-keys.json'), 'utf8'))
+/** Every file of the ledger's circuits the wallet serves. */
+export const networkFilesServed = Object.values(NETWORK_CIRCUITS).flatMap((c) =>
+  Object.keys(KINDS).map((kind) => `${c}.${kind}`)
 );
-/* The hash the ledger release declares in its source for every file of its own circuits; a file hashing to anything else is
- * refused, since the node refuses a ledger key that is not the release's. */
-export const LEDGER_DECLARED = Object.freeze({
-  'zswap/9/spend.prover': '19d234b5c68b7212ad6b0ec9334a95594748154128f3704eb576bcc843cc5c45',
-  'zswap/9/spend.verifier': '544554effd7ae9fb9063be52a9ec2a986756301071fcd97bb4598fb45a335658',
-  'zswap/9/spend.bzkir': '7cb5bbcf67cb212a3336fb439a77e8f32f0aa8a56185c8e1247d6cbfc7300205',
-  'zswap/9/output.prover': 'd992b04f13c3fd432f55fb8bfe6466d87bc181f1a2acf233ec228030bbdd4ed8',
-  'zswap/9/output.verifier': '72e8074856f2f5c504ade25a86a2b8902c64aeb9497c4c8e6b26dea842a0ab08',
-  'zswap/9/output.bzkir': '91dc8b401dd8385e8d29eaac018c70b578505f48c7952452ef319bc397fa1f1b',
-  'zswap/9/sign.prover': 'fe7268dd2bdd107f862f881ac3c5bc71a6df77ce80bfed51cf71514648e660e0',
-  'zswap/9/sign.verifier': 'e39a727caa0de167e6dd6122a9e3b758fecf48f9093ab77c0309648de8ce07e1',
-  'zswap/9/sign.bzkir': '37ea2094516e145a738126307cf92bd293f7cb524b1ccd49fa6f3225a9ec3a50',
-  'dust/10/spend.prover': '3dff9f54add761350ad02621a425d67fe3d656c8145fef8ef147870489ffdc81',
-  'dust/10/spend.verifier': 'd15a1295780549f534287a39c938005e1faa3232be21861573bd0cdb148949cb',
-  'dust/10/spend.bzkir': 'd211cacb22391b9db60f945787d98c16d344cbb4790246132117084c080399c1'
-});
-/* The ledger circuits the bucket serves other bytes for than the release declares: these come from the trusted-setup host. */
-const FROM_THE_TRUSTED_SETUP = Object.freeze(['dust/10/spend']);
 
-/** The two hosts the ledger's keys are fetched from: the bucket and the trusted-setup host. */
-export { BUCKET, SRS as TRUSTED_SETUP };
+/* One provider an ask: it keeps what it read, and the parameters alone are hundreds of megabytes. */
+const provider = (source) => WasmProver.makeV9KeyMaterialProvider(source === undefined ? undefined : { source });
 
-/** The host a ledger circuit file is fetched from. */
-export const ledgerSourceOf = (relPath) =>
-  FROM_THE_TRUSTED_SETUP.some((c) => relPath.startsWith(`${c}.`)) ? SRS : BUCKET;
-
-/** The lines refusing a ledger circuit file whose bytes are not the ones its release declares, or null when they are (or nothing is declared for it). */
-export const declaredRefusal = (relPath, hash, from) => {
-  const declared = LEDGER_DECLARED[relPath];
-  if (declared === undefined || declared === hash) return null;
-  return [
-    `  !! REFUSED ${relPath}: ${from} serves ${hash}, but the ledger release declares`,
-    `     ${declared}. A ledger key that is not the release's is refused by the node. Nothing`,
-    '     was written for this file.'
-  ];
-};
+/** Reads one thing and writes its files; what cannot be had is refused by name and nothing of it is written. */
+async function written({ name, read, into, log }) {
+  let files;
+  /* The provider fetches with the global `fetch` and says nothing while it does, so that is watched while it reads. */
+  const plain = globalThis.fetch;
+  globalThis.fetch = watched(plain, { log });
+  try {
+    files = await read();
+  } catch (e) {
+    log(`  !! REFUSED ${name}: ${e?.message ?? e}`);
+    log('     Nothing was written for it. Run this again to fetch it afresh.');
+    return 1;
+  } finally {
+    globalThis.fetch = plain;
+  }
+  for (const [file, bytes] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(into, file)), { recursive: true });
+    writeFileSync(path.join(into, file), bytes);
+    log(`  ${file.padEnd(48)} ${String(bytes.length).padStart(10)} bytes`);
+  }
+  return 0;
+}
 
 /**
- * The lines refusing a file whose download dropped before its bytes arrived. Nothing is written or pinned for it, every
- * file the run accepts stays written and pinned, and running the door again fetches it afresh.
+ * Fetches the ledger's circuits into a folder.
+ * @param source where to fetch from; the ledger release's own host when not given
+ * @returns how many circuits were refused
  */
-export const droppedRefusal = (relPath, url, cause) => [
-  `  !! REFUSED ${relPath}: the download from ${url} dropped (${cause?.cause?.code ?? cause?.message ?? cause}).`,
-  '     Nothing was written for this file; every file this run accepted is written and pinned.',
-  '     Run this door again (with the same options) to fetch it afresh.'
-];
-
-/** Every folder of ledger circuit files the keys folder or the pins hold, one generation deep (zswap/9, dust/10, ...). */
-export const ledgerFoldersOf = ({ keysDir, artefacts, circuits }) => {
-  const tops = new Set(circuits.map((c) => c.split('/')[0]));
-  const folders = new Set(circuits.map((c) => c.split('/').slice(0, 2).join('/')));
-  for (const served of Object.keys(artefacts)) {
-    const parts = served.split('/');
-    if (parts.length > 2 && tops.has(parts[0])) folders.add(parts.slice(0, 2).join('/'));
+export async function vendorNetworkCircuits({ into, source, log = console.log }) {
+  let refused = 0;
+  for (const [location, at] of Object.entries(NETWORK_CIRCUITS)) {
+    const read = async () => {
+      const material = await provider(source).lookupKey(location);
+      if (material === undefined) throw new Error('the wallet SDK knows no such circuit.');
+      return Object.fromEntries(Object.entries(KINDS).map(([kind, part]) => [`${at}.${kind}`, material[part]]));
+    };
+    refused += await written({ name: location, read, into, log });
   }
-  for (const top of tops) {
-    const dir = path.join(keysDir, top);
-    if (!existsSync(dir)) continue;
-    for (const gen of readdirSync(dir, { withFileTypes: true }))
-      if (gen.isDirectory()) folders.add(`${top}/${gen.name}`);
-  }
-  return [...folders].sort();
-};
+  return refused;
+}
 
-export const SUFFIXES = ['.prover', '.verifier', '.bzkir'];
+/** Fetches the public parameters of each size into a folder, from the same place and checked the same way. */
+export async function vendorParameters({ sizes, into, source, log = console.log }) {
+  let refused = 0;
+  for (const k of sizes) {
+    const file = `bls_midnight_2p${k}`;
+    const read = async () => ({ [file]: await provider(source).getParams(k) });
+    refused += await written({ name: file, read, into, log });
+  }
+  return refused;
+}
 
 /**
- * The circuits beside those the service lists (`listed`) whose sizes say which parameters the wallet needs: every circuit the
- * registry's compile wrote and every ledger circuit the wallet serves, each once.
+ * The circuits whose sizes say which parameters the wallet needs: this build's account and vault ones (`listed`), every
+ * circuit the registry's compile wrote and every ledger circuit the wallet serves.
  */
-export const everyOtherCircuit = ({ listed, repoRoot, keysDir, circuits = LEDGER_CIRCUITS }) => {
-  const have = new Set(listed.map((c) => c.ir));
+export const everyOtherCircuit = ({ listed, repoRoot, keysDir }) => {
   const zkir = path.join(repoRoot, CONTRACT_TABLE.registry.compiled, 'zkir');
   const registry = (existsSync(zkir) ? readdirSync(zkir) : [])
     .filter((f) => f.endsWith('.bzkir'))
     .sort()
     .map((f) => ({ label: `${f.slice(0, -'.bzkir'.length)} (registry)`, ir: path.join(zkir, f), kind: 'contract' }));
-  const ledger = circuits.map((c) => ({
+  const network = Object.values(NETWORK_CIRCUITS).map((c) => ({
     label: `${c} (network)`,
     ir: path.join(keysDir, `${c}.bzkir`),
     kind: 'network'
   }));
-  return [...listed, ...[...registry, ...ledger].filter((c) => !have.has(c.ir))];
+  return [...listed, ...registry, ...network];
 };
 
 /**
@@ -115,10 +105,4 @@ export const sizesToVendor = ({ needs, asked }) => {
         ? null
         : `--k names ${extra.join(', ')}, which no circuit of this build needs: ${needs.join(', ')}`
   };
-};
-
-/* Pins measured when both hosts once served byte-identical files, which every run must still agree with; the catalog's own
- * published digests were not compared, so the two hosts' agreement is the evidence. */
-export const KNOWN_PINS = {
-  bls_midnight_2p16: '09c877216d6589b370263e18af40a030a901b41a7a7c37ef58c9901db41f05c6'
 };

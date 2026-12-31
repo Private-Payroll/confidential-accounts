@@ -1,21 +1,17 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { Buffer as PolyfillBuffer } from 'buffer/';
-import { firstValueFrom } from 'rxjs';
+/** The pretend chain a payment is rehearsed on: the version its wallet reports, and the records it keeps. */
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
-import { identityFromWords } from 'midnight-identity';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity } from 'midnight-identity';
-import { startRehearsal } from './rehearsal.js';
-import type { Rehearsal } from './rehearsal.js';
+import { identityFromWords } from 'midnight-identity';
+import { firstValueFrom } from 'rxjs';
+import { describe, expect, it } from 'vitest';
 
-/*
- * THE VERSION EACH PART OF A REHEARSED WALLET REPORTS AFTER IT HAS SYNCED THE PRETEND CHAIN.
- *
- * On the live fork schedule ledger-v9 starts well after the first version, and the facade stamps what it builds with
- * the lowest version its three parts report. A rehearsal that runs the live schedule is only a rehearsal of the wallet
- * if every part reports the version the chain is on once it has synced, and one held on the earlier ledger is caught.
- */
+import { type Rehearsal, startRehearsal, throwawaySendRecords } from './rehearsal.js';
+
+/* On the live schedule ledger 9 starts after the first version, and the facade builds for the lowest version its parts
+ * report, so a part held on the earlier ledger is caught here. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -67,5 +63,18 @@ describe('a rehearsal on the live fork schedule stamps each part with the versio
     await expect(startRehearsal(ours, 0, { ledgerNineFrom: LEDGER_NINE })).rejects.toThrow(
       /stamped 0|protocol version 0/u
     );
+  });
+});
+
+describe('the records of a pretend payment', () => {
+  it('refuse the same payment as the real ones do, and let it be made again once it has ended', async () => {
+    const PAYMENT = { recipientBech32: 'mn_addr_stagenet1recipient', stars: 25_000_000n };
+    const records = throwawaySendRecords();
+    const about = { kind: 'unshielded', parts: [1], feeSpecks: 1n, ttlAt: 1, feeSpent: ['7'], fromBlock: '1' } as const;
+    await records.write({ identifiers: ['aa'], ...PAYMENT, ...about }, await records.atThePress(PAYMENT));
+    /* RED WHEN: a rehearsal lets a person do what the wallet would refuse. */
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
+    await records.settle('aa', { name: 'sent', at: 1 });
+    expect([...(await records.atThePress(PAYMENT))]).toEqual(['aa']);
   });
 });

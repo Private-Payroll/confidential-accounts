@@ -53,7 +53,6 @@ export function handOverFor(
     Partial<Pick<StepContext, 'show' | 'confirmFee'>>,
   chain: Pick<CompanyChain, 'ownWallet' | 'ownServiceSend'>,
   service: ServiceRead = { choice: OUR_SERVICE },
-  now: () => number = Date.now,
   sponsor?: FeeAndSubmit['sponsor'],
   ownWalletChosen = false
 ): HandOver {
@@ -75,7 +74,6 @@ export function handOverFor(
             (door) =>
               straightFromTheOwnWallet(
                 () => own(ctx.held.identity, account),
-                now,
                 () => !ctx.signal.aborted,
                 { over: false },
                 {
@@ -85,6 +83,7 @@ export function handOverFor(
                   unreached: () => note('unreached'),
                   ready: door.ready,
                   handedOver: door.handedOver,
+                  ...(door.refusedForGood === undefined ? {} : { refusedForGood: door.refusedForGood }),
                   ...(door.wentBefore === undefined ? {} : { wentBefore: door.wentBefore }),
                   ownWalletChosen,
                   offer: (fee, sponsorSaid) => ownFeeConfirmed(ctx, ownFeeOfferLines(fee, sponsorSaid), door.ready, fee)
@@ -175,7 +174,6 @@ export interface StepHandedOver {
   readonly chain: Parameters<typeof handOverFor>[1];
   readonly service?: ServiceRead;
   readonly invitation?: InvitedToASeat;
-  readonly now?: () => number;
 }
 
 /** Where every call of a step goes and who pays for it: the one way a step gets its hand-over. */
@@ -184,7 +182,7 @@ export const handOverOfAStep = (
   step: StepHandedOver
 ): HandOver => {
   const { sponsor, ownWalletChosen } = feesOf(ctx, step.company, step.invitation);
-  return handOverFor(ctx, step.chain, step.service, step.now, sponsor, ownWalletChosen);
+  return handOverFor(ctx, step.chain, step.service, sponsor, ownWalletChosen);
 };
 
 /**

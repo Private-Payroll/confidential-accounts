@@ -21,8 +21,8 @@ export interface TransactionCodec {
 }
 
 export interface FeePayerDeps {
-  /** A fee payer for one payment, over the one funded wallet this process holds, so each payment has its own record. */
-  newPayer(): FeePayer;
+  /** The one fee payer over the one funded wallet this process holds; it adds one fee at a time. */
+  payer: FeePayer;
   /** Reads the company's balanced transaction and writes the one with the fee added. */
   codec: TransactionCodec;
   /** The secret a caller must present. Compared in constant time. */
@@ -171,7 +171,7 @@ function feeRoute(app: express.Express, deps: FeePayerDeps, bookings: HeldBookin
   let balancing = false;
 
   const paid = async (asked: z.infer<typeof FEE_ASKED>) => {
-    const payer = deps.newPayer();
+    const { payer } = deps;
     const deadline = new Date(asked.ttl);
     payer.payingFor?.(asked.company);
     const tx = await deps.codec.read(fromBase64(asked.tx));

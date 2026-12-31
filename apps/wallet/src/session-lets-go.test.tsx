@@ -10,6 +10,7 @@ import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openWalletId } from './accounts/wallets-held.js';
+import { openTheWalletsWorker, theLastHasStopped } from './chain/the-wallets-worker.js';
 import { act, cleanup, fireEvent, screen, waitFor } from './testing/render.js';
 import { assertionFixture, mountTheSession, shown } from './testing/session-probe.js';
 import { aFreshBrowser, anotherTab, aWalletHere, rowEdited } from './testing/wallets-here.js';
@@ -25,6 +26,13 @@ vi.mock('midnight-identity', async (importOriginal) => {
   return { ...actual, verifyAssertion: vi.fn() };
 });
 
+const letGo = vi.hoisted(() => vi.fn());
+vi.mock('./chain/the-wallets-worker.js', () => ({
+  openTheWalletsWorker: vi.fn(() => letGo),
+  theLastHasStopped: vi.fn(async () => undefined),
+  theWalletsWorker: vi.fn()
+}));
+
 const reaches = (phase: string): Promise<void> =>
   waitFor(() => {
     expect(shown('phase')).toBe(phase);
@@ -35,6 +43,7 @@ const isOpenInTheStore = (id: string): boolean => walletStore().of(id).drawn(Wal
 let browser: TestBrowser;
 beforeEach(async () => {
   cleanup();
+  letGo.mockClear();
   browser = await aFreshBrowser();
   vi.mocked(usePasskey).mockResolvedValue(assertionFixture('cred-1'));
   vi.mocked(verifyAssertion).mockImplementation((_a, passkey) =>
@@ -56,7 +65,44 @@ describe('an open wallet that is left', () => {
     const id = await unlocked();
     fireEvent.click(screen.getByText('lock'));
     await reaches('locked');
-    expect(isOpenInTheStore(id)).toBe(false);
+    await waitFor(() => expect(isOpenInTheStore(id)).toBe(false));
+  });
+
+  it('is let go by its worker with the same press, and closed in the store once that has stopped', async () => {
+    const id = await unlocked();
+    expect(openTheWalletsWorker).toHaveBeenLastCalledWith(expect.anything(), id);
+    let stopped = (): void => undefined;
+    vi.mocked(theLastHasStopped).mockReturnValueOnce(
+      new Promise((resolve) => {
+        stopped = resolve;
+      })
+    );
+    fireEvent.click(screen.getByText('lock'));
+    /* RED WHEN: a locked wallet still says yes to a payment, or its worker keeps the money keys. */
+    expect(letGo).toHaveBeenCalledOnce();
+    await reaches('locked');
+    /* RED WHEN: the record of a payment stopped by the lock can no longer be taken back, and stands as on its way. */
+    expect(isOpenInTheStore(id)).toBe(true);
+    stopped();
+    await waitFor(() => expect(isOpenInTheStore(id)).toBe(false));
+  });
+
+  it('is open after an unlock that came before its worker had stopped', async () => {
+    const id = await unlocked();
+    let stopped = (): void => undefined;
+    vi.mocked(theLastHasStopped).mockReturnValueOnce(
+      new Promise((resolve) => {
+        stopped = resolve;
+      })
+    );
+    fireEvent.click(screen.getByText('lock'));
+    await reaches('locked');
+    fireEvent.click(screen.getByText('unlock'));
+    await reaches('unlocked');
+    stopped();
+    await act(() => Promise.resolve());
+    /* RED WHEN: the end of the opening before closes this one, and no payment can be written down. */
+    expect(isOpenInTheStore(id)).toBe(true);
   });
 
   it('is closed in the store when another tab brings it back under the cover', async () => {
@@ -70,6 +116,8 @@ describe('an open wallet that is left', () => {
         .read([{ kind: WalletKinds.names }])
     ).rejects.toMatchObject({ code: 'gone' });
     await reaches('gone');
+    /* RED WHEN: a wallet whose data was taken from the browser still pays from behind its cover. */
+    expect(letGo).toHaveBeenCalledOnce();
     const other = anotherTab(browser);
     await other.landWallet({ root: secret, arrived: 'recovered', passkeys: [testPasskey('cred-1')], seen: [] });
     await reaches('locked');
@@ -90,7 +138,7 @@ describe('an open wallet that is left', () => {
   it('is let go at once when it is forgotten, though another tab holds the cache', async () => {
     await aWalletHere({ passkeys: [testPasskey('cred-2')] });
     const id = await unlocked();
-    const letGo = await browser.stopATab('midnight-wallet-cache', ['checked-heads']);
+    const otherTabLetGo = await browser.stopATab('midnight-wallet-cache', ['checked-heads']);
     const seen: boolean[] = [];
     // What the window does next is filed under the wallet it says is open, with the root that it holds.
     const stop = walletStore().subscribe(() => {
@@ -99,7 +147,7 @@ describe('an open wallet that is left', () => {
     fireEvent.click(screen.getByText('forget'));
     await waitFor(() => expect(shown('open-id')).toBe(''), { timeout: 900 });
     stop();
-    letGo();
+    otherTabLetGo();
     // RED WHEN: the wallet that is forgotten stays on the screen, while another is named as the open one.
     expect(seen).not.toContain(false);
     expect(openWalletId()).not.toBe(id);

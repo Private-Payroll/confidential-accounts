@@ -4,7 +4,7 @@ import { QueryRunner } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 
 import { INDEXER_HTTP_URL } from '../config.js';
-import { answerFromTransactions, type ChainAnswer, type ChainReader } from './seen-on-the-chain.js';
+import { answerFromTransactions, type ChainAnswer, type ChainBlock, type ChainReader } from './seen-on-the-chain.js';
 
 /** How long one question may take. The queries set no limit, and one that hangs would hold every question after it. */
 const ONE_ANSWER_WITHIN_MS = 10_000;
@@ -23,13 +23,31 @@ export async function transactionStatusOnChain(identifier: string): Promise<Chai
   return answerFromTransactions(result.transactions);
 }
 
-/** The newest block's time, asked of the same indexer. */
-export async function newestBlockTimeOnChain(): Promise<number | null> {
+/** The newest block, asked of the same indexer. */
+async function newestBlockOnChain(): Promise<ChainBlock | null> {
   const { block } = await answeredInTime(
     QueryRunner.runPromise(BlockHash, { offset: null }, { url: INDEXER_HTTP_URL })
   );
-  return block?.timestamp ?? null;
+  return block === null || block === undefined ? null : { height: block.height, time: block.timestamp };
+}
+
+/** The hash of the chain's first block, which tells one chain from another of the same name; null when it has none.
+ * @throws When the indexer does not answer. */
+export async function firstBlockHash(): Promise<string | null> {
+  const { block } = await answeredInTime(
+    QueryRunner.runPromise(BlockHash, { offset: { height: 0 } }, { url: INDEXER_HTTP_URL })
+  );
+  return block?.hash ?? null;
+}
+
+/** How many private coins the chain had ever made at its newest block, or null when it names no block.
+ * @throws When the indexer does not answer. */
+export async function privateCoinsMade(): Promise<bigint | null> {
+  const { block } = await answeredInTime(
+    QueryRunner.runPromise(BlockHash, { offset: null }, { url: INDEXER_HTTP_URL })
+  );
+  return block === null || block === undefined ? null : BigInt(block.zswapEndIndex);
 }
 
 /** The live chain, over this wallet's own indexer. */
-export const liveChain: ChainReader = { status: transactionStatusOnChain, newestBlockTime: newestBlockTimeOnChain };
+export const liveChain: ChainReader = { status: transactionStatusOnChain, newestBlock: newestBlockOnChain };

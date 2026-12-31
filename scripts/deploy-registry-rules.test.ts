@@ -185,6 +185,6 @@ describe('the door deploys only keys built from this code in the default format'
   it("asks the version fingerprint whether the registry's keys are current, not only whether they exist", () => {
     const door = blank(readFileSync(join(ROOT, 'scripts/deploy-registry.ts'), 'utf8'), false);
     /* RED WHEN: the door counts key files on disk as enough, so keys from older code or another format are deployed. */
-    expect(door).toMatch(/keys: current\(ROOT, CONTRACT_TABLE\.registry\.compiled, '\.keys-version'\) === 0/u);
+    expect(door).toMatch(/keys:\s+current\(ROOT, CONTRACT_TABLE\.registry\.compiled, '\.keys-version'\) === 0/u);
   });
 });

@@ -12,7 +12,7 @@ import {
   sentHere,
   whereProved
 } from './payment-proved-where-chosen.js';
-import { ProofServerFailed } from './proof-server-failed.js';
+import { ProofServerFailed, ServerNotAsked } from './proof-server-failed.js';
 import { PaymentLandedUnrecorded } from './vault-payment-in-flight.js';
 import type { ProverNamed } from './vault-payout-asks.js';
 
@@ -52,7 +52,7 @@ const anAct = (
     signal: new AbortController().signal,
     ...over
   });
-  const pay = (secret: string | undefined, fails?: ProofServerFailed) =>
+  const pay = (secret: string | undefined, fails?: Error) =>
     madeAgainHere(proving, ANA, () =>
       proving.proved({
         leaf: ANA,
@@ -67,6 +67,23 @@ const anAct = (
     );
   return { log, asked, held, pay, proving };
 };
+
+describe('WHAT A SERVICE COULD STILL SEND', () => {
+  it('is nothing of a payment it was asked nothing for, whatever stopped this device, and stands once it was asked', async () => {
+    const act = anAct([OWN]);
+    await expect(act.pay('s1', new ServerNotAsked('no key'))).rejects.toThrow('no key');
+    /* RED WHEN: a person is told not to pay somebody until the window closes, though no server holds the payment. */
+    expect(act.held).toEqual([1, null]);
+    await expect(act.pay('s1', new Error('this device failed'))).rejects.toThrow('this device failed');
+    /* RED WHEN: a payment a server was asked to prove is let go because this device failed after it. */
+    expect(act.held).toEqual([1, null, 1]);
+    await expect(act.pay('s1', new ServerNotAsked('no key'))).rejects.toThrow('no key');
+    /* RED WHEN: a payment a server was given at an earlier try is let go by a later one that asked it nothing. */
+    expect(act.held.at(-1)).toBe(1);
+    expect(act.proving.holds(ANA)).toBe(true);
+    expect(act.asked).toEqual([]);
+  });
+});
 
 describe('WHICH CHOICE COUNTS', () => {
   it("the person's word for this device, then the company's choice, then this device", () => {

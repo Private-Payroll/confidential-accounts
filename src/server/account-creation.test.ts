@@ -49,8 +49,6 @@ import { accountCreationExpectationsIn } from './vault-chain.js';
 const ROOT = join(import.meta.dirname, '..', '..');
 const KEYS = join(ROOT, 'contracts', 'managed', 'keys');
 const ON_DISK = provingKeysHere();
-/* The proving worker below reads the vault's keys too. */
-const BOTH_ON_DISK = provingKeysHere();
 const NET = 'undeployed';
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
 /** The proving worker as a device runs it, with every proof mocked: the chain here does not check contract proofs. */
@@ -61,7 +59,6 @@ const workerDeps = async (): Promise<WorkerDeps> => ({
   compiled: undefined,
   zkConfig: NO_KEY_FILES,
   vault: vaultModule,
-  vaultKeys: new NodeZkConfigProvider(join(ROOT, 'contracts', 'managed-vault')),
   accountPure: accountModule.pureCircuits,
   accountLedger: (data: unknown) => {
     if (!(data instanceof runtime.StateValue) && !(data instanceof runtime.ChargedState)) {
@@ -440,7 +437,7 @@ describe.skipIf(!ON_DISK)(
   }
 );
 
-describe.skipIf(!BOTH_ON_DISK)(
+describe.skipIf(!ON_DISK)(
   'A CREATION CARRIED ON PAST WHAT RUNS OUT, JUDGED BY ITS KEYS, AND FINISHED BY ITS PAY-RECORD KEY [needs contracts/managed/keys and contracts/managed-vault/keys; `npm run compact` then `npm run compact:vault -- --full` build them]',
   () => {
     /** Moves this service's and the chain's time on by `minutes`. */

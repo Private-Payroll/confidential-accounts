@@ -57,12 +57,7 @@ export function Send({ identity, secret }: { readonly identity: Identity; readon
 
   /* In flight while it can still change something: working, awaiting the person, or its outcome not known. */
   const inFlight =
-    engineState !== null &&
-    engineState.name !== 'cancelled' &&
-    engineState.name !== 'refused' &&
-    engineState.name !== 'failed' &&
-    engineState.name !== 'unconfirmed' &&
-    engineState.name !== 'sent';
+    engineState?.name === 'working' || engineState?.name === 'confirm' || engineState?.name === 'unknown';
 
   /* Awake for the proof alone: it dies with the page and leaves no record, while a submitted payment has one. */
   const proving = engineState?.name === 'working' && engineState.stage === 'proving';

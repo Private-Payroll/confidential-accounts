@@ -1,54 +1,48 @@
 /** Which compiled circuits need Midnight's proving parameters, and of which sizes, read from the circuits themselves. */
-
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { ACCOUNT_CIRCUITS_A_DEVICE_PROVES } from 'vaults-core/midnight/deferral.js';
+import { ACCOUNT_CIRCUITS_A_VAULT_CALLS, VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import type { KeyLocation } from 'vaults-core/midnight/wasm-proving.js';
 
-/** A compiled circuit this server hands to a device, the file its size is read from, and that file's format. */
-export interface ServedCircuit {
+import { settingsFrom } from '../settings.js';
+
+/** The folder the public parameters are kept in for the tests that prove for real, as the settings name it. */
+export const parametersFolder = (root: string): string => resolvePath(root, settingsFrom().MIDNIGHT_PARAMS_DIR);
+
+/** A compiled circuit, the file its size is read from, and that file's format. */
+export interface CompiledCircuit {
   readonly label: string;
   readonly ir: string;
   readonly kind: KeyLocation['kind'];
 }
 
-/** Every circuit whose proving files this server hands to a device: the vault's, the account's and the network's. */
-export function servedCircuits(places: { compiled: string; account: string; params: string }): ServedCircuit[] {
-  return [
-    ...VAULT_CIRCUITS.map((c) => ({
-      label: `${c} (vault)`,
-      ir: join(places.compiled, 'zkir', `${c}.bzkir`),
-      kind: 'contract' as const
-    })),
-    ...ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE.map((c) => ({
-      label: `${c} (company account)`,
-      ir: join(places.account, 'zkir', `${c}.bzkir`),
-      kind: 'contract' as const
-    })),
-    ...['output', 'spend', 'sign'].map((c) => ({
-      label: `shielded ${c} (network)`,
-      ir: join(places.params, 'zswap', '9', `${c}.bzkir`),
-      kind: 'network' as const
-    }))
-  ];
-}
+/** The account circuits proved on a device, which every build must hold. */
+const ACCOUNT_CIRCUITS_PROVED: readonly string[] = [
+  ...ACCOUNT_CIRCUITS_A_VAULT_CALLS,
+  ...ACCOUNT_CIRCUITS_A_DEVICE_PROVES
+];
 
-/** The circuits served to a device, and every other circuit compiled for the account: what a run proving any of them needs. */
-export function everyCompiledCircuit(places: { compiled: string; account: string; params: string }): ServedCircuit[] {
-  const served = servedCircuits(places);
-  const listed = new Set(served.map((c) => c.ir));
+/**
+ * Every vault circuit and every account circuit of this build, as what proving any of them needs; one a device proves is
+ * listed though its file is not there, so that the reader of sizes names it.
+ */
+export function everyCompiledCircuit(places: { compiled: string; account: string }): CompiledCircuit[] {
   const zkir = join(places.account, 'zkir');
-  const others = (existsSync(zkir) ? readdirSync(zkir) : [])
-    .filter((f) => f.endsWith('.bzkir') && !listed.has(join(zkir, f)))
-    .sort()
-    .map((f) => ({
-      label: `${f.slice(0, -'.bzkir'.length)} (company account)`,
-      ir: join(zkir, f),
-      kind: 'contract' as const
-    }));
-  return [...served, ...others];
+  const here = (existsSync(zkir) ? readdirSync(zkir) : [])
+    .filter((file) => file.endsWith('.bzkir'))
+    .map((file) => file.slice(0, -'.bzkir'.length));
+  const circuit = (name: string, whose: string, folder: string): CompiledCircuit => ({
+    label: `${name} (${whose})`,
+    ir: join(folder, 'zkir', `${name}.bzkir`),
+    kind: 'contract'
+  });
+  return [
+    ...VAULT_CIRCUITS.map((c) => circuit(c, 'vault', places.compiled)),
+    ...[...new Set([...ACCOUNT_CIRCUITS_PROVED, ...here])].map((c) => circuit(c, 'company account', places.account))
+  ];
 }
 
 /** One compiled circuit to read, and which prover's format it is in: a contract's own, or one of the network's. */
@@ -60,7 +54,7 @@ export interface CircuitFile {
 /** Reads each compiled circuit's size, k, from the circuit itself: a number per file, or why it could not. */
 export type ReadSizes = (files: readonly CircuitFile[]) => Promise<readonly ({ k: number } | { why: string })[]>;
 
-/** On a thread of its own: laying out the largest circuits takes seconds each, in which no request would be answered. */
+/** On a thread of its own: laying out the largest circuits takes seconds each, which would hold up whoever asks. */
 export const sizesFromTheCircuits: ReadSizes = (files) =>
   new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./circuit-size-worker.mjs', import.meta.url), {
@@ -83,8 +77,9 @@ export interface ParameterNeeds {
   readonly unread: readonly string[];
 }
 
+/** The sizes the circuits need, and the circuits whose size could not be read. */
 export async function parametersNeeded(
-  circuits: readonly ServedCircuit[],
+  circuits: readonly CompiledCircuit[],
   readSizes: ReadSizes = sizesFromTheCircuits
 ): Promise<ParameterNeeds> {
   const needs = new Map<number, string[]>();

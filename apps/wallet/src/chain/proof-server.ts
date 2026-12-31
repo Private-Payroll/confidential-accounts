@@ -4,9 +4,6 @@ import type { ProvingProvider } from '@midnightntwrk/ledger-v9';
 import { httpClientProvingProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 import {
   createLedger9ProofProvider,
-  createProverKey,
-  createVerifierKey,
-  createZKIR,
   type ProofProvider,
   type ZKConfig,
   ZKConfigRegistry,
@@ -16,9 +13,9 @@ import { ProofServerError } from '@midnightntwrk/midnight-js-types/errors';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 import { PAYMENTS } from 'vaults-core/midnight/remote-prover.js';
-import { ProofServerFailed } from 'vaults-web-shared/proof-server-failed.js';
+import { ProofServerFailed, ServerNotAsked } from 'vaults-web-shared/proof-server-failed.js';
 
-import type { PinnedKeyMaterial } from './key-material.js';
+import { describeFailure } from '../lib/failure-text.js';
 
 /** The longest a server may take over one payment, every request of it together: under a worker's own ten minutes. */
 export const SERVER_PROVES_WITHIN_MS = 8 * 60_000;
@@ -38,29 +35,23 @@ class NotAPaymentsProof extends Error {
   }
 }
 
-/** The registry Midnight.js reads keys from, answering out of the wallet's own pinned files and for a payment alone. */
+/** The registry Midnight.js reads keys from, answering out of the wallet's own checked files and for a payment alone. */
 class KeysOfPayments extends ZKConfigRegistry {
-  constructor(private readonly pinned: Pick<PinnedKeyMaterial, 'lookupKey'>) {
+  constructor(private readonly own: ZKConfigRegistry) {
     super([]);
   }
   override async resolveKeyLocation(keyLocation: string): Promise<ZKConfig<string> | undefined> {
     if (A_COINS_PROOFS.includes(keyLocation)) return undefined;
     const circuitId = parseContractKeyLocation(keyLocation)?.circuitId;
     if (circuitId === undefined || !CIRCUITS_OF_A_PAYMENT.has(circuitId)) throw new NotAPaymentsProof(keyLocation);
-    const files = await this.pinned.lookupKey(keyLocation);
+    const files = await this.own.resolveKeyLocation(keyLocation);
     if (files === undefined) throw new NotAPaymentsProof(keyLocation);
-    return {
-      circuitId,
-      proverKey: createProverKey(files.proverKey),
-      verifierKey: createVerifierKey(files.verifierKey),
-      zkir: createZKIR(files.ir)
-    };
+    return files;
   }
 }
 
 /** Where a proof server's requests take their keys: the wallet's own files, for the circuits that pay and nothing else. */
-export const keysOfPayments = (pinned: Pick<PinnedKeyMaterial, 'lookupKey'>): ZKConfigRegistry =>
-  new KeysOfPayments(pinned);
+export const keysOfPayments = (own: ZKConfigRegistry): ZKConfigRegistry => new KeysOfPayments(own);
 
 /** What stays this device's of a payment proved elsewhere: the keys, and each circuit's check, whose answer goes into the transaction. */
 interface FromThisDevice {
@@ -153,6 +144,9 @@ export const proofServerAt = (
         /* The ledger could not read what the server answered; anything else is this device's own. */
         if (its.failed === undefined && its.answered > 0)
           throw new ProofServerFailed('answered-otherwise', { cause: error });
+        /* This device's own. Before the first request, the server holds nothing, and is asked nothing from here on. */
+        its.failed ??= { error };
+        if (its.asked === 0) throw new ServerNotAsked(describeFailure(error));
         throw error;
       }
     }

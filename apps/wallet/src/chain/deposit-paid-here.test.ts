@@ -1,112 +1,23 @@
 import * as L from '@midnightntwrk/ledger-v9';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { InsufficientFundsError as BalancerInsufficientFunds } from '@midnightntwrk/wallet-sdk/capabilities/balancer';
 import { WalletError } from '@midnightntwrk/wallet-sdk/dust/v2';
-import { SyncProgress as PublicProgress } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
 import { Effect, Predicate } from 'effect';
-import { of } from 'rxjs';
 import { toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { type AClaim, type Call, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { facadeOf } from './a-facade-for-balancing.test-support.js';
-import { BalanceRefused, ChainUnread } from './balance-refused.js';
-import { CHAIN_SILENCE_GIVE_UP_MS, CHAIN_WENT_QUIET, CHAIN_WOULD_NOT_ANSWER } from './chain-read-wait.js';
-import type {
-  BalanceDoors,
-  LedgerForBalancing,
-  UnboundTransactionLike,
-  WalletPartForBalancing
-} from './deposit-paid-here.js';
+import { BalanceRefused, saysNotEnough, shortOf } from './balance-refused.js';
+import { CHAIN_WOULD_NOT_ANSWER, ChainUnread } from './chain-read-wait.js';
+import { heldAlone } from './coins-in-hand.js';
+import { type BalanceDoors, payForTheDeposit, PRIVATE_DEPOSIT_TOKEN_KINDS } from './deposit-paid-here.js';
 import {
-  payForTheDeposit,
-  PRIVATE_DEPOSIT_TOKEN_KINDS,
+  type LedgerForBalancing,
   readTheDeposit,
-  saysNotEnough,
-  shortOf,
-  type TakenByTheDeposit
-} from './deposit-paid-here.js';
-
-/** A part of the wallet that has already read the chain to the end, and answers so the moment it is asked, as the SDK's replayed state does. */
-const aPartThatHasRead = (): WalletPartForBalancing & { readonly unsubscribed: number } => {
-  let unsubscribed = 0;
-  return {
-    state: {
-      subscribe: (o) => {
-        o.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-        return {
-          unsubscribe: () => {
-            unsubscribed += 1;
-          }
-        };
-      }
-    },
-    get unsubscribed() {
-      return unsubscribed;
-    }
-  };
-};
-
-/** A part of the wallet whose reading of the chain the test drives, one report at a time. */
-const aPartStillReading = () => {
-  let observer: Parameters<WalletPartForBalancing['state']['subscribe']>[0] | null = null;
-  let unsubscribed = 0;
-  return {
-    state: {
-      subscribe: (o: Parameters<WalletPartForBalancing['state']['subscribe']>[0]) => {
-        observer = o;
-        return {
-          unsubscribe: () => {
-            unsubscribed += 1;
-          }
-        };
-      }
-    },
-    says: (isConnected: boolean, complete: boolean, applied?: bigint, highest?: bigint) =>
-      observer?.next({
-        progress: {
-          isConnected,
-          isStrictlyComplete: () => complete,
-          ...(applied === undefined ? {} : { appliedIndex: applied, highestIndex: highest ?? applied })
-        }
-      }),
-    breaks: (e: unknown) => observer?.error(e),
-    ends: () => observer?.complete(),
-    get unsubscribed() {
-      return unsubscribed;
-    }
-  };
-};
-
-/** Timers the test fires by hand. */
-const handTimers = () => {
-  const pending = new Map<number, () => void>();
-  const asked: number[] = [];
-  let next = 1;
-  return {
-    asked,
-    set: (run: () => void, ms: number) => {
-      const id = next;
-      next += 1;
-      pending.set(id, run);
-      asked.push(ms);
-      return id;
-    },
-    clear: (id: unknown) => {
-      if (typeof id === 'number') pending.delete(id);
-    },
-    fireAll: () => {
-      for (const [id, run] of [...pending]) {
-        pending.delete(id);
-        run();
-      }
-    },
-    get armed() {
-      return pending.size;
-    }
-  };
-};
+  type TakenByTheDeposit,
+  type UnboundTransactionLike
+} from './deposit-read.js';
 
 /** What the facade is asked to balance with: when, and which kinds of token; none named means every kind, as the SDK reads it. */
 type BalanceOptions = { readonly ttl: Date; readonly tokenKindsToBalance?: 'all' | readonly string[] };
@@ -114,10 +25,6 @@ const kindsOf = (o: BalanceOptions): string =>
   o.tokenKindsToBalance === undefined || o.tokenKindsToBalance === 'all'
     ? 'dust,shielded,unshielded'
     : o.tokenKindsToBalance.join(',');
-
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
-};
 
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 const OTHER = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8';
@@ -321,41 +228,41 @@ describe('WHAT THE WALLET READS FROM THE DEPOSIT IT BUILT', () => {
   });
 });
 
+const doorsWith = (facade: Record<string, unknown>, log: string[]): BalanceDoors => ({
+  facade: async () =>
+    facadeOf({
+      adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
+      balanceUnboundTransaction: async (_t: unknown, options: BalanceOptions) => {
+        log.push(`balance ${kindsOf(options)} ttl=${options.ttl.getTime()}`);
+        return 'recipe';
+      },
+      signRecipe: async (r: unknown) => {
+        log.push(`sign ${String(r)}`);
+        return 'signed';
+      },
+      finalizeRecipe: async (r: unknown) => {
+        log.push(`finish ${String(r)}`);
+        return { serialize: () => new Uint8Array([9, 9]) };
+      },
+      revert: async (r: unknown) => {
+        log.push(`revert ${String(r)}`);
+      },
+      ...facade
+    }),
+  untilRead: async () => undefined,
+  inHand: heldAlone,
+  signSegment: vi.fn<BalanceDoors['signSegment']>(),
+  now: () => 1_000
+});
+
 describe('THE PRESS', () => {
   const tx = txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]);
-  const doorsWith = (facade: Record<string, unknown>, log: string[]): BalanceDoors => ({
-    ledger: async () => L,
-    facade: async () =>
-      facadeOf({
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
-        balanceUnboundTransaction: async (_t: unknown, options: BalanceOptions) => {
-          log.push(`balance ${kindsOf(options)} ttl=${options.ttl.getTime()}`);
-          return 'recipe';
-        },
-        signRecipe: async (r: unknown) => {
-          log.push(`sign ${String(r)}`);
-          return 'signed';
-        },
-        finalizeRecipe: async (r: unknown) => {
-          log.push(`finish ${String(r)}`);
-          return { serialize: () => new Uint8Array([9, 9]) };
-        },
-        revert: async (r: unknown) => {
-          log.push(`revert ${String(r)}`);
-        },
-        shielded: aPartThatHasRead(),
-        unshielded: aPartThatHasRead(),
-        ...facade
-      }),
-    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
-    signSegment: vi.fn<BalanceDoors['signSegment']>(),
-    now: () => 1_000
-  });
 
   it('balances the shielded leg ONLY, signs, finishes, and hands back the bytes', async () => {
     const log: string[] = [];
-    expect(await payForTheDeposit(doorsWith({}, log), tx, PRIVATELY)).toBe(toBase64(new Uint8Array([9, 9])));
+    expect(await payForTheDeposit(doorsWith({}, log), tx, PRIVATELY)).toMatchObject({
+      finished: toBase64(new Uint8Array([9, 9]))
+    });
     expect(log).toEqual(['balance shielded ttl=1201000', 'sign recipe', 'finish signed']);
     expect([...PRIVATE_DEPOSIT_TOKEN_KINDS]).toEqual(['shielded']);
   });
@@ -414,27 +321,6 @@ describe('THE PRESS', () => {
     expect(log).toContain('revert failed');
   });
 
-  it("A FACADE HELD BEFORE THIS WALLET'S LEDGER READS NOTHING AND PAYS NOTHING, AND SAYS WHAT CLEARS IT", async () => {
-    // RED WHEN: the deposit is handed to a facade still acting before the production v9 fork, which reads it with the earlier ledger
-    const log: string[] = [];
-    const adopted: unknown[] = [];
-    const behind = doorsWith(
-      {
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 - 1n }),
-        adoptTransaction: (bytes: Uint8Array) => {
-          adopted.push(bytes);
-          return 'handle';
-        }
-      },
-      log
-    );
-    await expect(payForTheDeposit(behind, tx, PRIVATELY)).rejects.toThrow(
-      /could not learn from the network which ledger version.*asks the network again.*Nothing has been paid/su
-    );
-    expect(adopted).toEqual([]);
-    expect(log).toEqual([]);
-  });
-
   it('a balance that fails books nothing, so nothing is let go', async () => {
     const log: string[] = [];
     await expect(
@@ -457,286 +343,34 @@ describe('THE PRESS', () => {
 
 describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
   const tx = txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]);
-  const doorsOver = (parts: Record<string, unknown>, log: string[]): BalanceDoors => ({
-    ledger: async () => L,
-    facade: async () =>
-      facadeOf({
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
-        balanceUnboundTransaction: async (_t: unknown, o: BalanceOptions) => {
-          log.push(`balance ${kindsOf(o)}`);
-          return 'recipe';
-        },
-        signRecipe: async () => {
-          log.push('sign');
-          return 'signed';
-        },
-        finalizeRecipe: async () => {
-          log.push('finish');
-          return { serialize: () => new Uint8Array([9]) };
-        },
-        revert: async () => {
-          log.push('revert');
-        },
-        ...parts
-      }),
-    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
-    signSegment: vi.fn<BalanceDoors['signSegment']>(),
-    now: () => 1_000
-  });
 
-  it('A PRIVATE DEPOSIT IS NOT BALANCED UNTIL THE PRIVATE COINS HAVE BEEN READ TO THE END', async () => {
+  it('THE PART THAT PAYS, AND NOT THE OTHER, BEFORE ANYTHING IS BALANCED', async () => {
     const log: string[] = [];
-    const said: string[] = [];
-    const shielded = aPartStillReading();
-    const paid = payForTheDeposit(doorsOver({ shielded, unshielded: aPartThatHasRead() }, log), tx, PRIVATELY, {
-      onReading: () => said.push('reading'),
-      timers: handTimers()
-    });
-    await settle();
-    shielded.says(false, false);
-    shielded.says(true, false);
-    await settle();
-    /* RED WHEN: the wallet balances on a part that has not read the chain, or on one only connected. */
-    expect(log).toEqual([]);
-    expect(said).toEqual(['reading']);
-    shielded.says(true, true);
-    expect(await paid).toBe(toBase64(new Uint8Array([9])));
-    expect(log).toEqual(['balance shielded', 'sign', 'finish']);
-    /* And a part that had already read the chain when asked is let go too. */
-    const ready = aPartThatHasRead();
-    await payForTheDeposit(doorsOver({ shielded: ready }, []), tx, PRIVATELY, { timers: handTimers() });
-    /* RED WHEN: the wallet keeps listening to a part that answered while it was still subscribing. */
-    expect(ready.unsubscribed).toBe(1);
-    /* RED WHEN: the wallet keeps listening after it has what it waited for. */
-    expect(shielded.unsubscribed).toBe(1);
-  });
-
-  it('A PUBLIC DEPOSIT WAITS FOR THE PUBLIC COINS, AND ONLY FOR THEM', async () => {
-    const log: string[] = [];
-    const unshielded = aPartStillReading();
-    const shielded = aPartStillReading();
-    const doors = { ...doorsOver({ shielded, unshielded }, log), ownPublicAddress: () => 'me' };
-    const paid = payForTheDeposit(doors, tx, PUBLICLY, { timers: handTimers() }).catch((e: unknown) => e);
-    await settle();
-    shielded.says(true, true);
-    await settle();
-    /* RED WHEN: the public deposit balances before its public coins are read, or waits on the private ones instead. */
-    expect(log).toEqual([]);
-    unshielded.says(true, true);
-    await paid;
-    expect(log[0]).toBe('balance unshielded');
-    /* And the private part is not waited on at all: it never finishes here, and the public deposit is paid. */
-    const again: string[] = [];
-    const stillPrivate = aPartStillReading();
-    const readPublic = aPartStillReading();
-    const second = payForTheDeposit(
-      { ...doorsOver({ shielded: stillPrivate, unshielded: readPublic }, again), ownPublicAddress: () => 'me' },
-      tx,
-      PUBLICLY,
-      { timers: handTimers() }
-    ).catch((e: unknown) => e);
-    await settle();
-    stillPrivate.says(true, false);
-    readPublic.says(true, true);
-    await second;
-    /* RED WHEN: a public deposit also waits for the private coins to be read. */
-    expect(again[0]).toBe('balance unshielded');
-  });
-
-  it('A WALLET THE CHAIN NEVER ANSWERS PAYS NOTHING, BOOKS NOTHING, AND SAYS WHY', async () => {
-    const log: string[] = [];
-    const shielded = aPartStillReading();
-    const timers = handTimers();
-    const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, { timers }).catch((e: unknown) => e);
-    await settle();
-    shielded.says(false, false);
-    timers.fireAll();
-    const e = await paid;
-    /* RED WHEN: a wallet that never reached the chain goes on to balance, or fails for a reason nobody can act on. */
-    expect(e).toBeInstanceOf(ChainUnread);
-    expect(messageOf(e)).toBe(CHAIN_WOULD_NOT_ANSWER);
-    expect(CHAIN_WOULD_NOT_ANSWER).toMatch(
-      /could not reach the network to find your coins, so it paid nothing\. Check your connection and try again.*Nothing has been paid\.$/u
+    const untilRead: BalanceDoors['untilRead'] = async (parts) => void log.push(`read ${parts.join(',')}`);
+    await payForTheDeposit({ ...doorsWith({}, log), untilRead }, tx, PRIVATELY);
+    await payForTheDeposit({ ...doorsWith({}, log), untilRead, ownPublicAddress: () => 'me' }, tx, PUBLICLY).catch(
+      () => undefined
     );
-    /* RED WHEN: the wait asks for any other delay than the one it names. */
-    expect(new Set(timers.asked)).toEqual(new Set([CHAIN_SILENCE_GIVE_UP_MS]));
-    expect(log).toEqual([]);
-    /* RED WHEN: the clock is brought back inside the 20 to 30 seconds a new wallet waited for its first answer from stagenet. */
-    expect(CHAIN_SILENCE_GIVE_UP_MS).toBeGreaterThanOrEqual(90_000);
+    /* RED WHEN: a deposit is balanced before its own coins are read, or waits on the coins that do not pay. */
+    expect(log.filter((step) => /^(read|balance)/u.test(step)).map((step) => step.split(' ttl')[0])).toEqual([
+      'read shielded',
+      'balance shielded',
+      'read unshielded',
+      'balance unshielded'
+    ]);
   });
 
-  it('A READ THAT KEEPS MOVING IS NEVER CUT SHORT, AND EACH MOVE IS SAID', async () => {
+  it('AND PAYS NOTHING, BOOKS NOTHING AND SAYS WHY WHERE IT COULD NOT', async () => {
     const log: string[] = [];
-    let moved = 0;
-    const shielded = aPartStillReading();
-    const timers = handTimers();
-    const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, {
-      timers,
-      onRead: () => {
-        moved += 1;
-      }
-    });
-    await settle();
-    const first = timers.asked.length;
-    for (let applied = 1n; applied <= 50n; applied += 1n) {
-      shielded.says(true, false, applied * 100n, 5_000n);
-      /* RED WHEN: a move does not start the silence again, so a long read that keeps moving is cut off at the first clock. */
-      expect(timers.asked.length).toBe(first + Number(applied));
-      /* RED WHEN: the clock a move replaces is left running beside the new one. */
-      expect(timers.armed).toBe(1);
-    }
-    /* RED WHEN: the read's moves are not passed on, so nobody hears from a wallet that is reading. */
-    expect(moved).toBe(50);
-    shielded.says(true, true, 5_000n, 5_000n);
-    await paid;
-    expect(log[0]).toBe('balance shielded');
-  });
-
-  it('A READ THAT STOPS MOVING AFTER IT CONNECTED IS GIVEN UP ON, WITH NOTHING BOOKED, AND SAYS WHERE IT STOPPED', async () => {
-    const log: string[] = [];
-    let moved = 0;
-    const shielded = aPartStillReading();
-    const timers = handTimers();
-    const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, {
-      timers,
-      onRead: () => {
-        moved += 1;
-      }
-    }).catch((e: unknown) => e);
-    await settle();
-    shielded.says(true, false, 700n, 5_000n);
-    const armedBefore = timers.asked.length;
-    /* The same report again: a wallet that retries a lost connection quietly says nothing new. */
-    shielded.says(true, false, 700n, 5_000n);
-    shielded.says(true, false, 700n, 5_000n);
-    /* RED WHEN: a report that did not move keeps the read looking alive - the dead-socket wait that never ends. */
-    expect(timers.asked.length).toBe(armedBefore);
-    expect(moved).toBe(1);
-    timers.fireAll();
-    const e = await paid;
-    /* RED WHEN: a read that stopped part of the way through waits for ever, balances anyway, or reads as never having connected. */
-    expect(e).toBeInstanceOf(ChainUnread);
-    expect(messageOf(e)).toBe(CHAIN_WENT_QUIET);
-    expect(log).toEqual([]);
-  });
-
-  it('A RESTORED READ THAT STALLS AFTER IT HEARD THE NETWORK IS NOT TOLD IT COULD NOT REACH THE NETWORK', async () => {
-    const log: string[] = [];
-    const shielded = aPartStillReading();
-    const timers = handTimers();
-    const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, { timers }).catch((e: unknown) => e);
-    await settle();
-    /* A part restored from a snapshot says where its snapshot got to, and that it is not connected. */
-    shielded.says(false, false, 51_333n, 0n);
-    /* The network hands back the snapshot's last event first, and the part is connected from then on. */
-    shielded.says(true, false, 51_333n, 51_400n);
-    /* Then the connection drops part of the way through, and the part says so while it tries again. */
-    shielded.says(false, false, 51_333n, 51_400n);
-    timers.fireAll();
-    const e = await paid;
-    /* RED WHEN: the choice of words reads the part's connection now rather than whether it ever heard the network, so a
-     * restored read that stalls is told the wallet could not reach the network. */
-    expect(messageOf(e)).toBe(CHAIN_WENT_QUIET);
-    expect(log).toEqual([]);
-  });
-
-  it("THE PUBLIC PART'S PROGRESS IS READ IN ITS OWN WORDS: THE SAME REPORT AGAIN IS SILENCE, A NEW ONE IS MOVEMENT", async () => {
-    let observer: Parameters<WalletPartForBalancing['state']['subscribe']>[0] | null = null;
-    const unshielded: WalletPartForBalancing = {
-      state: {
-        subscribe: (o) => {
-          observer = o;
-          return { unsubscribe: () => undefined };
-        }
-      }
-    };
-    /* The SDK's own public progress, which says how far by transaction id and not by index. */
-    const says = (applied: bigint) =>
-      observer?.next({
-        progress: PublicProgress.createSyncProgress({
-          appliedId: applied,
-          highestTransactionId: 9_000n,
-          isConnected: true
-        })
-      });
-    const log: string[] = [];
-    let moved = 0;
-    const timers = handTimers();
-    const paid = payForTheDeposit(
-      { ...doorsOver({ shielded: aPartStillReading(), unshielded }, log), ownPublicAddress: () => 'me' },
-      tx,
-      PUBLICLY,
-      {
-        timers,
-        onRead: () => {
-          moved += 1;
-        }
-      }
-    ).catch((e: unknown) => e);
-    await settle();
-    says(700n);
-    const armedBefore = timers.asked.length;
-    /* The network repeats a public part's progress on a timer while nothing moves. */
-    says(700n);
-    says(700n);
-    /* RED WHEN: a public report that did not move keeps the read looking alive and says it is still reading. */
-    expect(timers.asked.length).toBe(armedBefore);
-    expect(moved).toBe(1);
-    says(701n);
-    /* RED WHEN: a public report that did move is not heard as movement. */
-    expect(timers.asked.length).toBe(armedBefore + 1);
-    expect(moved).toBe(2);
-    timers.fireAll();
-    expect(await paid).toBeInstanceOf(ChainUnread);
-    expect(log).toEqual([]);
-  });
-
-  it('A WALLET WHOSE READING FAILS OR ENDS BEFORE IT HAS READ TO THE END PAYS NOTHING AND SAYS SO', async () => {
-    for (const how of ['fails', 'ends'] as const) {
-      const log: string[] = [];
-      const shielded = aPartStillReading();
-      const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, { timers: handTimers() }).catch(
-        (e: unknown) => e
-      );
-      await settle();
-      shielded.says(true, false);
-      if (how === 'fails') shielded.breaks(new Error('socket closed'));
-      else shielded.ends();
-      const e = await paid;
-      /* RED WHEN: a read that failed or ended early is treated as a finished one, left waiting for ever, or reaches the person in the SDK's words. */
-      expect(e, how).toBeInstanceOf(ChainUnread);
-      expect(messageOf(e), how).toMatch(
-        /^this wallet stopped reading the network before it had found your coins, so it paid nothing\..*Nothing has been paid\.$/u
-      );
-      expect(messageOf(e), how).not.toMatch(/socket closed/u);
-      expect(log, how).toEqual([]);
-    }
-  });
-
-  it('A WALLET THAT CANNOT SAY WHETHER IT HAS READ THE CHAIN PAYS NOTHING', async () => {
-    const log: string[] = [];
-    const e = await payForTheDeposit(doorsOver({}, log), tx, PRIVATELY, { timers: handTimers() }).catch(
-      (x: unknown) => x
+    const untilRead = () => Promise.reject(new ChainUnread(CHAIN_WOULD_NOT_ANSWER));
+    const refused = await payForTheDeposit({ ...doorsWith({}, log), untilRead }, tx, PRIVATELY).catch(
+      (e: unknown) => e
     );
-    /* RED WHEN: a wallet with no report of its reading is taken to have read everything. */
-    expect(e).toBeInstanceOf(ChainUnread);
-    expect(log).toEqual([]);
-  });
-
-  it('A PERSON WHO SAID NO WHILE IT WAS READING IS NOT PAID FOR', async () => {
-    const log: string[] = [];
-    const shielded = aPartStillReading();
-    let wanted = true;
-    const paid = payForTheDeposit(doorsOver({ shielded }, log), tx, PRIVATELY, {
-      stillWanted: () => wanted,
-      timers: handTimers()
-    }).catch((e: unknown) => e);
-    await settle();
-    wanted = false;
-    shielded.says(true, true);
-    /* RED WHEN: the wallet books coins for a payment the person turned down while it was reading. */
-    expect(await paid).toBeInstanceOf(BalanceRefused);
+    /* RED WHEN: a wallet that never reached the chain goes on to balance, or the person is not told that nothing was paid. */
+    expect(refused).toBeInstanceOf(BalanceRefused);
+    expect(messageOf(refused)).toMatch(
+      /^this wallet could not reach the network.*try again later\. Nothing has been paid\.$/u
+    );
     expect(log).toEqual([]);
   });
 

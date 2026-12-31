@@ -47,19 +47,14 @@ describe('the application, served or previewed', () => {
 
 describe('the development server: what it may serve', () => {
   /* RED WHEN: the server may not serve the font package, a worker's folder or the folder of a package that carries WebAssembly, may serve the repository, its packages or its modules folder, or the list it serves from is not the one the config uses. */
-  it("may serve this application, each worker's folder, the font package and the folders of the four WebAssembly packages, and nothing else", () => {
+  it("may serve this application, each worker's folder, the font package and the folders of the two WebAssembly packages, and nothing else", () => {
     const allow = (config as { server?: { fs?: { allow?: string[] } } }).server?.fs?.allow;
     expect(allow).toBe(SERVED_FROM);
     const served = SERVED_FROM.map((p) => p.replace(/\/$/, ''));
     expect(served).toEqual([APP, ...new Set(ENTRIES.map((e) => dirname(e))), FONT, ...WASM_PACKAGES.map(folderOf)]);
-    /* RED WHEN: either prover, the contracts' or the network's, is left out, and a worker that proves with it stops in development. */
-    expect([...WASM_PACKAGES].sort()).toEqual([
-      '@midnightntwrk/ledger-v9',
-      '@midnightntwrk/onchain-runtime-v4',
-      '@midnightntwrk/zkir-v2',
-      '@midnightntwrk/zkir-v3'
-    ]);
-    expect(ENTRIES.length).toBe(2);
+    /* RED WHEN: the ledger or the contracts' runtime is left out, and the worker stops in development; or a prover is served. */
+    expect([...WASM_PACKAGES].sort()).toEqual(['@midnightntwrk/ledger-v9', '@midnightntwrk/onchain-runtime-v4']);
+    expect(ENTRIES.length).toBe(1);
     for (const wider of [
       REPO,
       `${REPO}/node_modules`,
@@ -288,7 +283,7 @@ describe.skipIf(!existsSync(CHROMIUM))(
       expect(errors).toEqual([]);
     }, 60_000);
 
-    /* RED WHEN: the vault worker stops with an error before it answers, or answers an ask by saying its ledger, on-chain runtime or prover did not load. */
+    /* RED WHEN: the vault worker stops with an error before it answers, or answers an ask by saying its ledger, or on-chain runtime did not load. */
     it('starts the vault worker, which loads the ledger and answers', async () => {
       const page = await browser.newPage();
       await page.goto(`${base}/`, { waitUntil: 'load' });
@@ -323,52 +318,6 @@ describe.skipIf(!existsSync(CHROMIUM))(
       expect(heard).toHaveLength(1);
       expect(heard[0]).toMatch(/^answer false /);
       expect(heard[0]).not.toMatch(/wbindgen|initiali[sz]ation|undefined|stopped|error/i);
-    }, 90_000);
-
-    /* RED WHEN: the proof worker stops with an error before it is ready, or its circuit checker (WebAssembly) does not start, so that a check of a bad proof request stops the worker instead of failing as a request. */
-    it('starts the proof worker, whose circuit checker answers', async () => {
-      const page = await browser.newPage();
-      await page.goto(`${base}/`, { waitUntil: 'load' });
-      const heard = await page.evaluate(
-        (url) =>
-          new Promise<string[]>((done) => {
-            const said: string[] = [];
-            const w = new Worker(url, { type: 'module' });
-            w.onerror = (e) => {
-              said.push(`error ${e.message}`);
-              done(said);
-            };
-            w.onmessage = (e) => {
-              const data: unknown = e.data;
-              if (typeof data !== 'object' || data === null) return;
-              const op = 'op' in data ? data.op : undefined;
-              const error = 'error' in data && typeof data.error === 'string' ? data.error : '';
-              /* The request names one of the network's own circuits, which is proved with the WebAssembly prover; the worker asks for its key, and this page, standing in for the vault worker, has none to give. */
-              if (op === 'ready')
-                w.postMessage({ op: 'check', keyLocation: 'midnight/zswap/spend', preimage: new Uint8Array(8) });
-              else if (op === 'lookupKey')
-                w.postMessage({
-                  op: 'answer',
-                  askId: 'askId' in data ? data.askId : undefined,
-                  ok: false,
-                  error: 'this page holds no keys'
-                });
-              else if (op === 'failure' || op === 'result') {
-                said.push(`${op} ${error}`);
-                done(said);
-              }
-            };
-            setTimeout(() => {
-              said.push('no answer');
-              done(said);
-            }, 60_000);
-          }),
-        entryUrl(ENTRIES[1]!)
-      );
-      await page.close();
-      expect(heard).toHaveLength(1);
-      expect(heard[0]).toMatch(/^(failure|result)/);
-      expect(heard[0]).not.toMatch(/wbindgen|initiali[sz]ation|undefined|error /i);
     }, 90_000);
 
     /* RED WHEN: the config prepares a package that carries WebAssembly, or leaves one of the workers' out of the list. */

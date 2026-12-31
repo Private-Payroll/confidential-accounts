@@ -105,6 +105,13 @@ const treeAt = (root) => {
 /** The package only the two web applications load. */
 const BROWSER_CODE = 'vaults-web-shared';
 
+/** The wallet SDK's packages that load none of its wallets: its address formats, its indexer client and its seeds. */
+const NO_WALLET_IN = /^@midnightntwrk\/wallet-sdk(?:\/|-)(?:address-format|indexer-client|hd)(?:\/|$)/u;
+/** Our own modules, outside the wallet, that load the SDK's wallets. */
+const LOADS_ONE = /^vaults-core\/midnight\/(?:dust-registration|node-refusal|projections-dust-wallet|sponsor)\.js$/u;
+const loadsAWallet = (name) =>
+  LOADS_ONE.test(name) || (/^@midnightntwrk\/wallet-sdk(?![a-z])/u.test(name) && !NO_WALLET_IN.test(name));
+
 const byPath = plugin['no-relative-packages'];
 const modulesByPath = over(byPath, nameIt);
 
@@ -136,6 +143,31 @@ export default {
           const said = `${found.name} is the browser's code, which the service runs without: move what both need into packages/core.`;
           context.report({ node: found.node, messageId: 'said', data: { said } });
         })
+    },
+    // The wallet SDK's wallets hold the thread they run in, so the wallet's worker alone loads them: `worker` names its files.
+    'names-no-wallet-of-the-sdk': {
+      meta: {
+        ...modulesByPath.meta,
+        schema: [
+          {
+            type: 'object',
+            properties: { worker: { type: 'array', items: { type: 'string' } } },
+            additionalProperties: false
+          }
+        ]
+      },
+      create(context) {
+        const ofTheWorker = new Set(context.options[0].worker);
+        if (ofTheWorker.has(relative(context.cwd, context.physicalFilename))) return {};
+        const isFile = (path) => existsSync(path) && statSync(path).isFile();
+        return visiting(({ form, types, name, node }) => {
+          if (form !== 'module' || types) return;
+          const file = /^\.\.?\//u.test(name) ? fileNamed(context.physicalFilename, name, isFile) : undefined;
+          if (!loadsAWallet(name) && (file === undefined || !ofTheWorker.has(relative(context.cwd, file)))) return;
+          const said = `${name} loads the wallet SDK's wallets, which freeze the screen: ask the wallet's worker for what it does, and take types alone from here.`;
+          context.report({ node, messageId: 'said', data: { said } });
+        });
+      }
     },
     'names-no-other-package-by-path': {
       meta: {

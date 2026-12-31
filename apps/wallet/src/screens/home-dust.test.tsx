@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
 import { feesOf, feesShownAs } from '../actions/hand-over-in-the-wallet.js';
 import { NightIntoDustContext } from '../chain/balance-context.js';
-import type { NightTurned } from '../chain/dust-registered.js';
+import type { NightTurned } from '../chain/night-into-dust.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { DustActions } from './home-dust.js';
 

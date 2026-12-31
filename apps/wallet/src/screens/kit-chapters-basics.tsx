@@ -10,20 +10,21 @@ import {
   CardTitle,
   Separator
 } from 'vaults-ui';
-import { GLYPH, Glyph } from '../glyphs.js';
+
 import { StatusAlert, StatusBadge } from '../components/status.js';
-import {
-  KIT_VARIANT,
-  KIT_SIZE,
-  BUTTON_VARIANTS,
-  BUTTON_SIZES,
-  BADGE_TONES,
-  COLOUR_ROLES,
-  TYPE_STEPS,
-  CHART_STEPS,
-  BY_REQUEST_ONLY
-} from './kit-specimens.js';
+import { GLYPH, Glyph } from '../glyphs.js';
 import { Chapter, Spec, Swatch } from './kit-parts.js';
+import {
+  BADGE_TONES,
+  BUTTON_SIZES,
+  BUTTON_VARIANTS,
+  BY_REQUEST_ONLY,
+  CHART_STEPS,
+  COLOUR_ROLES,
+  KIT_SIZE,
+  KIT_VARIANT,
+  TYPE_STEPS
+} from './kit-specimens.js';
 
 export function TokensChapter(): ReactNode {
   return (
@@ -191,7 +192,7 @@ export function BadgesChapter(): ReactNode {
       <Chapter
         id="badges"
         title="Badge"
-        says="Three of these are the payment statuses pending.ts actually has. The word is the
+        says="The words a payment's status is shown in are among these. The word is the
               fact; the colour only helps you find it."
       >
         <div className="flex flex-wrap items-center gap-3">
@@ -276,19 +277,8 @@ function CardSamples(): ReactNode {
 function CardActionSlots(): ReactNode {
   return (
     <>
-      {/* THE HEADER ACTION SLOT, WITH BOTH FILLINGS.
-       *
-       * It goes in `#/kit` beside its siblings with
-       * both fillings shown — a chevron and an icon button — so the shape
-       * is reviewed once rather than per screen. The two below are the two
-       * kinds of thing that will ever go in it: something that NAVIGATES
-       * and something that ACTS. They are `ButtonLink` and `Button` from
-       * this same kit, unchanged and unstyled by the slot, which is the
-       * whole claim — the slot decides WHERE, the screen decides WHAT.
-       *
-       * The chevron's href is `#/kit` because `kit.test.tsx` asserts every
-       * link on this page points at the gallery itself: the gallery is
-       * unlinked from the wallet, and a specimen is not an exception. */}
+      {/* The two kinds of thing the slot holds, one that goes somewhere and one that acts. Every link on this page points
+       * at the gallery itself, which nothing else in the wallet links to. */}
       <p className="m-0 mt-8 mb-4 text-sm text-muted-foreground">
         The header can carry <strong>one</strong> control on its right edge. It is a slot, not a button: the kit fixes
         the position — right edge, aligned to the title and not to the block beneath it — and the screen decides what

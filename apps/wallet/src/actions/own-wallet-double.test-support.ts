@@ -1,12 +1,10 @@
 /* A person's own wallet, stood in for: it reads a call as the ledger reads it, pays its fee with one DUST spend and hands it to the chain. Also a reader's own wallet. */
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { WalletError } from '@midnightntwrk/wallet-sdk/dust/v2';
 import { Effect } from 'effect';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { joinCodeAnswerFor, writeJoinCode } from 'midnight-identity/profile/join-code';
 import { type JoinCodeRequest, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
-import { of } from 'rxjs';
 import {
   dustSpentOn,
   type Finished,
@@ -21,13 +19,15 @@ import {
 import { ACCOUNT_IN_A_TEST } from 'vaults-web-shared/testing/record-tree-double.js';
 import { vi } from 'vitest';
 
+import { facadeWith } from '../chain/a-facade-for-balancing.test-support.js';
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import type { OwnWalletDoors } from '../chain/own-wallet.js';
+import { ownWalletOverAFacade, type WalletInATest } from '../chain/own-wallet-over-a-facade.test-support.js';
 import type { OwnWalletFacade } from '../chain/paid-from-own-dust.js';
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import { ownJoinKeysOf } from '../screens/join-code-reader-key.js';
 
-const FACADE_CALLS = [
-  'state',
+/** A fake facade that a fee is paid by. */
+export const facadeOf = facadeWith<OwnWalletFacade>([
   'adoptTransaction',
   'estimateTransactionFee',
   'balanceFinalizedTransaction',
@@ -35,15 +35,7 @@ const FACADE_CALLS = [
   'finalizeRecipe',
   'submitTransaction',
   'revert'
-];
-
-/** A fake facade, held to having every call a fee payment makes and a DUST part. */
-export const facadeOf = (fake: Record<string, unknown>): OwnWalletFacade => {
-  const hasEveryCall = (x: Record<string, unknown>): x is Record<string, unknown> & OwnWalletFacade =>
-    FACADE_CALLS.every((k) => typeof x[k] === 'function') && typeof x.dust === 'object';
-  if (!hasEveryCall(fake)) throw new Error('the fake facade lacks a call a fee payment makes');
-  return fake;
-};
+]);
 
 /** The words each transaction a wallet read was written as, by the names the chain knows it by. */
 const wordsOf = new Map<string, string>();
@@ -105,27 +97,16 @@ export interface TakesCalls {
 /** The person's own wallet: pays each call's fee with one DUST spend and hands it to the chain; `adds` is anything more it would add. */
 export const ownWalletOver = (chain: TakesCalls, log: string[], o: Over = {}): OwnWalletDoors => {
   const callRead = callReader(o.account ?? ACCOUNT_IN_A_TEST, o.call, o.reads);
-  return {
+  return ownWalletOverAFacade({
     ledger: async () => ({
       Transaction: {
         deserialize: (_s: 'signature', _p: 'proof', _b: 'pre-binding', raw: Uint8Array) =>
           callRead(Buffer.from(raw).toString('base64'))
       }
     }),
-    signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
+    signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
     facade: async () =>
       facadeOf({
-        dust: {
-          state: {
-            subscribe: (w: {
-              next: (s: { progress: { isConnected: boolean; isStrictlyComplete(): boolean } }) => void;
-            }) => {
-              w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => undefined };
-            }
-          }
-        },
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         /* A handle the facade adopts carries the finished call its bytes are, read as the ledger reads them. */
         adoptTransaction: (raw: Uint8Array) => finishedFrom(raw),
         estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
@@ -155,7 +136,7 @@ export const ownWalletOver = (chain: TakesCalls, log: string[], o: Over = {}): O
           log.push('fee undone');
         }
       })
-  };
+  });
 };
 
 /** The code a reader's own wallet, made from the secret `fill` repeats, signs for `person` when the company asks for it from `origin`. */

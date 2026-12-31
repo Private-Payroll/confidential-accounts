@@ -1,9 +1,9 @@
-import jsQR from 'jsqr';
 import QRCode from 'qrcode';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
 import { describeFailure } from '../lib/failure-text.js';
+import type { codeInAPicture } from './code-in-a-picture.js';
 import { CopyButton } from './ui.js';
 
 /* Pairing payloads shown as QR codes with a text form, and read back. The two comparison digits must never pass
@@ -61,6 +61,22 @@ export function QrPanel({
   );
 }
 
+type Reader = typeof codeInAPicture;
+
+const NO_READER =
+  'The part of this wallet that reads a code from the camera could not be loaded, so the camera was not started. ' +
+  'Try again, or type the code below.';
+
+/** What reads a code in a picture, or null when it could not be loaded. */
+const readerLoaded = (): Promise<Reader | null> =>
+  import('./code-in-a-picture.js').then(
+    (loaded) => loaded.codeInAPicture,
+    (cause: unknown) => {
+      console.warn('The reader of codes could not be loaded.', cause);
+      return null;
+    }
+  );
+
 /** Reads a payload the other device shows, by camera where the browser offers one or by typing it. */
 export function ScanInput({
   label,
@@ -75,6 +91,7 @@ export function ScanInput({
 }): ReactNode {
   const [typed, setTyped] = useState('');
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const reader = useRef<Reader | null>(null);
   const [cameraProblem, setCameraProblem] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mountedRef = useRef(true);
@@ -93,6 +110,12 @@ export function ScanInput({
 
   const startCamera = async (): Promise<void> => {
     setCameraProblem(null);
+    reader.current ??= await readerLoaded();
+    if (!mountedRef.current) return;
+    if (reader.current === null) {
+      setCameraProblem(NO_READER);
+      return;
+    }
     try {
       const granted = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' }
@@ -137,8 +160,8 @@ export function ScanInput({
         if (context) {
           context.drawImage(video, 0, 0);
           const image = context.getImageData(0, 0, canvas.width, canvas.height);
-          const found = jsQR(image.data, image.width, image.height);
-          if (found && found.data.trim() !== '') {
+          const found = reader.current?.(image.data, image.width, image.height);
+          if (found != null && found.data.trim() !== '') {
             live = false;
             setStream(null); /* cleanup below stops the tracks */
             onPayloadRef.current(found.data.trim());

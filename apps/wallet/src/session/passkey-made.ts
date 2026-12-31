@@ -3,7 +3,8 @@ import type { ChallengeStore, Passkey } from 'midnight-identity';
 import { toBase64Url, verifyRegistration } from 'midnight-identity';
 import { createPasskey } from 'midnight-identity/browser';
 
-import { ORIGIN, RP_ID, RP_NAME } from '../config.js';
+import { RP_NAME } from '../config.js';
+import { ORIGIN, RP_ID } from '../page-origin.js';
 
 export interface PasskeyAsked {
   readonly walletName: string | null;

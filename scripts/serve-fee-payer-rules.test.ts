@@ -103,14 +103,16 @@ describe('the process itself, read rather than run', () => {
   /* RED WHEN: a wallet is brought up before the settings are checked. */
   it('checks its settings before it brings a wallet up', () => {
     const check = text.indexOf('feePayerSetupFrom(');
-    const bringUp = text.indexOf('bringUpWallet(');
+    const bringUp = text.indexOf('heldFeePayer(');
     expect(check).toBeGreaterThan(-1);
     expect(bringUp).toBeGreaterThan(check);
   });
 
-  /* RED WHEN: the fee payer is built some way other than the shared construction, which carries the ceiling. */
-  it("builds each payment's fee payer through the shared construction, with the ceiling", () => {
-    expect(text).toMatch(/feePayerOver\([\s\S]*?setup\.ceiling\s*,?\s*\)/);
+  /* RED WHEN: its wallet is held another way than the application's own payer, so nothing builds it again when it loses DUST. */
+  it('builds one fee payer, over a held wallet, through the shared construction with the ceiling', () => {
+    expect(text.match(/feePayerHeldOver\(/g)).toHaveLength(1);
+    expect(text).not.toMatch(/bringUpWallet/);
+    expect(text).toMatch(/feePayerHeldOver\([\s\S]*?setup\.ceiling\s*,?\s*\)/);
     expect(text).not.toMatch(/new WalletFeeSponsor/);
   });
 });

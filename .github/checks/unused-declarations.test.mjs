@@ -5,7 +5,6 @@ import { namesIn } from '../../lint/module-names.mjs';
 import {
   commandsIn,
   faultsOf,
-  LOADED_BY_ANOTHER,
   referencesIn,
   RUNS_THE_SERVICE,
   toolsOf,
@@ -57,16 +56,12 @@ test('a declaration nothing names is refused, in whichever section it sits', () 
   );
 });
 
-test('types, a script, a tool kept elsewhere and the one package loaded for another each count', () => {
+test('types, a script and a tool kept elsewhere each count', () => {
   const types = { '@types/a': '1', '@types/node': '1', '@types/z': '1' };
   assert.deepEqual(faults({ devDependencies: types }, { tests: ['a'], types: ['node'] }), [
     'declares @types/z, which nothing there names: take it out'
   ]);
   assert.equal(faults({ devDependencies: { a: '1' } }, { elsewhere: new Set(['a']) }).length, 0);
-  assert.deepEqual([...LOADED_BY_ANOTHER], [['rollup', 'vite-plugin-top-level-await']]);
-  assert.equal(faults({ devDependencies: { rollup: '1' } }).length, 1);
-  const both = { devDependencies: { rollup: '1', 'vite-plugin-top-level-await': '1' } };
-  assert.deepEqual(faults(both, { tests: ['vite-plugin-top-level-await'] }), []);
 });
 
 test('a dependency only tests and tools use is refused, and one the service is started with is required', () => {

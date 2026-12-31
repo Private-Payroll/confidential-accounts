@@ -9,10 +9,10 @@ import { parseAsk } from 'midnight-identity/profile/request';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import type { BalanceEngine, BalanceState } from '../chain/balance.js';
-import { GIVE_UP_AFTER_MS, NIGHT_RAW } from '../chain/balance.js';
 import { type BalanceEngines, BalanceEnginesContext } from '../chain/balance-context.js';
-import { NIGHT_UNSHIELDED_RAW } from '../chain/unshielded.js';
+import type { BalanceEngine, BalanceState } from '../chain/balance-state.js';
+import { GIVE_UP_AFTER_MS, NIGHT_RAW } from '../chain/balance-state.js';
+import { NIGHT_UNSHIELDED_RAW } from '../chain/balance-state.js';
 import WORDS from '../locales/en.json';
 import { messageFrom } from '../testing/a-message.js';
 import { aBrowserWith } from '../testing/open-wallet.js';

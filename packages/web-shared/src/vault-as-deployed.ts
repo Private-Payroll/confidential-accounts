@@ -1,5 +1,7 @@
 /** A vault as the deploy the chain recorded at its address left it, judged in the vault worker as one this company holds. */
+import { sha256 } from '@noble/hashes/sha2.js';
 import { operationsFromContractState, releasedVersionOf } from 'midnight-identity/profile/contract-keys';
+import { fromHex } from 'vaults-core/core/crypto.js';
 import { serializedOf } from 'vaults-core/midnight/serialized-bytes.js';
 import {
   authorityOfState,
@@ -8,7 +10,6 @@ import {
   type VaultStartingLedger
 } from 'vaults-core/midnight/vault-circuits.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
@@ -54,9 +55,9 @@ export const startingLedgerThrough =
     startingLedgerFrom(d.vault.ledger(d.runtimeState.deserialize(bytesOfState(state)).data));
 
 /** Why a vault, as it stood at the end of its deploy's block, is not one this company can use; null when it was born held. Held
- * to `holders` and this build's keys, or its own time's super admins and any published keys; `again` reads it as it is today. */
+ * to `holders` and this build's circuits by their digests, or its own time's super admins and any published keys; `again` reads it as it is today. */
 export const vaultAsDeployed = async (
-  d: Pick<WorkerDeps, 'ledger' | 'runtimeState' | 'vault' | 'vaultKeys'>,
+  d: Pick<WorkerDeps, 'runtimeState' | 'vault'>,
   ask: { vault: string; account: string; holders: Committee | 'at-its-deploy'; again?: boolean },
   source: Pick<VaultChainSource, 'deployState' | 'contractState' | 'stateWhenDeployed'>
 ): Promise<string | null> => {
@@ -72,13 +73,14 @@ export const vaultAsDeployed = async (
   const ofItsTime = ask.holders === 'at-its-deploy';
   const holders = ask.holders === 'at-its-deploy' ? await heldThenBy(source, ask) : ask.holders;
   if (typeof holders === 'string') return `this is not ${what}: ${holders}`;
-  const verifierKeys = new Map(await d.vaultKeys.getVerifierKeys(VAULT_CIRCUITS));
+  const digests = Object.entries(d.vault.expectedVk).map(([circuit, digest]) => [circuit, fromHex(digest)] as const);
   return vaultBornHeldRefusal(
     initialState,
     {
       account: ask.account,
       holders,
-      verifierKeys,
+      verifierKeys: new Map(digests),
+      digest: sha256,
       ...(ofItsTime ? { published: notPublished } : {}),
       startingLedgerOf: startingLedgerThrough(d)
     },

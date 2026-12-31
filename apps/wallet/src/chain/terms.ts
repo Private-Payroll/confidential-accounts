@@ -1,11 +1,11 @@
 /** The network's terms, shown once in a browser and never in the way of a payment. */
-import { WalletFacade } from '@midnightntwrk/wallet-sdk';
+import { FetchTermsAndConditions } from '@midnightntwrk/wallet-sdk-indexer-client';
+import { QueryRunner } from '@midnightntwrk/wallet-sdk-indexer-client/effect';
 import { OF_THE_BROWSER, WalletKinds } from 'midnight-identity/store';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { isFields } from '../accounts/record-checks.js';
-import { NETWORK } from '../config.js';
-import { FACADE_CONFIG } from './facade.js';
+import { INDEXER_HTTP_URL, NETWORK } from '../config.js';
 
 export interface TermsSeen {
   /** The hex SHA-256 of the terms document, as the indexer reported it. */
@@ -38,7 +38,11 @@ export async function recordTermsSeen({ hash, url }: Pick<TermsSeen, 'hash' | 'u
     .change([ROW], () => ({ put: [{ ...ROW, value }], answer: undefined }));
 }
 
-/** The network's current terms, asked of the indexer. */
-export function fetchNetworkTerms(): Promise<{ hash: string; url: string }> {
-  return WalletFacade.fetchTermsAndConditions(FACADE_CONFIG);
+/** The network's current terms, asked of the indexer.
+ * @throws when it does not answer, or the network has set none. */
+export async function fetchNetworkTerms(): Promise<{ hash: string; url: string }> {
+  const { block } = await QueryRunner.runPromise(FetchTermsAndConditions, {}, { url: INDEXER_HTTP_URL });
+  const terms = block?.systemParameters?.termsAndConditions;
+  if (!terms) throw new Error('Terms and Conditions are not currently set on the network.');
+  return terms;
 }

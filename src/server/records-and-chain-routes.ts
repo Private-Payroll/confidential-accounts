@@ -46,7 +46,6 @@ import {
   seatDirectoryRoutes
 } from './seat-directory-route.js';
 import { signerRoutes, type SignerRouteStore } from './signer-routes.js';
-import { type VaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
 import { accountCreationExpectationsIn, vaultChainFromTheIndexer } from './vault-chain.js';
 import {
   companyVaultAt,
@@ -84,7 +83,6 @@ export interface RecordsAndChainParts {
   readonly book: ContractBook;
   readonly companyRecords: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'>;
   readonly NETWORK: ReturnType<typeof theNetwork>;
-  readonly artefactPlaces: VaultArtefactPlaces;
   readonly authed: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly meteredOfferLookup: (req: express.Request, res: express.Response) => Promise<boolean>;
@@ -297,7 +295,6 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
   const { authed, member, store, ledger, startup, book, companyRecords, NETWORK } = parts;
   const { records, theChain, directoryChain, directoryNow } = reads;
   /* Mounted before the general parser: a deploy is larger than most bodies. */
-  app.use(vaultArtefactRoutes(parts.artefactPlaces));
   app.use(
     seatDirectoryRoutes({
       signedIn: (req, res, next) => authed(req, res, next),

@@ -1,7 +1,7 @@
 /** The page's half of a person's identity: the sign-in, and what the person's wallet read from their saved keys for
  * this tab. Nothing here opens the saved keys or signs as a seat; it is memory only, so a reload asks the wallet again. */
 import type { StepAt } from 'midnight-identity/profile/channel';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { type AccountAddress, type CompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { CopyHandedIn, FoundingAsked, PayKeyCopyHandedIn } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, KeysRead, SealedKeyring, UnreadName } from 'midnight-identity/profile/unlock';
 import { type Hex, type Sealed, toHex } from 'vaults-core/core/crypto.js';
@@ -22,14 +22,14 @@ import {
 } from './service-transport.js';
 import { challengeOf, HANDED_OVER, signedInNowOf, signedInOf } from './sign-in-answers.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
+import { forgetTheWalletsIndexer, putAway, theWalletNamedItsIndexer } from './wallet-asks.js';
 import {
-  doneWaiting,
-  forgetTheWalletsIndexer,
-  openTheWallet,
-  putAway,
-  theWalletNamedItsIndexer
-} from './wallet-asks.js';
-import { askWalletToSignIn, type Openable, WalletClosed, type WalletDialog } from './wallet-sign-in.js';
+  askWalletToSignIn,
+  type Openable,
+  openWalletDialog,
+  WalletClosed,
+  type WalletDialog
+} from './wallet-sign-in.js';
 /* The screen that draws the waiting needs the type, and it should not have to
  * know which file below this one the wallet plumbing lives in. */
 export type { WalletDialog } from './wallet-sign-in.js';
@@ -53,7 +53,6 @@ import {
   forgetTheReleasedKeys,
   holdTheCompanyKey
 } from './keys-released-here.js';
-import { onlyCompanyLabels, rememberedCompanies } from './my-payslips.js';
 import { copiesAskedOf, releasedOpeners } from './own-copy-opened.js';
 import { writesNoSavedKeys } from './saved-keys-not-written-here.js';
 import { NOT_THE_SAME_WALLET, SavedKeysDidNotOpen, SavedKeysWentBack, WENT_BACK } from './saved-keys-refused.js';
@@ -193,7 +192,7 @@ export async function signInWithWallet(
   view: Openable = walletInThisPage(window)
 ): Promise<Me> {
   /* Opened in the click, before anything is awaited: a dialog opened after an `await` is blocked as a pop-up. */
-  const dialog = openTheWallet(view, walletOrigin);
+  const dialog = openWalletDialog(view, walletOrigin);
   try {
     const challenge = challengeOf(await personOnPage.challenge());
     const response = await askWalletToSignIn(
@@ -214,8 +213,6 @@ export async function signInWithWallet(
   } catch (e) {
     putAway(dialog);
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 
@@ -315,8 +312,6 @@ export async function openKeysWithWallet(
    * can be driven in a test with no browser. */
   view: Openable = walletInThisPage(window),
   atOrigin: string = window.location.origin,
-  /* The dialog a longer journey already opened in its own click. */
-  already?: WalletDialog,
   /* The record id of the company the person opened, whose vault balances are opened with the saved keys. */
   opening?: string,
   /* What the company's newer keys are sealed in for this seat, so the one question opens those too. */
@@ -325,7 +320,7 @@ export async function openKeysWithWallet(
   if (!sessionLive) throw new Error('not signed in');
 
   /* Opened in the click, before anything is awaited: a dialog opened after an `await` is blocked as a pop-up. */
-  const dialog = openTheWallet(view, walletOrigin, already);
+  const dialog = openWalletDialog(view, walletOrigin);
   const what = opening === undefined ? 'opening your saved keys' : 'opening a company';
   const at = { step: OPEN_STEP.naming as OpenStep };
   try {
@@ -343,17 +338,12 @@ export async function openKeysWithWallet(
     notePreparing(
       `${what}: stopped while ${at.step} (${kindOf(e)})${before ? ', before anything was asked of the wallet' : ''}`
     );
-    /* A dialog a longer journey opened is that journey's to put away. */
-    if (!already) {
-      try {
-        if (before) dialog.notAsking?.(NOT_ASKED_AT[at.step]);
-      } finally {
-        putAway(dialog);
-      }
+    try {
+      if (before) dialog.notAsking?.(NOT_ASKED_AT[at.step]);
+    } finally {
+      putAway(dialog);
     }
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 
@@ -542,7 +532,7 @@ export async function companyKeysForVaults(
   let companyKey = companyKeyReleasedFor(accountId);
   let committeeKey = committeeKeyReleasedFor(accountId);
   if (companyKey === null || committeeKey === null || copies.length > 0 || payKeyCopies.length > 0) {
-    const dialog = openTheWallet(view, walletOrigin);
+    const dialog = openWalletDialog(view, walletOrigin);
     try {
       await openKeysOnceOpen(walletOrigin, view, atOrigin, dialog, {
         ...company,
@@ -552,8 +542,6 @@ export async function companyKeysForVaults(
     } catch (e) {
       putAway(dialog);
       throw e;
-    } finally {
-      doneWaiting();
     }
     companyKey = companyKeyReleasedFor(accountId);
     committeeKey = committeeKeyReleasedFor(accountId);
@@ -573,7 +561,7 @@ export async function walletKeyForAnInvitation(
   atOrigin: string = window.location.origin
 ): Promise<{ tag: 'schnorr'; value: string }> {
   if (!sessionLive) throw new Error('not signed in');
-  const dialog = openTheWallet(view, walletOrigin);
+  const dialog = openWalletDialog(view, walletOrigin);
   try {
     const { committeeKey } = await openKeysOnceOpen(walletOrigin, view, atOrigin, dialog, { ...company });
     const key = schnorrKeyOf(committeeKey);
@@ -585,8 +573,6 @@ export async function walletKeyForAnInvitation(
   } catch (e) {
     putAway(dialog);
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 
@@ -642,12 +628,12 @@ export async function signOut(): Promise<{ ended: boolean; anotherPerson: boolea
 
 /* ---------------- the keyring ---------------- */
 
-/** The companies that pay the signed-in person: from their saved keys once the wallet has read them for this tab, and
- * what this browser holds for them alone. Never another person's. */
-export function companiesThatPayYou(storage?: Pick<Storage, 'getItem'> | null): string[] {
-  if (me === null) return [];
-  const saved = read === null ? [] : onlyCompanyLabels(keyring.paidBy ?? []);
-  return [...new Set([...saved, ...rememberedCompanies(me.id, storage)])];
+/** The companies that pay the signed-in person, each well-formed label once, from their saved keys once the wallet has
+ * read them for this tab; never another person's. */
+export function companiesThatPayYou(): CompanyLabel[] {
+  if (me === null || read === null) return [];
+  const labels = (keyring.paidBy ?? []).map((label) => readCompanyLabel(label));
+  return [...new Set(labels.filter((label): label is CompanyLabel => label !== null))];
 }
 
 /** The doors over this person's owed directory entry for `accountId`, as the wallet read it: letting it go refuses here. */
@@ -684,7 +670,7 @@ export async function actOnACompanyInTheWallet(
 ): Promise<ActOutcome> {
   if (!sessionLive || me === null) throw new Error('not signed in');
   const person = me.id;
-  const dialog = openTheWallet(view, walletOrigin);
+  const dialog = openWalletDialog(view, walletOrigin);
   const send = walletCallsOnPage(() => (me === null ? null : me.id));
   try {
     const handedIn = await savedKeysForTheWallet();
@@ -722,7 +708,6 @@ export async function actOnACompanyInTheWallet(
     putAway(dialog);
     throw e;
   } finally {
-    doneWaiting();
     /* Whatever the action wrote, this page read the company before it: what it read is stale, and whoever holds it is told. */
     if (typeof intent['record'] === 'string')
       readsAreStale({ company: intent['record'], why: STALE.actedInTheWallet, signedIn: true });

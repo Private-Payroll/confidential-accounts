@@ -2,13 +2,9 @@ import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { of } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 
-import {
-  addedMoreThanTheFeeRefusal,
-  FeeRefused,
-  OwnFeeNotPaid,
-  type OwnWalletFacade,
-  paidFromOwnDust
-} from './paid-from-own-dust.js';
+import { heldAlone } from './coins-in-hand.js';
+import { FeeRefused, OwnFeeNotPaid } from './fee-refused.js';
+import { addedMoreThanTheFeeRefusal, type OwnWalletFacade, paidFromOwnDust } from './paid-from-own-dust.js';
 
 /* A finished transaction's fee is paid from the person's own DUST only after they confirm it, and only with DUST; the SDK's facade is stood in. */
 
@@ -106,6 +102,8 @@ const facadeWith = (
     original,
     doors: {
       facade: async () => facade,
+      untilRead: async () => undefined,
+      inHand: heldAlone,
       signSegment: () => () => {
         throw new Error('nothing is signed here');
       }
@@ -121,7 +119,7 @@ const wayWith = (yes: boolean, did: string[], shown: bigint[] = []) => ({
     did.push('asked');
     return yes;
   },
-  handedOver: () => {
+  leave: async () => {
     did.push('handed over');
   },
   send: async (facade: OwnWalletFacade, paid: Parameters<OwnWalletFacade['submitTransaction']>[0]) =>

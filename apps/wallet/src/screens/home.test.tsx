@@ -9,15 +9,18 @@ import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { placePieces } from '../accounts/pieces.js';
-import type { BalanceEngine } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
-import { readSends, type ResolutionDoors, sendRecordsFor } from '../chain/pending.js';
+import type { BalanceEngine } from '../chain/balance-state.js';
+import { readSends, sendRecordsFor } from '../chain/pending.js';
+import type { PendingOutcome } from '../chain/send-record.js';
+import { beingMade } from '../chain/sends-being-made.js';
+import type { FollowsSends } from '../chain/sends-followed-here.js';
 import { NETWORK } from '../config.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { aFreshBrowser, aSecondTab, aWalletHere } from '../testing/wallets-here.js';
 import { Home } from './home.js';
-import { PendingSendsCard } from './home-wallet-cards.js';
+import { PendingSendsCard } from './home-payments.js';
 
 /* The home screen marks an account secured only on this account's own record, never on a record of another one. */
 
@@ -190,32 +193,53 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
         recipientBech32: `mn_addr_stagenet1someoneelsewhoiswaiting${key}`,
         stars: 1_500_000_000n,
         feeSpecks: 681_461_485_385_268n,
-        ttlAt: Date.now() + 60 * 60 * 1000
+        ttlAt: Date.now() + 60 * 60 * 1000,
+        parts: [1],
+        feeSpent: ['7'],
+        fromBlock: '1'
       },
       new Set()
     );
-  const chainSays = (status: ResolutionDoors['status']): ResolutionDoors => ({
-    status,
-    newestBlockTime: async () => Date.now(),
-    now: Date.now
-  });
-  const silent = chainSays(async () => ({ found: false }));
-  const asked = vi.fn(async () => ({ found: false }) as const);
+  /** The worker as the card asks it: it answers each payment it is given with `outcome`, or nothing yet. */
+  const says = (outcome: PendingOutcome | null, onceMore: PendingOutcome | null = null) => {
+    const letGo = vi.fn();
+    const follow = vi.fn<FollowsSends['follow']>((_, sends, heard) => {
+      if (outcome !== null) for (const { identifiers } of sends) heard(identifiers[0] ?? '', outcome);
+      return letGo;
+    });
+    return { follow, letGo, lookOnceMore: vi.fn<FollowsSends['lookOnceMore']>(async () => onceMore) };
+  };
+  const silent = says(null);
+  const theCard = (follows: FollowsSends = silent, of = secret) => (
+    <PendingSendsCard identity={identityFromSecret(of)} secret={of} follows={follows} />
+  );
 
   beforeEach(async () => {
-    asked.mockClear();
+    silent.follow.mockClear();
     browser = await aBrowserWith(secret);
   });
 
-  it('renders nothing and asks nothing when nothing is pending', () => {
-    const { container } = render(<PendingSendsCard secret={secret} resolution={chainSays(asked)} />);
+  it('tells of a payment that stopped after its screen was left, in the words of its refusal, until it was seen', async () => {
+    const note = beingMade(walletIdOf(secret), { recipientBech32: 'mn_addr_stagenet1recipient', stars: 25_000_000n });
+    render(theCard());
+    expect(screen.queryByText(/A payment did not go through\./u)).toBeNull();
+    act(() => note.stopped({ name: 'refused', code: 'went-wrong', message: 'our own words' }));
+    /* RED WHEN: a person who left the screen is never told that nothing was sent. */
+    expect(await screen.findByText(/A payment did not go through\./u)).toBeTruthy();
+    expect(screen.getByText(/This payment was not sent, and no money moved\./u)).toBeTruthy();
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByText(/A payment did not go through\./u)).toBeNull());
+  });
+
+  it('renders nothing, asks nothing and so opens no wallet when nothing is pending', () => {
+    const { container } = render(theCard());
     expect(container.textContent).toBe('');
-    expect(asked).not.toHaveBeenCalled();
+    expect(silent.follow).not.toHaveBeenCalled();
   });
 
   it('an unresolved payment is carried, watched, and warns against sending again', async () => {
     await paid();
-    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    render(theCard());
     expect(screen.getByText(/A payment is still confirming\./u)).toBeTruthy();
     // RED WHEN: NIGHT is shown in a spelling the amount box refuses.
     expect(screen.getByText(/1500 tNIGHT/u)).toBeTruthy();
@@ -225,37 +249,142 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
 
   it('resolves itself on mount, and the answer stays until understood, which hides it and keeps the record', async () => {
     await paid();
-    const landed = chainSays(async () => ({ found: true, status: 'SUCCESS' }));
-    render(<PendingSendsCard secret={secret} resolution={landed} />);
+    const landed = says({ name: 'sent', at: 1 });
+    render(theCard(landed));
     expect(await screen.findByText(/That payment went through\./u)).toBeTruthy();
     expect(screen.queryByText(/still confirming/iu)).toBeNull();
     fireEvent.click(screen.getByText('Understood'));
     await waitFor(() => expect(screen.queryByText(/went through/u)).toBeNull());
     expect((await readSends(secret)).records).toMatchObject([{ key: 'idA', understood: true }]);
+    /* RED WHEN: a payment whose end the chain itself has said goes on being asked about. */
+    expect(landed.follow).toHaveBeenCalledTimes(1);
+    expect(landed.letGo).toHaveBeenCalledTimes(1);
   });
 
   it('a chain answer of FAILURE is said as failed, in words that are true of the money', async () => {
     await paid();
-    const failed = chainSays(async () => ({ found: true, status: 'FAILURE' }));
-    render(<PendingSendsCard secret={secret} resolution={failed} />);
+    render(theCard(says({ name: 'failed', at: 1, reason: 'The network refused it, in words for a person.' })));
     expect(await screen.findByText(/A payment did not go through\./u)).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toMatch(/network refused this payment, so the money was not sent/u);
+    expect(screen.getByRole('alert').textContent).toContain('The network refused it, in words for a person.');
   });
 
-  it('one nobody could confirm says to ask whether it arrived, never that the chain confirmed it', async () => {
+  const told = () => screen.getByRole('alert').textContent ?? '';
+
+  it('one that never went through says that the money is here and may be paid again, and is still asked about', async () => {
     await paid();
-    await records.settle('idA', { name: 'unconfirmed', at: 1 });
-    render(<PendingSendsCard secret={secret} resolution={silent} />);
-    const told = screen.getByRole('alert').textContent ?? '';
-    expect(told).toMatch(/could not confirm that this payment went through.*Ask the person you paid.*private payment/u);
-    expect(told).toContain('idA');
-    expect(told).not.toMatch(/confirmed on the chain|That payment went through|did not go through/u);
+    const never = says({ name: 'never', at: 1 });
+    render(theCard(never));
+    expect(await screen.findByText(/A payment never went through/u)).toBeTruthy();
+    expect(told()).toMatch(/It never went through\. The money is still in this wallet\..*safely pay it again/u);
+    /* RED WHEN: a payment told as never gone through is asked about no more, so a later landing is never heard. */
+    await waitFor(() =>
+      expect(never.follow.mock.lastCall?.[1]).toMatchObject([{ identifiers: ['idA'], isEnded: true }])
+    );
     fireEvent.click(screen.getByText('Understood'));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(never.letGo).toHaveBeenCalledTimes(2);
+  });
+
+  it('one that landed after all is shown once more though it was understood, and says what that means', async () => {
+    await paid();
+    await records.settle('idA', { name: 'never', at: 1 });
+    render(theCard());
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await records.settle('idA', { name: 'sent', at: 2 });
+    /* RED WHEN: a person who may have paid twice is not told. */
+    expect(await screen.findByText(/That payment went through\./u)).toBeTruthy();
+    expect(told()).toMatch(/If you paid it again, it was paid twice/u);
+  });
+
+  it('one the node called final and nobody has seen says so, and does not claim the chain confirmed it', async () => {
+    await paid();
+    await records.settle('idA', { name: 'sent', at: 1, unseen: true });
+    render(theCard());
+    const card = screen.getByRole('status').textContent ?? '';
+    expect(card).toMatch(/The network took this payment.*has not yet seen for itself how it ended/u);
+    expect(card).not.toMatch(/Confirmed on the chain|went through/u);
+  });
+
+  it.each([
+    [undefined, /cannot tell whether it went through.*Ask the person you paid.*private payment/u],
+    [true as const, /DUST set aside for its fee has been spent, so it may well have gone through/u]
+  ])('one nobody can say of offers one button, never Understood', async (feeGone, says_) => {
+    await paid();
+    await records.settle('idA', { name: 'unconfirmed', at: 1, ...(feeGone && { feeGone }) });
+    render(theCard());
+    expect(told()).toMatch(says_);
+    expect(told()).toContain('idA');
+    expect(told()).not.toMatch(/That payment went through|did not go through|Understood/u);
+    /* RED WHEN: Understood hides a payment whose like is then refused for ever. */
+    expect(screen.queryByText('Understood')).toBeNull();
+    expect(screen.getByText('I have checked, let me pay this again')).toBeTruthy();
+  });
+
+  it('that button has the chain asked once more, and only then lets the payment be made again', async () => {
+    await paid();
+    await records.settle('idA', { name: 'unconfirmed', at: 1 });
+    const unread = says(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { rerender } = render(theCard(unread));
+    fireEvent.click(screen.getByText('I have checked, let me pay this again'));
+    /* RED WHEN: the press frees a second payment though the network could not be asked. */
+    expect(await screen.findByText(/This did not work, so nothing has changed/u)).toBeTruthy();
+    expect((await readSends(secret)).records[0]?.outcome?.name).toBe('unconfirmed');
+    const notThere = says(null, { name: 'let-go', at: 2 });
+    rerender(theCard(notThere));
+    fireEvent.click(screen.getByText('I have checked, let me pay this again'));
+    expect(await screen.findByText(/Still not known: you may now pay again/u)).toBeTruthy();
+    expect(notThere.lookOnceMore).toHaveBeenCalledWith(
+      expect.objectContaining({ identifiers: ['idA'], feeSpent: ['7'] })
+    );
+    vi.mocked(console.warn).mockRestore();
+  });
+
+  it('that button, pressed on one that has landed meanwhile, says that it went through', async () => {
+    await paid();
+    await records.settle('idA', { name: 'unconfirmed', at: 1 });
+    render(theCard(says(null, { name: 'sent', at: 2 })));
+    fireEvent.click(screen.getByText('I have checked, let me pay this again'));
+    expect(await screen.findByText(/That payment went through\./u)).toBeTruthy();
+  });
+
+  it('one that left while the wallet could not be saved says that its money may show as still here', async () => {
+    await paid();
+    await records.leftUnsaved('idA');
+    render(theCard());
+    /* RED WHEN: a person sees the money of a payment on its way as theirs, with no word on why. */
+    expect(screen.getByRole('status').textContent).toMatch(/may show its money as still here/u);
+  });
+
+  it('payments of two accounts are asked about apart', async () => {
+    await paid();
+    await sendRecordsFor(secret, 4).write(
+      {
+        identifiers: ['idD'],
+        kind: 'unshielded',
+        recipientBech32: 'mn_addr_stagenet1another',
+        stars: 1n,
+        feeSpecks: 1n,
+        ttlAt: Date.now() + 60 * 60 * 1000,
+        parts: [1],
+        feeSpent: ['8'],
+        fromBlock: '2'
+      },
+      new Set()
+    );
+    render(theCard());
+    const asked = silent.follow.mock.calls.map(([account, sends]) => [account, sends.map((one) => one.identifiers[0])]);
+    expect(asked).toEqual(
+      expect.arrayContaining([
+        [0, ['idA']],
+        [4, ['idD']]
+      ])
+    );
   });
 
   it('shows what another tab sends, settles and hides, with nothing pressed here', async () => {
-    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    render(theCard());
     const tab = await aSecondTab(browser, secret);
     const theirs = tab.sendRecordsFor(secret, 0);
     const draft = {
@@ -264,7 +393,10 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
       recipientBech32: 'mn_addr_stagenet1someoneelse',
       stars: 25_000_000n,
       feeSpecks: 1n,
-      ttlAt: Date.now() + 60 * 60 * 1000
+      ttlAt: Date.now() + 60 * 60 * 1000,
+      parts: [1],
+      feeSpent: ['7'],
+      fromBlock: '1'
     };
     await theirs.write(draft, await theirs.atThePress(draft));
     expect(await screen.findByText(/A payment is still confirming\./u)).toBeTruthy();
@@ -280,7 +412,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
     await walletStore()
       .of(walletIdOf(secret))
       .change([row], () => ({ put: [row], answer: undefined }));
-    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    render(theCard());
     // RED WHEN: it is drawn as nothing, while the send screen sends the person here for it.
     expect(screen.getByRole('alert').textContent).toMatch(/Ask the people you paid recently.*Press Understood/u);
     fireEvent.click(screen.getByText('Understood'));
@@ -292,7 +424,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await paid();
     await records.settle('idA', { name: 'sent', at: 1 });
-    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    render(theCard());
     browser.fill('for-good');
     fireEvent.click(screen.getByText('Understood'));
     expect(await screen.findByText(/could not be saved just now/u)).toBeTruthy();
@@ -306,19 +438,19 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
     await paid();
     const mine = newSecret();
     await walletStore().openRoot(await aWalletHere({ secret: mine }));
-    const { container } = render(<PendingSendsCard secret={mine} resolution={chainSays(asked)} />);
+    const { container } = render(theCard(silent, mine));
     expect(container.textContent).toBe('');
-    expect(asked).not.toHaveBeenCalled();
+    expect(silent.follow).not.toHaveBeenCalled();
   });
 
   it('payments that were not read are never shown as none', () => {
-    render(<PendingSendsCard secret={newSecret()} resolution={silent} />);
+    render(theCard(silent, newSecret()));
     expect(screen.getByRole('alert').textContent).toMatch(/could not be read/u);
   });
 
   it('the Home screen itself carries the card', async () => {
     await paid();
-    /* No indexer answers a test, so nothing is settled and the card still shows. */
+    /* No worker runs in this test, so nothing is settled and the card still shows. */
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(/A payment is still confirming\./u)).toBeTruthy();
   });
@@ -491,7 +623,7 @@ describe('the private balance line is honest about the mechanism', () => {
     /* RED WHEN: the sentence says nothing can send this wallet a private token, or does not say where one appears. */
     const secret = newSecret();
     const engine: BalanceEngine = (_identity, _account, tell) => {
-      tell({ name: 'synced', night: 0n, asOf: Date.now() });
+      tell({ name: 'synced', night: 0n, asOf: Date.now(), others: {} });
       return () => undefined;
     };
     const inert: BalanceEngine = () => () => undefined;
@@ -517,7 +649,7 @@ describe('the private balance line is honest about the mechanism', () => {
 describe('the home screen names its network only through the network record', () => {
   const recorded = networkRecord(NETWORK);
   const engineThatSyncs: BalanceEngine = (_identity, _account, tell) => {
-    tell({ name: 'synced', night: 5_000_000_000n, asOf: Date.now() });
+    tell({ name: 'synced', night: 5_000_000_000n, asOf: Date.now(), others: {} });
     return () => undefined;
   };
   const inert: BalanceEngine = () => () => undefined;

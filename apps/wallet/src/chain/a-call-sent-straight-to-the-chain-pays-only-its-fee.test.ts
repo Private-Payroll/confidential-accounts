@@ -4,10 +4,9 @@
  */
 import * as L from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
-import { of } from 'rxjs';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import {
   dustSpentOn,
   type Finished,
@@ -29,9 +28,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StepContext } from '../actions/definition.js';
 import { handOverFor, handOverMarked } from '../actions/hand-over-in-the-wallet.js';
 import { facadeOf } from '../actions/own-wallet-double.test-support.js';
+import type { StraightDoor } from '../actions/step-views.js';
 import { viewsOfTheStep } from '../actions/step-views.test-support.js';
+import { NOT_ON_THIS_WALLETS_LEDGER } from './carried.js';
+import { ChainUnread } from './chain-read-wait.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
-import { type FeeAndSubmit, type OwnWalletDoors, straightFromTheOwnWallet } from './sent-straight-to-the-chain.js';
+import type { OwnWalletDoors } from './own-wallet.js';
+import { ownWalletOverAFacade, type WalletInATest } from './own-wallet-over-a-facade.test-support.js';
+import { type FeeAndSubmit, straightFromTheOwnWallet } from './sent-straight-to-the-chain.js';
 type SubmittedTransaction = L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish>;
 const ours = identityFromWords(TEST_MNEMONIC);
 const ACCOUNT = 'ac'.repeat(32);
@@ -126,11 +130,15 @@ const theLedger = readByTheLedger();
 /** What a fee payer hands back, as base64, for the words that say what it made of the call. */
 const handedBack = (words: Wire): string => Buffer.from(theLedger.finishedOf(words).serialize()).toString('base64');
 
+type FacadeInATest = Awaited<ReturnType<WalletInATest['facade']>>;
+
 /** The person's own wallet: the proven call read as the ledger reads the call its words name; each send and undo logged. */
 const aWallet = (
   log: string[],
   made?: ReadonlyMap<string, SubmittedTransaction>,
-  estimated: bigint[] = []
+  estimated: bigint[] = [],
+  over: (facade: FacadeInATest) => Partial<FacadeInATest> = () => ({}),
+  untilRead: WalletInATest['untilRead'] = async () => undefined
 ): OwnWalletDoors => {
   const read = (made === undefined ? theLedger : readByTheLedger(made)).proven;
   const ledger = {
@@ -139,20 +147,12 @@ const aWallet = (
         b === 'binding' ? finishedFrom(raw) : read(raw)
     }
   };
-  return {
+  return ownWalletOverAFacade({
     ledger: async () => ledger,
-    signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
-    facade: async () =>
-      facadeOf({
-        dust: {
-          state: {
-            subscribe: (w: { next: (s: unknown) => void }) => {
-              w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => undefined };
-            }
-          }
-        },
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
+    signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
+    untilRead,
+    facade: async () => {
+      const facade = facadeOf({
         /* A handle the facade adopts carries the transaction its bytes are, read as the ledger reads them. */
         adoptTransaction: (bytes: Uint8Array) => finishedFrom(bytes),
         estimateTransactionFee: async (call: Finished) => {
@@ -176,11 +176,10 @@ const aWallet = (
         revert: async () => {
           log.push('fee undone');
         }
-      }),
-    stop: async () => {
-      log.push('stopped');
+      });
+      return { ...facade, ...over(facade) };
     }
-  };
+  });
 };
 
 const anAct = (
@@ -199,11 +198,10 @@ const anAct = (
 });
 
 describe('A CALL SENT STRAIGHT TO THE CHAIN', () => {
-  it('one call to the contract the step names is paid for in DUST alone and sent, and the wallet is stopped after it', async () => {
+  it('one call to the contract the step names is paid for in DUST alone and sent', async () => {
     const log: string[] = [];
     await straightFromTheOwnWallet(
       () => aWallet(log),
-      Date.now,
       () => true,
       { over: false },
       YES
@@ -212,35 +210,25 @@ describe('A CALL SENT STRAIGHT TO THE CHAIN', () => {
       contract: ACCOUNT,
       circuit: 'approve'
     });
-    /* RED WHEN: the wallet pays in anything but DUST, sends nothing, or is left running. */
-    expect(log).toEqual(['fee in dust', 'sent', 'stopped']);
+    /* RED WHEN: the wallet pays in anything but DUST, or sends nothing. */
+    expect(log).toEqual(['fee in dust', 'sent']);
   });
 
-  it("a wallet whose facade is held before this wallet's ledger reads nothing, pays nothing and sends nothing, and says what clears it", async () => {
-    // RED WHEN: the call is handed to a facade still acting before the production v9 fork, which reads it with the earlier ledger
+  it('a wallet that cannot read the chain to its end pays nothing and sends nothing, and says why', async () => {
+    // RED WHEN: a fee is paid from DUST nobody has read up to date
     const log: string[] = [];
-    const behind = (): OwnWalletDoors => {
-      const w = aWallet(log);
-      return {
-        ...w,
-        facade: async () =>
-          facadeOf({ ...(await w.facade()), state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 - 1n }) })
-      };
-    };
-    await expect(
-      straightFromTheOwnWallet(
-        behind,
-        Date.now,
-        () => true,
-        { over: false },
-        YES
-      )(b64({ circuit: 'approve', to: ACCOUNT }), {
-        kind: 'account-call',
-        contract: ACCOUNT,
-        circuit: 'approve'
-      })
-    ).rejects.toThrow(/could not learn from the network which ledger version.*asks the network again/su);
-    expect(log.filter((l) => l !== 'stopped')).toEqual([]);
+    const untilRead = vi.fn(() => Promise.reject(new ChainUnread(NOT_ON_THIS_WALLETS_LEDGER)));
+    const sent = straightFromTheOwnWallet(
+      () => aWallet(log, undefined, [], undefined, untilRead),
+      () => true,
+      { over: false },
+      YES
+    )(b64({ circuit: 'approve', to: ACCOUNT }), { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' });
+    await expect(sent).rejects.toThrow(
+      /could not learn from the network which ledger version.*asks the network again.*paid nothing and sent nothing/su
+    );
+    expect(untilRead).toHaveBeenCalledWith(['dust'], expect.any(Function));
+    expect(log).toEqual([]);
   });
 
   it('a call to another contract, another circuit or a vault named as the account is refused before anything is paid, and says nothing was sent', async () => {
@@ -261,7 +249,6 @@ describe('A CALL SENT STRAIGHT TO THE CHAIN', () => {
       const log: string[] = [];
       const e = await straightFromTheOwnWallet(
         () => aWallet(log),
-        Date.now,
         () => true,
         { over: false },
         YES
@@ -271,7 +258,7 @@ describe('A CALL SENT STRAIGHT TO THE CHAIN', () => {
       );
       /* RED WHEN: the person's wallet pays for, or sends, a call that is not the one the step makes. */
       expect(thrown(e).nothingWasSent).toBe(true);
-      expect(log).toEqual(['stopped']);
+      expect(log).toEqual([]);
     }
   });
 });
@@ -283,7 +270,6 @@ describe("A VAULT'S RETIRE SENT STRAIGHT TO THE CHAIN", () => {
       const log: string[] = [];
       const e = await straightFromTheOwnWallet(
         () => aWallet(log),
-        Date.now,
         () => true,
         { over: false },
         YES
@@ -300,11 +286,11 @@ describe("A VAULT'S RETIRE SENT STRAIGHT TO THE CHAIN", () => {
           { circuit: 'vaultGovernance', to: ACCOUNT }
         ])
       ).log
-    ).toEqual(['fee in dust', 'sent', 'stopped']);
+    ).toEqual(['fee in dust', 'sent']);
     /* RED WHEN: the person's wallet pays for the account's retire without the vault's own, which is what refuses a vault holding money. */
     const alone = await sent([{ circuit: 'vaultGovernance', to: ACCOUNT }]);
     expect(thrown(alone.e).nothingWasSent).toBe(true);
-    expect(alone.log).toEqual(['stopped']);
+    expect(alone.log).toEqual([]);
   });
 });
 
@@ -327,7 +313,6 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     const w = way(log);
     const e = await straightFromTheOwnWallet(
       () => aWallet(log, undefined, estimated),
-      Date.now,
       () => true,
       { over: false },
       { ...YES, ...w, ownDustPaid: () => told.push('own DUST') }
@@ -339,7 +324,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     const { log, told, e } = await send((into) => ({ sponsor: sponsorship(into) }));
     /* RED WHEN: a call sent straight to the chain is paid from the person's DUST while sponsorship can pay. */
     expect(e).toBeNull();
-    expect(log).toEqual(['sponsored', 'sent as sponsored', 'stopped']);
+    expect(log).toEqual(['sponsored', 'sent as sponsored']);
     expect(told).toEqual([]);
   });
 
@@ -364,7 +349,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       expect(e, JSON.stringify(down)).toBeNull();
       /* RED WHEN: sponsorship being down pays from the person's DUST without the offer, or its own words are kept from the person. */
       expect(offered).toEqual(['the fee payer did not pay this fee']);
-      expect(log).toEqual(['fee in dust', 'sent', 'stopped']);
+      expect(log).toEqual(['fee in dust', 'sent']);
       expect(told).toEqual(['own DUST']);
     }
   });
@@ -389,7 +374,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       }));
       /* RED WHEN: a sponsorship refusal is final and the person is not offered to pay from their own DUST. */
       expect(yes.e, JSON.stringify(refused)).toBeNull();
-      expect(yes.log).toEqual(['fee in dust', 'sent', 'stopped']);
+      expect(yes.log).toEqual(['fee in dust', 'sent']);
       /* RED WHEN: the offer hides what the sponsorship said. */
       expect(offered).toEqual(['this service pays no fee for a payment out of this vault']);
       const no = await send(() => ({ sponsor, offer: async () => false }));
@@ -397,7 +382,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       expect(no.e?.nothingWasSent).toBe(false);
       expect(no.e?.message).toMatch(/you chose not to pay the fee from your own DUST.*may still go through/u);
       /* RED WHEN: a declined offer pays or sends anything. */
-      expect(no.log).toEqual(['stopped']);
+      expect(no.log).toEqual([]);
       expect(no.told).toEqual([]);
     }
   });
@@ -421,7 +406,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       /* RED WHEN: a fee payer's refusal ends the person's send before their own DUST is offered. */
       expect(offered, JSON.stringify(marked)).toEqual(['this service pays no fee for a payment out of this vault']);
       expect(e).toBeNull();
-      expect(log).toEqual(['fee in dust', 'sent', 'stopped']);
+      expect(log).toEqual(['fee in dust', 'sent']);
     }
   });
 
@@ -432,7 +417,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     /* RED WHEN: with nobody to ask, the person's DUST pays all the same. */
     const nobody = await send(() => ({ sponsor: down, offer: undefined }));
     expect(nobody.e?.message).toMatch(/nobody could be asked/u);
-    expect(nobody.log).toEqual(['stopped']);
+    expect(nobody.log).toEqual([]);
     const asked: bigint[] = [];
     const chosen = await send((log) => ({
       sponsor: async (...a) => {
@@ -447,7 +432,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     }));
     /* RED WHEN: the person chose their own wallet and the sponsorship is still asked. */
     expect(chosen.e).toBeNull();
-    expect(chosen.log).toEqual(['fee in dust', 'sent', 'stopped']);
+    expect(chosen.log).toEqual(['fee in dust', 'sent']);
     /* RED WHEN: the fee is not worked out and shown before it is paid. */
     expect(asked).toEqual(chosen.estimated.map((fee) => fee + fee / 100n));
     expect(asked).toHaveLength(1);
@@ -461,7 +446,6 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       let asked = 0;
       const e = await straightFromTheOwnWallet(
         () => aWallet(log),
-        Date.now,
         () => (asked += 1) <= asks,
         { over: false },
         { sponsor: sponsorship(log) }
@@ -470,11 +454,11 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     };
     const before = await stoppedAfter(0);
     /* RED WHEN: a stopped window still hands the call to a fee payer. */
-    expect(before.log).toEqual(['stopped']);
+    expect(before.log).toEqual([]);
     expect(before.e?.nothingWasSent).toBe(true);
     const after = await stoppedAfter(1);
     /* RED WHEN: a call a fee payer holds is told as not sent, or is sent though the person stopped it. */
-    expect(after.log).toEqual(['sponsored', 'stopped']);
+    expect(after.log).toEqual(['sponsored']);
     expect(after.e?.nothingWasSent).toBe(false);
   });
 
@@ -501,7 +485,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
       /* RED WHEN: a bad hand-back is sent, or ends the send with no offer of the person's own DUST. */
       expect(offered, JSON.stringify(added)).toEqual([expect.stringMatching(says)]);
       expect(e, JSON.stringify(added)).toBeNull();
-      expect(log, JSON.stringify(added)).toEqual(['sponsored', 'fee in dust', 'sent', 'stopped']);
+      expect(log, JSON.stringify(added)).toEqual(['sponsored', 'fee in dust', 'sent']);
       expect(told).toEqual(['own DUST']);
     }
   });
@@ -510,7 +494,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     const { log, e } = await send((into) => ({ sponsor: sponsorship(into) }), { circuit: 'cancel', to: ACCOUNT });
     /* RED WHEN: our sponsorship is asked to pay for a call the step does not make. */
     expect(e?.nothingWasSent).toBe(true);
-    expect(log).toEqual(['stopped']);
+    expect(log).toEqual([]);
   });
 
   it('a call whose fee is paid goes to whoever submits it, finished, and once handed over a failure is never said as not sent', async () => {
@@ -524,7 +508,7 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     /* RED WHEN: the company's own service is handed anything but the call with its fee paid, or the wallet also sends it. */
     expect(e).toBeNull();
     expect(handed.map((tx) => finishedFrom(Buffer.from(tx, 'base64')).intents?.size)).toEqual([2]);
-    expect(log).toEqual(['sponsored', 'stopped']);
+    expect(log).toEqual(['sponsored']);
     const failed = await send((into) => ({
       sponsor: sponsorship(into),
       submit: async () => {
@@ -547,7 +531,6 @@ describe('THE ACT IS TOLD OF EVERY CALL THIS WALLET HANDS OVER ITSELF', () => {
     let told = 0;
     await straightFromTheOwnWallet(
       () => aWallet([]),
-      Date.now,
       () => true,
       { over: false },
       {
@@ -637,24 +620,17 @@ describe("WHICH WAY AN ACT'S CALLS GO", () => {
     const log: string[] = [];
     let opened = 0;
     const secondCannotSign = {
-      ownWallet: () => {
-        const w = aWallet(log);
-        return {
-          ...w,
-          facade: async () => {
-            const f = await w.facade();
-            opened += 1;
-            const n = opened;
-            return {
-              ...f,
-              signRecipe: async (r: never) => {
-                if (n === 2) throw new Error('the wallet could not sign');
-                return r;
-              }
-            };
-          }
-        };
-      }
+      ownWallet: () =>
+        aWallet(log, undefined, [], () => {
+          opened += 1;
+          const n = opened;
+          return {
+            signRecipe: async (r) => {
+              if (n === 2) throw new Error('the wallet could not sign');
+              return r;
+            }
+          };
+        })
     };
     const over = handOverFor(anAct({}), secondCannotSign, { choice: { service: 'none' } });
     const call = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
@@ -663,6 +639,30 @@ describe("WHICH WAY AN ACT'S CALLS GO", () => {
     /* RED WHEN: a call refused before its hand-over keeps the fee it booked, or is said as perhaps sent, because an earlier call was handed over. */
     expect(e?.nothingWasSent).toBe(true);
     expect(log.filter((l) => l === 'fee undone')).toHaveLength(1);
+  });
+
+  it('a call whose proof the network refuses is told to the act as one that can never land, after it was handed over', async () => {
+    const told: string[] = [];
+    const door: StraightDoor = {
+      ready: async () => undefined,
+      handedOver: () => void told.push('handed over'),
+      refusedForGood: () => void told.push('refused for good')
+    };
+    const refusing = {
+      ownWallet: () =>
+        aWallet([], undefined, [], () => ({
+          submitTransaction: async () => {
+            throw await refusedAtTheDoor(1010, 'Custom error: 115');
+          }
+        }))
+    };
+    const act = { ...anAct({}), sendStraight: async <T>(send: (d: StraightDoor) => Promise<T>) => send(door) };
+    const call = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
+    const over = handOverFor(act, refusing, { choice: { service: 'none' } });
+    const e = await over.toChain!(b64({ circuit: 'approve', to: ACCOUNT }), call).then(() => null, thrown);
+    expect(e?.nothingWasSent).toBe(true);
+    /* RED WHEN: the window ends counting it among what may still reach the network. */
+    expect(told).toEqual(['handed over', 'refused for good']);
   });
 
   it('the step is told a call may have been sent only once the wallet handed it over, never after a refusal before', async () => {
@@ -692,7 +692,6 @@ describe("A VAULT'S START SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT THE SERVICE
     const log: string[] = [];
     const e = await straightFromTheOwnWallet(
       () => aWallet(log),
-      Date.now,
       () => true,
       { over: false },
       YES
@@ -719,12 +718,8 @@ describe("A VAULT'S START SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT THE SERVICE
           SECRET
         )
       ).log
-    ).toEqual(['fee in dust', 'sent', 'stopped']);
-    expect((await send({ circuit: 'writeSecretCopy', to: VAULT }, COPY)).log).toEqual([
-      'fee in dust',
-      'sent',
-      'stopped'
-    ]);
+    ).toEqual(['fee in dust', 'sent']);
+    expect((await send({ circuit: 'writeSecretCopy', to: VAULT }, COPY)).log).toEqual(['fee in dust', 'sent']);
   });
 
   it("a secret set without the account's approval, a copy to another contract, or a vault call naming no account is refused before anything is paid", async () => {
@@ -762,7 +757,7 @@ describe("A VAULT'S START SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT THE SERVICE
       const { log, refused } = await send(tx, chainCallOf(call));
       /* RED WHEN: the person's wallet pays for a vault's start that the service would refuse to relay. */
       expect(refused, JSON.stringify(tx)).not.toBeNull();
-      expect(log).toEqual(['stopped']);
+      expect(log).toEqual([]);
     }
   });
 });
@@ -800,7 +795,6 @@ describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
     const bytes = call.kind === 'public-payout' ? b64('T') : Buffer.from(tx.bind().serialize()).toString('base64');
     const e = await straightFromTheOwnWallet(
       () => aWallet(log, new Map([[JSON.stringify('T'), tx]])),
-      Date.now,
       () => true,
       { over: false },
       YES
@@ -820,7 +814,7 @@ describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
       /* RED WHEN: a payment out of the vault the service would relay cannot be sent straight to the chain, or the wallet pays it in anything but DUST. */
       const got = await send(tx, call);
       expect(got.refused?.message ?? null, call.kind).toBeNull();
-      expect(got.log, call.kind).toEqual(['fee in dust', 'sent', 'stopped']);
+      expect(got.log, call.kind).toEqual(['fee in dust', 'sent']);
     }
   });
 
@@ -839,7 +833,7 @@ describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
       /* RED WHEN: the person's wallet pays for, or sends, a payment out of the vault the service would refuse to relay. */
       expect(refused?.nothingWasSent, call.kind).toBe(true);
       expect(refused?.message, call.kind).toMatch(/the call is not the one this step sends/u);
-      expect(log).toEqual(['stopped']);
+      expect(log).toEqual([]);
     }
   });
 });
@@ -851,13 +845,12 @@ describe("A PRIVATE REGISTRY'S WRITE SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
     const log: string[] = [];
     await straightFromTheOwnWallet(
       () => aWallet(log),
-      Date.now,
       () => true,
       { over: false },
       YES
     )(b64({ circuit: 'put', to: REGISTRY }), put);
     /* RED WHEN: the registry's one write cannot be sent from the person's own wallet. */
-    expect(log).toEqual(['fee in dust', 'sent', 'stopped']);
+    expect(log).toEqual(['fee in dust', 'sent']);
     for (const tx of [
       { circuit: 'other', to: REGISTRY },
       { circuit: 'put', to: ACCOUNT },
@@ -871,14 +864,13 @@ describe("A PRIVATE REGISTRY'S WRITE SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
       const refusedLog: string[] = [];
       const e = await straightFromTheOwnWallet(
         () => aWallet(refusedLog),
-        Date.now,
         () => true,
         { over: false },
         YES
       )(b64(tx), put).then(() => null, thrown);
       /* RED WHEN: a transaction that is not the one put to this registry is paid for or sent as the registry's write. */
       expect(e?.nothingWasSent, JSON.stringify(tx)).toBe(true);
-      expect(refusedLog).toEqual(['stopped']);
+      expect(refusedLog).toEqual([]);
     }
   });
 });
@@ -888,25 +880,19 @@ describe('A CALL THE WALLET COULD NOT GET READY IS SAID AS NOT SENT', () => {
     const tx = b64({ circuit: 'approve', to: ACCOUNT });
     const call = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
     const failing = (log: string[], where: 'ledger' | 'facade' | 'sign' | 'finish'): OwnWalletDoors => {
-      const w = aWallet(log);
       const fail = async (): Promise<never> => {
         throw new Error(`the wallet's ${where} failed`);
       };
-      if (where === 'ledger') return { ...w, ledger: fail };
-      if (where === 'facade') return { ...w, facade: fail };
-      return {
-        ...w,
-        facade: async () => ({
-          ...(await w.facade()),
-          ...(where === 'sign' ? { signRecipe: fail } : { finalizeRecipe: fail })
-        })
-      };
+      if (where === 'ledger') return { ...aWallet(log), ledger: fail };
+      return aWallet(log, undefined, [], () => {
+        if (where === 'facade') throw new Error("the wallet's facade failed");
+        return where === 'sign' ? { signRecipe: fail } : { finalizeRecipe: fail };
+      });
     };
     for (const where of ['ledger', 'facade', 'sign', 'finish'] as const) {
       const log: string[] = [];
       const e = await straightFromTheOwnWallet(
         () => failing(log, where),
-        Date.now,
         () => true,
         { over: false },
         YES

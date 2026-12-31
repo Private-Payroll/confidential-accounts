@@ -42,7 +42,7 @@ import { buildRun } from 'vaults-core/midnight/payout-tree.js';
 import { assemblePrivatePayments } from 'vaults-core/midnight/private-payment-wire.js';
 import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { startingLedgerFrom } from 'vaults-core/midnight/vault-circuits.js';
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import { accountVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
 import { aLedgerUnderneath } from 'vaults-core/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
 import { type ASeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
@@ -53,7 +53,7 @@ import { readsServing, servedBytes } from 'vaults-core/testing/served-state.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
 import { accountFieldsIn, seatsInAccountState, vaultInState } from 'vaults-wallet/chain/company-label-on-chain';
-import { readTheDeposit } from 'vaults-wallet/chain/deposit-paid-here';
+import { readTheDeposit } from 'vaults-wallet/chain/deposit-read';
 import { FOUNDING_SEAT } from 'vaults-wallet/keyring/founding-seat';
 import { contractStatesOver } from 'vaults-web-shared/contract-states-decoded.js';
 import { type DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
@@ -76,7 +76,7 @@ import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import { type VaultService } from 'vaults-web-shared/vault-service.js';
-import { checkedAccountKeys, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
+import type { WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { afterEach, beforeEach } from 'vitest';
 
 import type { CompanyWritesAt } from '../../src/db/company-at.js';
@@ -107,7 +107,7 @@ import * as vaultModule from '../managed-vault/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
 import { type AnyTransaction, Chain } from './a-chain-of-one-transaction-a-block.js';
 import { arrivesFinished, readsUnproven, unprovenWhereProven } from './a-ledger-reading-unproven-transactions.js';
-import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { aWorkerInThisProcess, vaultKeysBeside } from './a-vault-worker-in-this-process.js';
 import { type AWalletThatPaysPrivately, aWalletThatPaysPrivately } from './a-wallet-that-pays-privately.js';
 import { anAccountBornHeld } from './an-account-born-held.js';
 import { keysFoldedIntoTheRoster } from './keys-folded-into-the-roster.js';
@@ -300,18 +300,7 @@ export const aVaultPayingThroughThePage = () => {
 
   const vaultZk = new NodeZkConfigProvider(new URL('../managed-vault', import.meta.url).pathname);
   const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-  /* The vault's keys with the account's served beside them by circuit name, as the worker routes them. */
-  const both = new (class extends NodeZkConfigProvider<string> {
-    override getZKIR(c: string) {
-      return ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE.includes(c) ? accountZk.getZKIR(c) : super.getZKIR(c);
-    }
-    override getProverKey(c: string) {
-      return ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE.includes(c) ? accountZk.getProverKey(c) : super.getProverKey(c);
-    }
-    override getVerifierKey(c: string) {
-      return ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE.includes(c) ? accountZk.getVerifierKey(c) : super.getVerifierKey(c);
-    }
-  })(new URL('../managed-vault', import.meta.url).pathname);
+  const both = vaultKeysBeside(accountZk);
   const vaultCompiled = (w: unknown) =>
     CompiledContract.make('Vault', vaultModule.Contract).pipe(CompiledContract.withWitnesses(w));
   const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
@@ -414,25 +403,6 @@ export const aVaultPayingThroughThePage = () => {
       accountExpectedVk: accountModule.expectedVk,
       /* What a vault's first secret run is made again with, where its approval is built. */
       startPure: { vault: vaultModule.pureCircuits, account: accountModule.pureCircuits },
-      /* The account's keys as the worker checks them; nothing deploys an account from here, so its compiler is never asked. */
-      accountKeys: {
-        ...checkedAccountKeys(
-          async (c) => accountZk.getVerifierKey(c),
-          accountModule.expectedVk,
-          (b) => new Uint8Array(createHash('sha256').update(b).digest())
-        ),
-        getArtifactRuntimeVersion: async (): Promise<string> => {
-          throw new Error('no account is deployed here');
-        }
-      },
-      /* Every proving file here is on disk, so there is nothing to fetch ahead of a proof. */
-      /* The vault's keys as the worker checks them before reading a vault as it was born. */
-      vaultKeys: checkedAccountKeys(
-        async (c) => await vaultZk.getVerifierKey(c),
-        vaultModule.expectedVk,
-        (b) => new Uint8Array(createHash('sha256').update(b).digest()),
-        'the vault'
-      ),
       prove: async (unproven: Provable, circuit?: string) => {
         if (circuit !== undefined) return unproven;
         if (!(unproven instanceof L.Transaction))

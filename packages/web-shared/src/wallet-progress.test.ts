@@ -1,23 +1,19 @@
-import { describe, expect, it } from 'vitest';
 import { PROGRESS_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { Openable, WalletWindow } from './wallet-sign-in.js';
 import {
   ANSWER_TIMEOUT_MS,
+  askWallet,
   OUT_OF_TIME_SAYS,
   RAN_OUT_SAYS,
   UNREADABLE_SAYS,
-  WENT_QUIET_SAYS,
   WalletClosed,
-  askWallet,
-  openWalletDialog
+  WENT_QUIET_SAYS
 } from './wallet-sign-in.js';
-import type { Openable, WalletWindow } from './wallet-sign-in.js';
 
-/*
- * **THE PAGE KNOWS THE WALLET'S WORD FOR BEING AT WORK BEFORE ANY WALLET SAYS
- * IT**, and waits for a silence rather than a total: a wallet reporting real
- * events keeps the wait open, a wallet that goes quiet ends it, and the ask's
- * own deadline ends it whatever is said.
- */
+/* The page waits for a silence and not for a total: a wallet at work keeps the wait open, one that goes quiet ends it, and
+ * the ask's own deadline ends it whatever is said. */
 
 const WALLET = 'https://wallet.example';
 const START = 1_755_000_000_000;
@@ -33,8 +29,8 @@ class APage implements Openable {
     postMessage: (m: unknown) => {
       this.posted.push(m);
     },
-    close: () => {},
-    focus: () => {},
+    close: vi.fn(),
+    focus: vi.fn(),
     closed: false
   };
 
@@ -73,12 +69,18 @@ class APage implements Openable {
       }
   }
   say(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.wallet, data } as unknown as MessageEvent);
+    const said = new MessageEvent('message', { origin: WALLET, data });
+    this.handler?.(Object.defineProperty(said, 'source', { value: this.wallet }));
   }
 }
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
+};
+/** What an ask was refused with. */
+const closedBy = ({ error }: { error?: unknown }): WalletClosed => {
+  if (!(error instanceof WalletClosed)) throw new Error('the ask was not refused as closed');
+  return error;
 };
 const outcome = (p: Promise<unknown>) => {
   const seen: { value?: unknown; error?: unknown; done: boolean } = { done: false };
@@ -114,7 +116,7 @@ describe('A WALLET AT WORK IS NEVER THE ANSWER', () => {
 
   it('a progress message before the ask was sent is not a wallet at work on it', () => {
     const page = new APage();
-    void askWallet(page, WALLET, { ask: 1 }).catch(() => {});
+    void askWallet(page, WALLET, { ask: 1 }).catch(() => undefined);
     page.say({ schema: PROGRESS_SCHEMA, stage: 'reading' });
     /* RED WHEN: a progress message replaces the twenty seconds a wallet has to say it is listening with the five-minute wait. */
     expect(page.armedFor).toEqual([20_000]);
@@ -138,9 +140,8 @@ describe("THE WAIT IS A SILENCE, NOT A TOTAL, AND IT ENDS AT THE ASK'S OWN DEADL
     page.pass(ANSWER_TIMEOUT_MS);
     await settle();
     /* RED WHEN: a wallet that stopped while proving is reported as one that never answered at all. */
-    expect(asked.error).toBeInstanceOf(WalletClosed);
-    expect((asked.error as WalletClosed).refusal).toEqual({ of: 'silent' });
-    expect((asked.error as WalletClosed).message).toBe(WENT_QUIET_SAYS.proving);
+    expect(closedBy(asked).refusal).toEqual({ of: 'silent' });
+    expect(closedBy(asked).message).toBe(WENT_QUIET_SAYS.proving);
   });
 
   it('a wallet that went quiet while preparing the transaction is told so in plain words, with what to do', () => {
@@ -166,8 +167,8 @@ describe("THE WAIT IS A SILENCE, NOT A TOTAL, AND IT ENDS AT THE ASK'S OWN DEADL
     expect(page.armedFor).toEqual([2 * 60_000]);
     page.pass(2 * 60_000);
     await settle();
-    expect((asked.error as WalletClosed).refusal).toEqual({ of: 'expired', while: 'open' });
-    expect((asked.error as WalletClosed).message).toBe(OUT_OF_TIME_SAYS);
+    expect(closedBy(asked).refusal).toEqual({ of: 'expired', while: 'open' });
+    expect(closedBy(asked).message).toBe(OUT_OF_TIME_SAYS);
   });
 
   it('an ask whose deadline has already gone ends as soon as the wallet says it is listening', async () => {
@@ -177,9 +178,9 @@ describe("THE WAIT IS A SILENCE, NOT A TOTAL, AND IT ENDS AT THE ASK'S OWN DEADL
     page.pass(0);
     await settle();
     /* RED WHEN: a deadline in the past is treated as no deadline. */
-    expect((asked.error as WalletClosed).refusal).toEqual({ of: 'expired', while: 'open' });
+    expect(closedBy(asked).refusal).toEqual({ of: 'expired', while: 'open' });
     /* RED WHEN: a wallet that never said it was at work is said to have been "still working". */
-    expect((asked.error as WalletClosed).message).toBe(RAN_OUT_SAYS);
+    expect(closedBy(asked).message).toBe(RAN_OUT_SAYS);
   });
 });
 
@@ -191,31 +192,8 @@ describe('A WALLET THAT REFUSED WHAT IT WAS SENT IS NEITHER A DECLINE NOR A FAIL
     page.say({ schema: 'midnight-identity/disclosure-refused/v1', reason: 'unreadable' });
     await settle();
     /* RED WHEN: the page does not know the word, and tells the person they did not approve something they were never asked. */
-    expect((asked.error as WalletClosed).refusal).toEqual({ of: 'unreadable' });
-    expect((asked.error as WalletClosed).message).toBe(UNREADABLE_SAYS);
+    expect(closedBy(asked).refusal).toEqual({ of: 'unreadable' });
+    expect(closedBy(asked).message).toBe(UNREADABLE_SAYS);
     expect(UNREADABLE_SAYS).not.toMatch(/you did not approve|declined/u);
-  });
-});
-
-describe('THE DIALOG SAYS WHAT THE WALLET LAST SAID IT WAS DOING', () => {
-  it('each stage as it is reported, and nothing once the ask has ended', async () => {
-    const page = new APage();
-    const dialog = openWalletDialog(page, WALLET);
-    const seen: (string | null)[] = [];
-    const unwatch = dialog.onStage!((stage) => seen.push(stage));
-    const asked = outcome(askWallet(page, WALLET, { ask: 1 }, dialog));
-    expect(dialog.stage).toBeNull();
-    page.say({ schema: READY_PING });
-    page.say({ schema: PROGRESS_SCHEMA, stage: 'reading' });
-    page.say({ schema: PROGRESS_SCHEMA, stage: 'reading' });
-    page.say({ schema: PROGRESS_SCHEMA, stage: 'proving' });
-    /* RED WHEN: the stage is not passed to the dialog, so a waiting screen can only ever say "waiting". */
-    expect(dialog.stage).toBe('proving');
-    page.say({ schema: 'midnight-identity/balanced/v1' });
-    await settle();
-    expect(asked.done).toBe(true);
-    /* RED WHEN: a finished ask leaves a stage on the dialog for the next one to inherit. */
-    expect(seen).toEqual(['reading', 'proving', null]);
-    unwatch();
   });
 });

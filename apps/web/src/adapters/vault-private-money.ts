@@ -98,6 +98,8 @@ const WALLET_DID_NOT_ANSWER: ReadonlySet<ActRefusal> = new Set([
   ACT_REFUSAL.unreadable,
   ACT_REFUSAL.noWindow,
   ACT_REFUSAL.windowGone,
+  ACT_REFUSAL.stillAtWork,
+  ACT_REFUSAL.replaced,
   ACT_REFUSAL.gaveUp,
   ACT_REFUSAL.silent
 ]);

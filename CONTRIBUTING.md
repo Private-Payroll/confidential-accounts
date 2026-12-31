@@ -114,7 +114,6 @@ alone, so it stays refused.
 | `@embedded-postgres/linux-ppc64@17.12.0-beta.19`  | yes             | sets up the PostgreSQL the tests run, on Linux ppc64            |
 | `@embedded-postgres/linux-x64@17.12.0-beta.19`    | yes             | sets up the PostgreSQL the tests run, on Linux x64              |
 | `@embedded-postgres/windows-x64@17.12.0-beta.19`  | yes             | sets up the PostgreSQL the tests run, on Windows x64            |
-| `@swc/core`                                       | no              | its native build arrives as a platform package                  |
 | `classic-level`                                   | no              | it ships prebuilt binaries                                      |
 | `cpu-features`                                    | no              | an optional speed-up for ssh2, which works without it           |
 | `esbuild`                                         | no              | its binary arrives as a platform package                        |

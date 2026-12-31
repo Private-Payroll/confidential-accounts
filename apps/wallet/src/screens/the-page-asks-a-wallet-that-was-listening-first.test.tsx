@@ -28,8 +28,7 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import * as keyring from 'vaults-web-shared/keyring.js';
-import * as walletAsks from 'vaults-web-shared/wallet-asks.js';
-import type { Openable, WalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
+import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
 
 import { SessionProvider } from '../session.js';
 import { aFreshBrowser } from '../testing/wallets-here.js';
@@ -47,8 +46,8 @@ let reachedTheWallet: Readonly<Record<string, unknown>>[] = [];
 /** Resolved once the wallet has said it is listening and the page has been handed that message. */
 let walletListening: Promise<void> = Promise.resolve();
 let heardTheWallet: () => void = () => undefined;
-const dialogs: WalletDialog[] = [];
-let stopWatching: () => void = () => undefined;
+/** What puts away each window opened, as the person closing it would. */
+const putAway: (() => void)[] = [];
 
 /** The service's answers; the saved keys are answered only once the wallet has said it is listening. */
 function theService(keys: 'answer' | 'refuse'): void {
@@ -127,6 +126,9 @@ function aPageWithItsWalletFrame(): Openable {
           }, 0);
         },
         messageSource: frameWindow,
+        whenPutAway: (run) => {
+          putAway.push(() => run('person'));
+        },
         close: () => {
           shut = true;
         },
@@ -160,10 +162,7 @@ beforeEach(async () => {
   walletListening = new Promise<void>((heard) => {
     heardTheWallet = heard;
   });
-  dialogs.length = 0;
-  stopWatching = walletAsks.onWalletWaiting((d) => {
-    if (d !== null) dialogs.push(d);
-  });
+  putAway.length = 0;
   written = [];
   vi.stubEnv('VITE_DEV_ERROR_SINK', '1');
   console.warn = (line: unknown) => {
@@ -171,8 +170,7 @@ beforeEach(async () => {
   };
 });
 afterEach(() => {
-  for (const d of dialogs) d.giveUp();
-  stopWatching();
+  for (const close of putAway) close();
   console.warn = consoleWas;
   vi.unstubAllEnvs();
   cleanup();
@@ -182,7 +180,7 @@ describe('opening a company from its pages, with the wallet listening before the
   it('sends the wallet the ask to open the company, and the window shows it', async () => {
     theService('answer');
     await keyring.resumeSession(null);
-    const opening = keyring.openKeysWithWallet(WALLET, aPageWithItsWalletFrame(), PAGE, undefined, COMPANY);
+    const opening = keyring.openKeysWithWallet(WALLET, aPageWithItsWalletFrame(), PAGE, COMPANY);
     opening.catch(() => undefined);
     await walletListening;
     /* RED WHEN: the page misses the wallet saying it is listening while it is still reading what to hand over, so it never sends the ask and the window waits for a request that never comes. */
@@ -199,7 +197,7 @@ describe('opening a company from its pages, with the wallet listening before the
   it("that stops before asking shows the page's reason in the window and writes the step it stopped at", async () => {
     theService('refuse');
     await keyring.resumeSession(null);
-    const opening = keyring.openKeysWithWallet(WALLET, aPageWithItsWalletFrame(), PAGE, undefined, COMPANY);
+    const opening = keyring.openKeysWithWallet(WALLET, aPageWithItsWalletFrame(), PAGE, COMPANY);
     const ended = opening.then(
       () => null,
       (e: unknown) => e

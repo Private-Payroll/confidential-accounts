@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
@@ -20,18 +20,17 @@ import { bytesOfCells, SEALING_KEY_BYTES, sealingKeyPairOf } from 'vaults-core/m
 import { seatCallRefusal } from 'vaults-core/wiring/seat-call-checks.js';
 import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
-import { ACCOUNT_KEYS_FOLDER } from './key-material.js';
 import { keptProvers } from './proving.js';
+import { KEYS_AT, servedKeys } from './the-wallets-own-keys-served.test-support.js';
 import { vaultBuilderDeps } from './vault-builder.js';
 
 /* A signer invited by address takes the seat from their own wallet: the wallet builds and proves `seatInvited` with its own keys and the account takes it. */
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 const ACCOUNT_KEYS = join(ROOT, 'contracts', 'managed', 'keys');
-const WALLET_KEYS = join(ROOT, 'apps', 'wallet', 'public', 'keys');
 const NET = 'undeployed';
 
 /** Whether this run has the compiled keys: false only in a run declared to have none. */
@@ -67,29 +66,11 @@ describe.skipIf(!KEYS_HERE)(
     };
     const addressSalt = '3c'.repeat(32);
     let proposal: string;
-    const fetched: string[] = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = String(input);
-      fetched.push(url);
-      const file = join(WALLET_KEYS, url.replace(/^\/keys\//u, ''));
-      return existsSync(file)
-        ? new Response(new Uint8Array(readFileSync(file)))
-        : new Response('none', { status: 404 });
-    };
-    const store = new Map<string, Uint8Array>();
+    const served = servedKeys();
+    beforeAll(() => vi.stubGlobal('fetch', served.serve));
+    afterAll(() => vi.unstubAllGlobals());
     const deps = vaultBuilderDeps({
-      keyMaterial: {
-        fetchFn,
-        cache: {
-          get: async (p) => store.get(p)?.slice() ?? null,
-          put: async (p, b) => {
-            store.set(p, b.slice());
-          },
-          remove: async (p) => {
-            store.delete(p);
-          }
-        }
-      },
+      keysAt: KEYS_AT,
       provers: keptProvers(() => new ProverThread())
     });
     const seatOf = (n: number) => {
@@ -210,7 +191,7 @@ describe.skipIf(!KEYS_HERE)(
       expect(view.signerLeaves.member(Buffer.from(seatOf(0).leaf, 'hex'))).toBe(true);
       expect(view.proposals.member(Buffer.from(proposal, 'hex'))).toBe(false);
       /* RED WHEN: the seat's proving key comes from anywhere but the wallet's own pinned folder. */
-      expect(fetched.some((u) => u.endsWith(`${ACCOUNT_KEYS_FOLDER}/seatInvited.prover`))).toBe(true);
+      expect(served.asked).toContain('account/keys/seatInvited.prover');
     }, 600_000);
   }
 );

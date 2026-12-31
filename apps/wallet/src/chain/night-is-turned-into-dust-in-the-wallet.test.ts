@@ -4,11 +4,14 @@ import { DefaultForkSchedule, type FacadeState, WalletFacade } from '@midnightnt
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { type Identity, identityFromWords } from 'midnight-identity';
 import { firstValueFrom, of } from 'rxjs';
-import { refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { letGoLater, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { MayStillLand } from 'vaults-web-shared/hand-over.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { untilRead } from './chain-read-wait.js';
+import { heldAlone } from './coins-in-hand.js';
 import { type NightIntoDustDoors, nightTurnedIntoDust } from './dust-registered.js';
-import { FeeRefused } from './paid-from-own-dust.js';
+import { FeeRefused } from './fee-refused.js';
 import { type Rehearsal, startRehearsal } from './rehearsal.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
 
@@ -27,9 +30,7 @@ afterEach(async () => {
   chain = null;
 });
 
-const aWallet = async (
-  stars?: bigint
-): Promise<{ doors: NightIntoDustDoors; on: Rehearsal; stopped: () => number }> => {
+const aWallet = async (stars?: bigint): Promise<{ doors: NightIntoDustDoors; on: Rehearsal }> => {
   const on = await startRehearsal(person, 0, {
     withoutDust: true,
     ...(stars === undefined ? {} : { unshieldedStars: stars })
@@ -38,16 +39,14 @@ const aWallet = async (
   /* The pretend chain's wallets are stamped with the first version, so the facade is told it is on ledger 9. */
   vi.spyOn(on.facade, 'state').mockReturnValue(of(onLedgerNine(await firstValueFrom(on.facade.state()))));
   const keystore = unshieldedKeystoreFor(person, 0);
-  let stops = 0;
   return {
     on,
-    stopped: () => stops,
     doors: {
       facade: async () => on.facade,
+      untilRead: (parts) => untilRead(on.facade, parts),
+      inHand: heldAlone,
       owner: () => ({ verifyingKey: keystore.getPublicKey(), sign: keystore.signDataAsync }),
-      stop: async () => {
-        stops += 1;
-      }
+      leave: async () => undefined
     }
   };
 };
@@ -56,7 +55,7 @@ const dustOf = async (on: Rehearsal): Promise<bigint> => (await on.facade.dust.w
 
 describe("a person's NIGHT turned into a source of DUST", () => {
   it('NIGHT that has made its fee is registered once: it makes DUST, and a second press sends nothing', async () => {
-    const { doors, on, stopped } = await aWallet();
+    const { doors, on } = await aWallet();
     await on.fastForward(DAY);
     const night = (await on.facade.unshielded.waitForSyncedState()).balances;
     const done = await nightTurnedIntoDust(doors, wanted);
@@ -71,7 +70,6 @@ describe("a person's NIGHT turned into a source of DUST", () => {
     /* RED WHEN: NIGHT already registered is registered again. */
     expect(await nightTurnedIntoDust(doors, wanted)).toEqual({ name: 'already' });
     expect(submit).not.toHaveBeenCalled();
-    expect(stopped()).toBe(2);
   });
 
   it('too early is answered at once with the time, and nothing is waited for or sent', async () => {
@@ -147,6 +145,15 @@ describe("a person's NIGHT turned into a source of DUST", () => {
     await expect(nightTurnedIntoDust(doors, wanted)).rejects.toThrow(
       /could not read whether your NIGHT is registered/u
     );
+  });
+
+  it('taken in and then let go of, with nothing seen on the chain, it may still land', async () => {
+    const { doors: made, on } = await aWallet();
+    const doors = { ...made, pace: { lookEveryMs: 10, noAnswerAfterMs: 100 } };
+    await on.fastForward(DAY);
+    vi.spyOn(on.facade, 'submitTransaction').mockRejectedValue(await letGoLater('usurped'));
+    /* RED WHEN: a registration another node may still hold is told as refused, with the NIGHT as it was. */
+    await expect(nightTurnedIntoDust(doors, wanted)).rejects.toBeInstanceOf(MayStillLand);
   });
 
   it('is asked of the SDK by the name it has there', () => {

@@ -138,11 +138,16 @@ vi.mock('../chain/vault-deploy-expected.js', async () => ({
   ).vaultDeployExpectedHere
 }));
 /* The own wallet's ledger reads the test's calls as JSON: these counts do not prove the ledger reads a proven call's bytes. */
-vi.mock('../chain/balance-doors.js', () => ({ liveBalanceDoors: () => madeDouble(doubles.ownWallet)() }));
+vi.mock('../chain/own-wallet-here.js', () => ({
+  ownWalletHere: () => madeDouble(doubles.ownWallet)(),
+  depositPayer: () => {
+    throw new Error('this harness pays no deposit');
+  }
+}));
 /* The chain shows a call once a person's own wallet sent it, by the names the call goes by. */
 vi.mock('../chain/the-live-chain.js', () => ({
   liveChain: {
-    newestBlockTime: async () => Date.now(),
+    newestBlock: async () => ({ height: 1, time: Date.now() }),
     status: async (id: string) =>
       doubles.sentByAnOwnWallet.has(id) ? { found: true, status: 'SUCCESS' } : { found: false }
   }
@@ -190,17 +195,7 @@ const personsWallet = () =>
     reads: vaultStepRead,
     landed: doubles.sentByAnOwnWallet
   });
-doubles.ownWallet = () => {
-  const own = personsWallet();
-  return {
-    ...own,
-    dustKeys: () => ({}),
-    facade: async () => {
-      const f = await own.facade();
-      return { ...f, dust: { ...f.dust, start: async () => undefined } };
-    }
-  };
-};
+doubles.ownWallet = personsWallet;
 
 /** How many of each kind of record the company holds: people invited and not yet admitted, runs with their paid payments, open one-off payments, and spending policies set for each vault after the first. */
 export interface CompanySize {
@@ -640,7 +635,7 @@ const builderFor = (
       const key = sealingKeyOf(leaf.toLowerCase());
       return key === null ? null : toHex(key).toLowerCase();
     }),
-  /* The newest block's time is this machine's, as `newestBlockTime` gives it. */
+  /* The newest block's time is this machine's, as `newestBlock` gives it. */
   accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: Date.now(), ttl: null }),
   vaultOnChain: async () => vaultAsTheIndexerHoldsIt(),
   vaultsOnChain: async ({ vaults }: { vaults: readonly string[] }) => {

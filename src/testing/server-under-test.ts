@@ -53,7 +53,7 @@ export function useOnlyTheseSettings(settings: Readonly<Record<string, string>>)
 }
 
 /** A fresh directory to import the entry point from: links to the compiled contracts and the migrations, and nothing else. */
-const aDirectoryToImportFrom = (): string => {
+export const aDirectoryToImportFrom = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'server-under-test-'));
   mkdirSync(join(dir, 'contracts'));
   for (const built of ['managed', 'managed-vault']) {

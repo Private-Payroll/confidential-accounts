@@ -106,7 +106,7 @@ const entriesIn = (row: unknown): readonly unknown[] | null =>
 function markReplaced<T>({ store, read }: Step<T>, old: string, by: string): void {
   read(store(WALLETS).get(old), (row) => {
     if (row === undefined) return;
-    if (isNewer(row)) throw newerRow();
+    if (isNewer(row, ROW_VERSION)) throw newerRow();
     if (isFields(row)) store(WALLETS).put({ ...row, replacedBy: by }, old);
   });
 }
@@ -135,7 +135,7 @@ export function land<T>(step: Step<T>, ready: ReadyToLand, then: (landed: boolea
       then(false);
       return;
     }
-    if (isNewer(here)) throw newerRow();
+    if (isNewer(here, ROW_VERSION)) throw newerRow();
     // What this tab holds of a wallet that was gone may be nowhere else, also when another tab was first to keep it again.
     const still = here === undefined || ready.wasGone ? ready.still : null;
     const isNew = here === undefined && still === null;

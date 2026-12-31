@@ -86,7 +86,7 @@ export function depositDoorsFor(
     kept: kept.coins,
     coinsBefore,
     pay: paidFromThisWallet(ctx, r, wallet, { ...asked, kind: 'private' }, why),
-    handOver: r.handOver,
+    handOver: wallet.watched(r.handOver),
     leaving: mayArriveUntil(ctx.tell)
   };
 }
@@ -223,7 +223,7 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
           } catch (thrown) {
             depositStopped(ctx, thrown);
           } finally {
-            await wallet.stop();
+            wallet.end();
           }
         }
       };

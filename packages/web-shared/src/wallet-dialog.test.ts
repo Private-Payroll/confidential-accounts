@@ -6,7 +6,7 @@ import { foundedAsTheWalletAnswers, keyringAsTheWalletAnswers } from 'vaults-wal
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
-import { askWallet, openWalletDialog, WALLET_DIALOG_NAME, WALLET_DIALOG_SIZE, WalletClosed } from './wallet-sign-in.js';
+import { askWallet, openWalletDialog, WALLET_DIALOG_NAME, WalletClosed } from './wallet-sign-in.js';
 
 /** The wallet opens as a dialog, and it opens at all. */
 
@@ -33,7 +33,6 @@ const givesTheKeys = (ask: unknown): unknown => {
 interface Opened {
   url: string;
   target: string;
-  features: string;
 }
 
 /** A window that records what was opened, and can be driven through the conversation by hand. */
@@ -49,12 +48,6 @@ class ARecordingView implements Openable {
   private nextTimer = 1;
 
   constructor(private readonly happened: string[] = []) {}
-
-  /** Where this page's own window sits, so the centring can be checked. */
-  readonly screenX = 100;
-  readonly screenY = 50;
-  readonly outerWidth = 1200;
-  readonly outerHeight = 900;
 
   /** The same window handed back for the same name, as a browser does. */
   private readonly windows = new Map<string, WalletWindow>();
@@ -73,17 +66,17 @@ class ARecordingView implements Openable {
    */
   duringTheNextOpen: (() => void) | null = null;
 
-  open(url: string, target: string, features?: string): WalletWindow | null {
+  open(url: string, target: string): WalletWindow | null {
     const during = this.duringTheNextOpen;
     this.duringTheNextOpen = null;
     if (during) during();
     if (this.refuseTheNextOpen) {
       this.refuseTheNextOpen = false;
-      this.opened.push({ url, target, features: features ?? '' });
+      this.opened.push({ url, target });
       this.happened.push(`open ${target} REFUSED`);
       return null;
     }
-    this.opened.push({ url, target, features: features ?? '' });
+    this.opened.push({ url, target });
     this.happened.push(`open ${target}`);
     /* A name reaches a window that is still there, and a closed one is not there. */
     const existing = this.windows.get(target);
@@ -166,14 +159,11 @@ class ARecordingView implements Openable {
 
 /** A view whose browser refuses to open anything. */
 class ABlockedView extends ARecordingView {
-  override open(url: string, target: string, features?: string): WalletWindow | null {
-    super.open(url, target, features);
+  override open(url: string, target: string): WalletWindow | null {
+    super.open(url, target);
     return null;
   }
 }
-
-const featureOf = (features: string, key: string): number =>
-  Number(new Map(features.split(',').map((p) => [p.split('=')[0], p.split('=')[1]] as const)).get(key));
 
 /* ------------------------------------------------------------------------ */
 
@@ -239,30 +229,6 @@ describe('§1 — THE WINDOW IS OPENED IN THE CLICK, BEFORE ANYTHING IS AWAITED'
 });
 
 describe('§1 — IT IS A DIALOG RATHER THAN A TAB', () => {
-  it('WATCHED FAILING: it is opened with a size and centred on the page that opened it', () => {
-    const view = new ARecordingView();
-    openWalletDialog(view, WALLET);
-
-    const { features } = view.opened[0]!;
-    /* `popup` is the only thing that makes it a window rather than a tab. */
-    expect(features).toContain('popup=1');
-    expect(featureOf(features, 'width')).toBe(WALLET_DIALOG_SIZE.width);
-    expect(featureOf(features, 'height')).toBe(WALLET_DIALOG_SIZE.height);
-    /* Centred across the opener: 100 + (1200 - 460) / 2. */
-    expect(featureOf(features, 'left')).toBe(470);
-    /* A third of the way down it: 50 + (900 - 760) / 3. */
-    expect(featureOf(features, 'top')).toBe(97);
-  });
-
-  it('AND `noopener` IS NOT AMONG THEM, because it would break both sides', () => {
-    /* It would withhold the handle this side answers through AND `window.opener` on the wallet's side, which is the
-     * only thing the wallet's channel accepts a message from. */
-    const view = new ARecordingView();
-    openWalletDialog(view, WALLET);
-    expect(view.opened[0]!.features).not.toContain('noopener');
-    expect(view.opened[0]!.features).not.toContain('noreferrer');
-  });
-
   it('WATCHED FAILING: A SECOND ASK REUSES THE WINDOW AND BRINGS IT FORWARD', () => {
     const view = new ARecordingView();
     const first = openWalletDialog(view, WALLET);
@@ -329,7 +295,7 @@ describe('§1 — THE PERSON CAN STOP WAITING, AND THE REFUSAL IS NOT BLAME', ()
     expect(refusal!.message).not.toContain('Allow pop-ups');
     expect(refusal!.message).not.toContain('your browser stopped');
     expect(refusal!.message).toContain('nothing has been signed');
-    expect(refusal!.message).toContain('this page has to get right');
+    expect(refusal!.message).toContain('Press the button again');
   });
 });
 
@@ -392,55 +358,6 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
     expect(openWalletDialog(view, WALLET).wallet).not.toBe(window);
   });
 
-  it('WATCHED FAILING: BOTH ASKS GET AN ANSWER, AND THE SECOND DOES NOT TIME OUT', async () => {
-    /* The whole of the invitee's journey, at the layer that breaks it. One dialog, opened in the click; two asks
-     * driven through it, in order, each answered by the wallet. */
-    const view = new ARecordingView();
-    const dialog = openWalletDialog(view, WALLET);
-    /* What the invitation screen says the moment it opens the window, and the whole of what it says. Without it the
-     * first answer takes the window away with it. */
-    dialog.moreThanOneAsk();
-
-    const one = askWallet(view, WALLET, { schema: 'the-company-key' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-key' });
-    expect(await whatHappened(view, one)).toEqual({ of: 'answered', answer: { schema: 'the-key' } });
-    /* The window is STILL THERE, which is the whole of the repair. */
-    expect(dialog.wallet!.closed).toBe(false);
-
-    const two = askWallet(view, WALLET, { schema: 'where-the-money-goes' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-address' });
-    expect(await whatHappened(view, two)).toEqual({ of: 'answered', answer: { schema: 'the-address' } });
-
-    /* Two asks, and the person saw ONE window — which is the thing the
-     * shared dialog was for. */
-    expect(view.opened.map((o) => o.target)).toEqual([WALLET_DIALOG_NAME, WALLET_DIALOG_NAME]);
-    expect(new Set(view.opened.map((o) => o.url)).size).toBe(2);
-  });
-
-  it('WATCHED FAILING: AND THE SECOND ASK REACHES A DOCUMENT THAT HAS NOT ANSWERED YET', async () => {
-    /* The second mechanism, and it is independent of the first. */
-    const view = new ARecordingView();
-    const dialog = openWalletDialog(view, WALLET);
-    dialog.moreThanOneAsk();
-
-    const one = askWallet(view, WALLET, { schema: 'the-company-key' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-key' });
-    await whatHappened(view, one);
-
-    const before = view.opened.length;
-    const two = askWallet(view, WALLET, { schema: 'where-the-money-goes' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-address' });
-    await whatHappened(view, two);
-
-    expect(view.opened.length).toBe(before + 1);
-    const [first, second] = [view.opened[before - 1]!.url, view.opened[before]!.url];
-    expect(second).not.toBe(first);
-  });
-
   it('WATCHED FAILING: A WINDOW THE PERSON CLOSED IS REFUSED BY NAME RATHER THAN WAITED ON', async () => {
     /* With no window left it says so at once: a page may only open one while it handles a press. */
     const view = new ARecordingView();
@@ -461,93 +378,26 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
     expect(view.posted).toHaveLength(0);
   });
 
-  it('WATCHED FAILING: A RE-NAVIGATION THE BROWSER REFUSES IS REFUSED BY NAME TOO', async () => {
-    /* A re-navigation the browser refuses is known only from what `view.open` returns; dropped, the page would post
-     * into a document that has already answered and wait twenty seconds. */
+  it('ONE DIALOG SERVES ONE ASK, WHICH PUTS IT AWAY, AND A SECOND IS REFUSED BY NAME', async () => {
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
-    dialog.moreThanOneAsk();
+    const refusedAsGone = () =>
+      expect(askWallet(view, WALLET, { schema: 'another' }, dialog)).rejects.toMatchObject({
+        refusal: { of: 'window-gone' }
+      });
 
-    const one = askWallet(view, WALLET, { schema: 'the-company-key' }, dialog);
+    const one = askWallet(view, WALLET, { schema: 'an-ask' }, dialog);
+    /* RED WHEN: a second ask takes the window from the first, which then waits for minutes for an answer it cannot hear. */
+    await refusedAsGone();
     view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-key' });
-    await whatHappened(view, one);
+    view.fromTheWallet({ schema: 'the-answer' });
+    expect(await one).toEqual({ schema: 'the-answer' });
 
-    view.refuseTheNextOpen = true;
-    const posted = view.posted.length;
-    const two = askWallet(view, WALLET, { schema: 'where-the-money-goes' }, dialog);
-    expect(view.waiting).toBe(0);
-
-    const what = await whatHappened(view, two);
-    expect(what.of).toBe('refused');
-    expect(closedBy('refusal' in what ? what.refusal : what).refusal.of).toBe('window-gone');
-    /* Nothing was said into the document that had already answered. */
-    expect(view.posted).toHaveLength(posted);
-  });
-
-  it('WATCHED FAILING: A WINDOW CLOSED WHILE THE PAGE IS OPENING ONE LEAVES NOTHING BEHIND', async () => {
-    /* A person can close the wallet between the read of `closed` and the open; the dialog then holds the new window. */
-    const view = new ARecordingView();
-    const dialog = openWalletDialog(view, WALLET);
-    dialog.moreThanOneAsk();
-    const firstWindow = dialog.wallet!;
-
-    const one = askWallet(view, WALLET, { schema: 'the-company-key' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-key' });
-    await whatHappened(view, one);
-
-    /* The person closes it exactly as this page reaches for it. */
-    view.duringTheNextOpen = () => {
-      firstWindow.close!();
-    };
-
-    const two = askWallet(view, WALLET, { schema: 'where-the-money-goes' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-address' });
-    expect(await whatHappened(view, two)).toEqual({ of: 'answered', answer: { schema: 'the-address' } });
-
-    /* It is talking to the window that exists, not to the one that went. */
-    expect(view.made).toHaveLength(2);
-    expect(dialog.wallet).not.toBe(firstWindow);
-
-    /* And when the journey ends, no wallet is left on the screen. */
-    dialog.giveUp();
-    expect(view.stillOpen()).toHaveLength(0);
-  });
-
-  it('AND A DIALOG NOBODY CLAIMED IS STILL PUT AWAY BY THE ASK THAT USED IT', async () => {
     /* An ask on its own closes its window when it settles. */
-    const view = new ARecordingView();
-    const dialog = openWalletDialog(view, WALLET);
-
-    const one = askWallet(view, WALLET, { schema: 'an-ask' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-answer' });
-    await whatHappened(view, one);
-
     expect(dialog.wallet!.closed).toBe(true);
     expect(view.closed).toBe(1);
-  });
-
-  it('AND THE CALLER THAT CLAIMED IT IS WHAT CLOSES IT, ON EVERY OUTCOME', async () => {
-    /* A window an ask leaves open is closed by the journey that opened it, also when that journey fails. */
-    const view = new ARecordingView();
-    const dialog = openWalletDialog(view, WALLET);
-    dialog.moreThanOneAsk();
-
-    const one = askWallet(view, WALLET, { schema: 'an-ask' }, dialog);
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'the-answer' });
-    await whatHappened(view, one);
-    expect(dialog.wallet!.closed).toBe(false);
-
-    dialog.giveUp();
-    expect(dialog.wallet!.closed).toBe(true);
-    expect(view.closed).toBe(1);
-    /* Twice is not two closes. */
-    dialog.giveUp();
-    expect(view.closed).toBe(1);
+    await refusedAsGone();
+    expect(view.posted).toHaveLength(1);
   });
 });
 
@@ -640,27 +490,6 @@ describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () =>
     await expect(keyring.openKeysWithWallet(WALLET, view, US)).rejects.toThrow();
     expect(view.made.length).toBeGreaterThan(0);
     expect(view.stillOpen()).toEqual([]);
-  });
-
-  it('AND THE PAGE STOPS SAYING IT IS WAITING, in the same failure', async () => {
-    const view = new ARecordingView();
-    await signedIn(view);
-    const creation = await import('./company-creation.js');
-    const walletAsks = await import('./wallet-asks.js');
-    view.answers = givesTheKeys;
-    const said: unknown[] = [];
-    const stop = walletAsks.onWalletWaiting((d) => said.push(d === null ? 'done' : 'waiting'));
-    globalThis.fetch = aServerThatFails((method, url) => method === 'POST' && url === '/api/accounts');
-    await creation
-      .startCompanyHeldFromTheStart(
-        { name: 'Acme', signers: [{ name: 'Ada', role: 'admin' }], threshold: 1 },
-        WALLET,
-        view,
-        US
-      )
-      .catch(() => undefined);
-    stop();
-    expect(said).toEqual(['waiting', 'done']);
   });
 });
 

@@ -1,4 +1,6 @@
 /** A vault worker answering in a test's own process, reached as the page's builder reaches the real one. */
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import {
   type VaultAnswer,
   type VaultAsk,
@@ -56,6 +58,22 @@ export const aWorkerInThisProcess = (deps: () => Promise<WorkerDeps>, network: s
     },
     network
   );
+};
+
+/** The vault's compiled keys, with `account`'s answered for a circuit that is not the vault's: the two share no name. */
+export const vaultKeysBeside = (account: NodeZkConfigProvider<string>): NodeZkConfigProvider<string> => {
+  const isTheVaults = (c: string): boolean => VAULT_CIRCUITS.some((name) => name === c);
+  return new (class extends NodeZkConfigProvider<string> {
+    override getZKIR(c: string) {
+      return isTheVaults(c) ? super.getZKIR(c) : account.getZKIR(c);
+    }
+    override getProverKey(c: string) {
+      return isTheVaults(c) ? super.getProverKey(c) : account.getProverKey(c);
+    }
+    override getVerifierKey(c: string) {
+      return isTheVaults(c) ? super.getVerifierKey(c) : account.getVerifierKey(c);
+    }
+  })(new URL('../managed-vault', import.meta.url).pathname);
 };
 
 /** The wallet's builder on `network`, which starts such a worker for its first ask and another once one was `ended`. */

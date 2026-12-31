@@ -27,6 +27,7 @@ import { poolOf } from 'vaults-web-shared/vault-record-opened.js';
 import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 
+import { provingKeysMissing } from '../chain/proving-keys-served.js';
 import { chainTimeOf } from './chain-time.js';
 import { enteredFor } from './company-doors-of-the-step.js';
 import { type CompanyReach } from './company-reach.js';
@@ -120,6 +121,7 @@ export function payDoorsFor(
     seatHere: () => seatHereIn(directory, r.seat.signingSecret),
     now: () => new Date(reach.now()),
     chargesInFlight: kept.charges,
+    provingKeysMissing,
     proving: provingFor(ctx, r, reach),
     handOver: handOverMarked(r.handOver, handed)
   };

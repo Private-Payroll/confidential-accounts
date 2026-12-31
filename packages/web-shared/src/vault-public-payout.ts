@@ -16,7 +16,13 @@ import {
 } from './hand-over.js';
 import { lineHere, refuseWhenPaid } from './line-paid-here.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
-import { madeAgainHere, type PaymentsProving, PROVED_HERE, sentHere } from './payment-proved-where-chosen.js';
+import {
+  badProofPointedOn,
+  madeAgainHere,
+  type PaymentsProving,
+  PROVED_HERE,
+  sentHere
+} from './payment-proved-where-chosen.js';
 import { type ChainHereDoors, type Pacing, until, type VaultOnChainDoors } from './vault-doors.js';
 import { fundableOrThrow } from './vault-fundable-here.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';
@@ -101,7 +107,7 @@ async function paidPublicly(
 
   doors.progress?.('building the payment');
   const { payments: _all, ...round } = order;
-  const { built } = await (doors.proving ?? PROVED_HERE).proved({
+  const { built, provedAt } = await (doors.proving ?? PROVED_HERE).proved({
     leaf: payment.leaf,
     build: (prover, stop) =>
       doors.builder.payoutPublicly(
@@ -120,7 +126,7 @@ async function paidPublicly(
       })
     );
   } catch (e) {
-    if (saysNothingWasSent(e)) throw e;
+    if (saysNothingWasSent(e)) throw badProofPointedOn(e, provedAt);
     /* It may have left all the same: the account's own record says whether this person is paid. */
     if (await recordedAsPaid(doors, vault, payment)) return;
     throw new PublicPaymentNotYetSeen(vault, messageOf(e));

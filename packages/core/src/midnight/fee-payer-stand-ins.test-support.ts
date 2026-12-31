@@ -7,7 +7,7 @@ import { NodeClientError } from '@midnightntwrk/wallet-sdk/node-client/effect';
 import { StartMaterial } from '@midnightntwrk/wallet-sdk/runtime/abstractions';
 import { Data, Effect, Option } from 'effect';
 
-import type { SponsorWallet } from './sponsor.js';
+import type { SponsorWallet, SponsorWalletHeld } from './sponsor.js';
 
 const STEPS = [
   'handleOf',
@@ -33,6 +33,18 @@ export const sponsorWalletStandIn = (standIn: object): SponsorWallet => {
     STEPS.every((step) => typeof Reflect.get(wallet, step) === 'function');
   if (!complete(standIn)) throw new Error('the stand-in wallet lacks a step the fee payer takes');
   return standIn;
+};
+
+/** Where a wallet is held that is never built again and has given no fee; a test says what of it is otherwise. */
+export const heldAsItIs: SponsorWalletHeld = {
+  next: () => null,
+  recover: () => undefined,
+  waits: () => false,
+  feeGiven: () => Promise.resolve(),
+  lastFeeEnds: () => null,
+  noFeeBefore: () => null,
+  neverLanded: () => undefined,
+  save: () => Promise.resolve()
 };
 
 /**

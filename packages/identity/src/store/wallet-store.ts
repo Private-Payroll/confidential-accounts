@@ -32,6 +32,7 @@ import {
   writeRow
 } from './record-row.js';
 import type { RecordsKey } from './seal-row.js';
+import { forgot, forgottenIn, openWalletChannel } from './wallet-channel.js';
 import {
   isFields,
   isNewer,
@@ -44,13 +45,13 @@ import {
   passkeyParted,
   passkeyWhole,
   recordsKeyFrom,
+  ROW_VERSION,
   walletIdOf,
   withPasskey
 } from './wallet-row.js';
 
 const NAME = 'midnight-wallet';
 const VERSION = 1;
-const CHANNEL = 'midnight-wallet';
 /** A write is told as kept only once it is on the disk. */
 const KEPT: IDBTransactionOptions = { durability: 'strict' };
 
@@ -130,7 +131,7 @@ export class WalletStore {
   readonly #factory: () => IDBFactory;
   readonly #kinds: ReadonlyMap<string, Kind>;
   readonly #cache: WalletCache;
-  readonly #channel = new BroadcastChannel(CHANNEL);
+  readonly #channel = openWalletChannel();
   readonly #listeners = new Set<() => void>();
   /** The wallets open in this tab. */
   readonly #held = new Map<string, Held>();
@@ -308,6 +309,19 @@ export class WalletStore {
   }
 
   /**
+   * What closes a wallet as it is open now: opened again before that is called, it stays open. One found `gone` meanwhile is
+   * closed too, for whoever calls this has left it.
+   */
+  closerOf(id: string): () => void {
+    const key = this.#held.get(id)?.key;
+    return () => {
+      if (key === undefined || this.#held.get(id)?.key !== key) return;
+      if (this.#standing.gone.includes(id)) this.#dropped(id);
+      else this.closeRoot(id);
+    };
+  }
+
+  /**
    * Adds a passkey just made, on the wallet's row as it is; its root and key are not touched. Never for an unlock: what a
    * sign-in changes is saved through `change`, on `passkeyUse` alone.
    */
@@ -317,7 +331,7 @@ export class WalletStore {
     await this.#noticing(id, () =>
       this.#changing<void>([[id, WalletKinds.passkeyUse.name]], (step, finished) => {
         this.#whenHere(step, id, (wallet) => {
-          if (isNewer(wallet)) throw newerRow();
+          if (isNewer(wallet, ROW_VERSION)) throw newerRow();
           if (!isFields(wallet)) throw new StorageError('damaged', 'The wallet kept in this browser cannot be read.');
           step.store(WALLETS).put({ ...wallet, passkeys: withPasskey(wallet.passkeys, kept) }, id);
           findRows(step, this.#owner(id), [row], ([there]) => {
@@ -339,7 +353,7 @@ export class WalletStore {
     const browser = this.#owner(OF_THE_BROWSER);
     await this.#transaction<void>('readwrite', (step) => {
       readAll(step, WALLETS, IDBKeyRange.only(id), ([wallet]) => {
-        if (isNewer(wallet?.[1])) throw newerRow();
+        if (isNewer(wallet?.[1], ROW_VERSION)) throw newerRow();
         readAll(step, RECORDS, allOf(id), (rows) => {
           for (const [key, row] of rows) this.#forgetRow(step, key, row);
           step.store(WALLETS).delete(id);
@@ -350,7 +364,7 @@ export class WalletStore {
         });
       });
     });
-    this.#channel.postMessage({ forgot: id });
+    this.#channel.postMessage(forgot(id));
     this.#dropped(id);
     // The root is dropped now, whatever another tab does with the cache.
     void this.#cache.forget(id);
@@ -359,7 +373,7 @@ export class WalletStore {
   #forgetRow(step: Step<void>, key: unknown, row: unknown): void {
     const name: unknown = Array.isArray(key) ? key[1] : undefined;
     const kind = typeof name === 'string' ? this.#kinds.get(name) : undefined;
-    if (kind === undefined || isNewer(row)) throw newerRow();
+    if (kind === undefined || isNewer(row, kind.version)) throw newerRow();
     const until = isFields(row) && typeof row.until === 'number' ? row.until : null;
     const stays = kind.atForget === 'stays' || (kind.atForget === 'until-its-day' && (until ?? 0) > Date.now());
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- it was read from this store as a key
@@ -665,18 +679,19 @@ export class WalletStore {
 
   #heard(data: unknown): void {
     if (!isFields(data)) return;
-    if (typeof data.forgot === 'string') {
-      const forgotten = this.#standing.forgotten.filter((id) => id !== data.forgot);
-      this.#dropped(data.forgot);
-      this.#stand({ forgotten: [...forgotten, data.forgot] });
+    const gone = forgottenIn(data);
+    if (gone !== null) {
+      const forgotten = this.#standing.forgotten.filter((id) => id !== gone);
+      this.#dropped(gone);
+      this.#stand({ forgotten: [...forgotten, gone] });
       // The wallet may have come back before the forget was heard: its row then says so.
-      if (this.#cutOff === null) this.#refresh(this.#drawnOf(data.forgot)).catch(this.#report);
+      if (this.#cutOff === null) this.#refresh(this.#drawnOf(gone)).catch(this.#report);
     } else if (isTouched(data.touched) && this.#cutOff === null) {
       this.#refresh(data.touched).catch(this.#report);
     }
   }
 
-  /** Empties this tab of a wallet that was forgotten. */
+  /** Empties this tab of a wallet that is no longer in the browser: forgotten, or gone after its person left it. */
   #dropped(id: string): void {
     this.#letGo(id);
     for (const kind of this.#kinds.values()) this.#memory.delete(memoryKey(id, kind));

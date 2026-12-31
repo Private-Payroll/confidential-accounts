@@ -1,9 +1,7 @@
 import * as L from '@midnightntwrk/ledger-v9';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import type { ActEnded, ActingChannel, StepAt } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
-import { of } from 'rxjs';
 import {
   dustSpentOn,
   type Finished,
@@ -40,7 +38,8 @@ import {
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
+import type { OwnWalletDoors } from '../chain/own-wallet.js';
+import { ownWalletOverAFacade, type WalletInATest } from '../chain/own-wallet-over-a-facade.test-support.js';
 import type { LabelOnAccount } from '../chain/view-doors.js';
 import { changeSuperAdminsAction, type ChangeSuperAdminsReach } from './change-super-admins.js';
 import type { Words } from './definition.js';
@@ -91,41 +90,33 @@ const ranWith = async (o: Given) => {
   const reach: ChangeSuperAdminsReach = {
     chain: () => ({
       indexer: { indexerUri: 'https://i.example', indexerWsUri: 'wss://i.example' },
-      ownWallet: (): OwnWalletDoors => ({
-        ledger: async () => ({
-          Transaction: {
-            deserialize: (_s, _p, b, raw): L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish> =>
-              b === 'binding'
-                ? finishedFrom(raw)
-                : L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', raw)
-          }
-        }),
-        signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
-        facade: async () =>
-          facadeOf({
-            dust: {
-              state: {
-                subscribe: (x: { next: (s: unknown) => void }) => {
-                  x.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-                  return { unsubscribe: () => undefined };
-                }
-              }
-            },
-            state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-            adoptTransaction: finishedFrom,
-            estimateTransactionFee: async (tx: Finished) => dustSpentOn(tx),
-            balanceFinalizedTransaction: async (tx: Finished) => {
-              log.push('own DUST pays');
-              return { originalTransaction: tx, balancingTransaction: theFeeFor(tx) };
-            },
-            signRecipe: async (r: unknown) => r,
-            finalizeRecipe: async (r: { originalTransaction: Finished }) => withItsFeeAdded(r.originalTransaction),
-            submitTransaction: async (tx: Finished | { originalTransaction: Finished }) => {
-              await landIn(w, 'originalTransaction' in tx ? tx.originalTransaction : tx);
-            },
-            revert: async () => undefined
-          })
-      })
+      ownWallet: (): OwnWalletDoors =>
+        ownWalletOverAFacade({
+          ledger: async () => ({
+            Transaction: {
+              deserialize: (_s, _p, b, raw): L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish> =>
+                b === 'binding'
+                  ? finishedFrom(raw)
+                  : L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', raw)
+            }
+          }),
+          signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
+          facade: async () =>
+            facadeOf({
+              adoptTransaction: finishedFrom,
+              estimateTransactionFee: async (tx: Finished) => dustSpentOn(tx),
+              balanceFinalizedTransaction: async (tx: Finished) => {
+                log.push('own DUST pays');
+                return { originalTransaction: tx, balancingTransaction: theFeeFor(tx) };
+              },
+              signRecipe: async (r: unknown) => r,
+              finalizeRecipe: async (r: { originalTransaction: Finished }) => withItsFeeAdded(r.originalTransaction),
+              submitTransaction: async (tx: Finished | { originalTransaction: Finished }) => {
+                await landIn(w, 'originalTransaction' in tx ? tx.originalTransaction : tx);
+              },
+              revert: async () => undefined
+            })
+        })
     }),
     superAdmins: () =>
       standIn<SuperAdminWorker>({ reads: () => committeeReadsOf(w.readers, w.chain), ledger: superAdminLedgerOf(L) }),

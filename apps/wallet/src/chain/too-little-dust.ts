@@ -3,8 +3,7 @@ import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { isNight, unregisteredNight } from 'vaults-core/midnight/dust-registration.js';
 import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 
-/** The home screen's button that makes a wallet's NIGHT a source of DUST. */
-export const TURN_NIGHT_INTO_DUST = 'Turn NIGHT into DUST';
+import { TURN_NIGHT_INTO_DUST } from './dust-words.js';
 
 /** The parts of the wallet read for it; a wallet that did not start its public part says nothing of its NIGHT. */
 export type NightAndDust = Pick<WalletFacade, 'dust'> & Partial<Pick<WalletFacade, 'unshielded'>>;

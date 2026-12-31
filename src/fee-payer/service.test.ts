@@ -4,10 +4,9 @@ import type { Server } from 'node:http';
 import { saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { sponsorWalletStandIn } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
-import type { FeePayer } from 'vaults-core/midnight/ledger.js';
 import { type SponsorWallet, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
 import type { SponsoredFee } from 'vaults-core/midnight/sponsored-fees.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteFeeSponsor } from './client.js';
 import {
@@ -78,7 +77,6 @@ interface Rig {
   base: string;
   calls: Call[];
   records: SponsoredFee[];
-  payers: FeePayer[];
   codec: TransactionCodec;
   /** Runs every deadline still scheduled, as the clock would. */
   fire: () => void;
@@ -87,16 +85,11 @@ interface Rig {
 const rig = async (over: object = {}, ceiling = 100n, clock: { at: number | null } = { at: null }): Promise<Rig> => {
   const calls: Call[] = [];
   const records: SponsoredFee[] = [];
-  const payers: FeePayer[] = [];
   const codec = handles();
   const timers: (() => void)[] = [];
   const w = wallet(calls, over);
   const app = feePayerApp({
-    newPayer: () => {
-      const p = new WalletFeeSponsor(w, { perTransaction: ceiling }, undefined, { record: (e) => records.push(e) });
-      payers.push(p);
-      return p;
-    },
+    payer: new WalletFeeSponsor(w, { perTransaction: ceiling }, undefined, { record: (e) => records.push(e) }),
     codec,
     secret: SECRET,
     now: () => clock.at ?? Date.now(),
@@ -120,7 +113,6 @@ const rig = async (over: object = {}, ceiling = 100n, clock: { at: number | null
     base,
     calls,
     records,
-    payers,
     codec,
     fire: () => {
       for (const t of timers.splice(0)) t();
@@ -130,16 +122,36 @@ const rig = async (over: object = {}, ceiling = 100n, clock: { at: number | null
 
 const soon = () => new Date(Date.now() + 60_000);
 
+/* A wallet whose view can say whether the chain shows a transaction; what this fee payer finishes carries a hash,
+ * so the chain can be asked about it after someone else submitted it. */
+const chainView = (chain: { shows: Set<string>; applied: bigint; tip: bigint; time?: number }) => ({
+  finalizeRecipe: async (r: { recipe: { n: number } }) => ({
+    paid: r.recipe,
+    transactionHash: () => `hash-${r.recipe.n}`,
+    intents: new Map([[1, { dustActions: { spends: [{ vFee: 10n }] } }]])
+  }),
+  view: {
+    applied: () => chain.applied,
+    tip: async () => chain.tip,
+    shows: async (h: string) => chain.shows.has(h),
+    numbers: () => 'n',
+    note: () => undefined,
+    lastAccepted: null as string | null,
+    chainTime: async () => chain.time ?? 0
+  }
+});
+
 describe('the fee payer service', () => {
   /* RED WHEN: the service hands back another transaction than the one it paid for, or two companies share one record. */
-  it('hands each transaction back with its fee, under a fee payer and a company of its own', async () => {
-    const r = await rig();
+  it('hands each transaction back with its fee, and records each under its own company once it lands', async () => {
+    const chain = { shows: new Set(['hash-1', 'hash-2']), applied: 5n, tip: 5n };
+    const r = await rig(chainView(chain));
     r.client.payingFor('acc_one');
     expect(await r.client.addFeeToHandBack({ n: 1 }, soon())).toMatchObject({ finalised: { paid: { n: 1 } } });
     r.client.payingFor('acc_two');
     expect(await r.client.addFeeToHandBack({ n: 2 }, soon())).toMatchObject({ finalised: { paid: { n: 2 } } });
-    expect(r.payers).toHaveLength(2);
-    expect(r.payers[0]).not.toBe(r.payers[1]);
+    r.fire();
+    await vi.waitFor(() => expect(r.records.map((fee) => fee.company)).toEqual(['acc_one', 'acc_two']));
   });
 
   /* RED WHEN: a caller can have the fee payer send a transaction, or let go of a fee that can still land. */
@@ -169,9 +181,7 @@ describe('the fee payer service', () => {
   it('is not served with a short secret', () => {
     expect(() =>
       feePayerApp({
-        newPayer: () => {
-          throw new Error('unused');
-        },
+        payer: { addFeeToHandBack: () => Promise.reject(new Error('unused')) },
         codec: handles(),
         secret: 'short'
       })
@@ -245,25 +255,6 @@ describe('the fee payer service', () => {
     expect(messageOf(refused)).toMatch(/expected to cost 500 SPECKs/);
     expect(saysNothingWasSent(refused)).toBe(true);
     expect(r.calls.some((c) => c.method === 'balance')).toBe(false);
-  });
-
-  /* A wallet whose view can say whether the chain shows a transaction; what this fee payer finishes carries a hash,
-   * so the chain can be asked about it after someone else submitted it. */
-  const chainView = (chain: { shows: Set<string>; applied: bigint; tip: bigint; time?: number }) => ({
-    finalizeRecipe: async (r: { recipe: { n: number } }) => ({
-      paid: r.recipe,
-      transactionHash: () => `hash-${r.recipe.n}`,
-      intents: new Map([[1, { dustActions: { spends: [{ vFee: 10n }] } }]])
-    }),
-    view: {
-      applied: () => chain.applied,
-      tip: async () => chain.tip,
-      shows: async (h: string) => chain.shows.has(h),
-      numbers: () => 'n',
-      note: () => undefined,
-      lastAccepted: null as string | null,
-      chainTime: async () => chain.time ?? 0
-    }
   });
 
   /* RED WHEN: the deadline releases a booking whose transaction the chain shows, marking spent DUST free. */

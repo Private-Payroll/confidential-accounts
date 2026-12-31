@@ -28,17 +28,25 @@ import * as ShieldedV2 from '@midnightntwrk/wallet-sdk/shielded/v2';
 import { CustomUnshieldedWallet, PublicKey } from '@midnightntwrk/wallet-sdk/unshielded';
 import * as UnshieldedV2 from '@midnightntwrk/wallet-sdk/unshielded/v2';
 import { Effect, Either, Exit, Scope, Stream } from 'effect';
-import type { Identity } from 'midnight-identity';
 import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
 
 import { NETWORK } from '../config.js';
-import { secretKeysFor } from './balance.js';
+import { type MoneyOf, secretKeysFor } from './balance.js';
 import { carriedBy } from './carried.js';
+import { heldAlone } from './coins-in-hand.js';
 import { dustSecretKeyFor } from './dust.js';
 import { type FacadeProving, seedsFor } from './facade.js';
-import { throwawaySendRecords } from './pending.js';
 import type { ChainReader } from './seen-on-the-chain.js';
 import type { SendDoors } from './send.js';
+import {
+  type AtThePress,
+  type Payment,
+  type PendingSend,
+  recordOf,
+  sameAtThePress,
+  type SendRecords,
+  settled
+} from './send-record.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
 
 /**
@@ -205,12 +213,15 @@ const chainOver = (simulator: V9.Simulator): ChainReader => ({
     const status = { success: 'SUCCESS', partialSuccess: 'PARTIAL_SUCCESS', failure: 'FAILURE' }[held.result.type];
     return { found: true, status };
   },
-  newestBlockTime: () => Promise.resolve(Date.now())
+  newestBlock: async () => {
+    const { blocks } = await Effect.runPromise(simulator.getLatestState());
+    return { height: blocks.length, time: Date.now() };
+  }
 });
 
 /** The three wallets over the simulated chain, started from this account's own keys. */
 function simulatedWallets(
-  identity: Identity,
+  identity: MoneyOf,
   account: number,
   simulator: V9.Simulator,
   keystore: ReturnType<typeof unshieldedKeystoreFor>,
@@ -327,7 +338,7 @@ async function registeredForDust(
  * DUST registered and generating, so fees can be paid.
  */
 export async function startRehearsal(
-  identity: Identity,
+  identity: MoneyOf,
   account: number,
   options: RehearsalOptions = {}
 ): Promise<Rehearsal> {
@@ -453,6 +464,32 @@ const refusingSubmission: SubmissionService<FinalizedTx> = {
   close: () => Promise.resolve()
 };
 
+/** Records kept nowhere, for a pretend payment: the same refusals of a second one, with nothing written to the store. */
+export function throwawaySendRecords(): SendRecords {
+  const held = new Map<string, PendingSend>();
+  const look = (payment: Payment, before?: AtThePress): AtThePress =>
+    sameAtThePress({ records: [...held.values()], unread: [] }, payment, before);
+  return {
+    atThePress: (payment) => Promise.resolve().then(() => look(payment)),
+    write: async (draft, before) => {
+      await Promise.resolve();
+      look(draft, before);
+      const record = recordOf(draft, 0);
+      held.set(record.key, record);
+    },
+    takeBack: (key) => {
+      held.delete(key);
+      return Promise.resolve();
+    },
+    leftUnsaved: () => Promise.resolve(),
+    settle: (key, outcome) => {
+      const here = held.get(key);
+      if (here !== undefined) held.set(key, settled(outcome)(here));
+      return Promise.resolve();
+    }
+  };
+}
+
 export interface RehearsalDoors extends SendDoors {
   /** Ends the rehearsal chain behind the doors. */
   readonly stop: () => Promise<void>;
@@ -463,7 +500,7 @@ export interface RehearsalDoors extends SendDoors {
  * live doors take this place on a network.
  */
 export function rehearsalDoors(
-  identity: Identity,
+  identity: MoneyOf,
   account: number,
   scenario: RehearsalScenario = 'ordinary',
   options: { readonly slowMs?: number } = {}
@@ -480,7 +517,7 @@ export function rehearsalDoors(
     facade: async () => (await rehearsal()).facade,
     /* The unshielded signer, derived per call: the keystore's own signing has the shape the SDK asks for. */
     signSegment: () => unshieldedKeystoreFor(identity, account).signDataAsync,
-    ownUnshieldedHex: unshieldedKeystoreFor(identity, account).getAddress(),
+    inHand: heldAlone,
     /*
      * The pending record on a throwaway store, so a pretend payment never reaches the home screen, and a chain that
      * answers for what its blocks hold: a payment the network never took in ends only by its own deadline.
@@ -488,7 +525,7 @@ export function rehearsalDoors(
     pending: throwawaySendRecords(),
     chain: {
       status: async (id) => (running === null ? { found: false } : (await running).chain.status(id)),
-      newestBlockTime: async () => Date.now()
+      newestBlock: async () => (running === null ? null : (await running).chain.newestBlock())
     },
     stop: async () => {
       if (!running) return;

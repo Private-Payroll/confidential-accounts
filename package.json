@@ -34,7 +34,6 @@
     "@embedded-postgres/linux-ppc64@17.12.0-beta.19": true,
     "@embedded-postgres/linux-x64@17.12.0-beta.19": true,
     "@embedded-postgres/windows-x64@17.12.0-beta.19": true,
-    "@swc/core": false,
     "classic-level": false,
     "cpu-features": false,
     "esbuild": false,
@@ -69,9 +68,10 @@
     "vendor-keys:account": "node --conditions=midnight-accounts-source --import tsx apps/wallet/scripts/vendor-keys.mjs --account",
     "migrate": "tsx --conditions=midnight-accounts-source scripts/migrate.ts",
     "fetch:compiler": "node .github/checks/fetch-compiler.mjs",
-    "fetch:parameters": "tsx --conditions=midnight-accounts-source scripts/fetch-proving-parameters.ts --every-compiled-circuit",
+    "fetch:parameters": "tsx --conditions=midnight-accounts-source scripts/fetch-proving-parameters.ts",
     "setup:browser": "playwright install chromium",
     "build:members": "npm run build --workspaces --if-present",
+    "build:pages": "tsx --conditions=midnight-accounts-source scripts/build-pages.ts",
     "build:clone": "npm run compact:fast && npm run compact:vault && npm run build:members",
     "check:consumer": "npm run check:consumer -w midnight-identity",
     "check:message": "node .github/checks/message-check.mjs",
@@ -127,7 +127,6 @@
     "esbuild": "0.28.2",
     "jsdom": "30.0.1",
     "playwright": "1.62.1",
-    "rollup": "4.62.4",
     "rxjs": "7.8.2",
     "source-map-js": "1.3.0",
     "tinyglobby": "0.2.17",
@@ -136,7 +135,6 @@
     "vaults-wallet": "0.0.0",
     "vaults-web-shared": "0.0.0",
     "vite": "8.2.6",
-    "vite-plugin-top-level-await": "1.6.0",
     "vite-plugin-wasm": "3.6.0",
     "vitest": "4.1.12",
     "yaml": "2.9.0"
@@ -146,10 +144,6 @@
     "@midnightntwrk/zkir-v3": "$@midnightntwrk/zkir-v3",
     "@midnight-ntwrk/compact-runtime": "$@midnight-ntwrk/compact-runtime",
     "@midnightntwrk/ledger-v9": "$@midnightntwrk/ledger-v9",
-    "@swc/core": "1.12.14",
-    "testcontainers": "12.2.3",
-    "vite-plugin-top-level-await": {
-      "uuid": "11.1.1"
-    }
+    "testcontainers": "12.2.3"
   }
 }

@@ -2,12 +2,13 @@ import { fileURLToPath } from 'node:url';
 
 import tailwind from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { firstDownloadBudget } from 'vaults-web-shared/first-download-budget';
 import { sharedPackageNotBuilt } from 'vaults-web-shared/shared-package-not-built';
 import { defaultClientConditions, defineConfig, loadEnv } from 'vite';
-import topLevelAwait from 'vite-plugin-top-level-await';
 import wasm from 'vite-plugin-wasm';
 
 import { WALLET_ALIASES } from './bundler-aliases.js';
+import { keysServed } from './keys-served.js';
 import { projectTokenSettings } from './project-token.js';
 import { SERVED_TO_THE_WALLET } from './this-builds-account-keys.js';
 
@@ -33,23 +34,39 @@ export const WASM_PACKAGES = [
   '@midnightntwrk/onchain-runtime-v4'
 ] as const;
 
+/** The most bytes the wallet's first download may be, its stylesheets counted. Lower it when the download falls. */
+export const FIRST_DOWNLOAD_BUDGET = 4_210_000;
+
+/** What workers load and never the page, the library's wallets, the ledger before this one and the provers; and the reader of
+ * QR codes, which is loaded with the camera. */
+const KEPT_OUT = [
+  ...['facade', 'dust-wallet', 'shielded', 'unshielded-wallet', 'runtime', 'capabilities', 'prover-client'].map(
+    (part) => `@midnightntwrk/wallet-sdk-${part}`
+  ),
+  '@midnightntwrk/wallet-sdk',
+  '@midnightntwrk/ledger-v8',
+  '@midnightntwrk/zkir-v2',
+  '@midnightntwrk/zkir-v3',
+  'jsqr'
+] as const;
+
 export default defineConfig(({ mode }) => ({
   // Absolute: Vite resolves a relative root against the working directory, which is the repository, not this folder.
   root: fileURLToPath(new URL('.', import.meta.url)),
-  // `vite-plugin-top-level-await` loads `rollup` without declaring it, so the root does. The root also holds `@swc/core` to
-  // the release whose `printSync` works in `vite build`, which the development server never runs.
   plugins: [
     react(),
     tailwind(),
     wasm(),
-    topLevelAwait(),
+    keysServed(),
     // Serves the key digests the founding wallet checks a creation against, made from this build's keys.
-    SERVED_TO_THE_WALLET.plugin(fileURLToPath(new URL('../..', import.meta.url)))
+    SERVED_TO_THE_WALLET.plugin(fileURLToPath(new URL('../..', import.meta.url))),
+    /* A page behind the first download may be any size: the proving code and the company's circuits are large, and load late. */
+    firstDownloadBudget({ budget: FIRST_DOWNLOAD_BUDGET, fileLimit: Number.POSITIVE_INFINITY, keptOut: KEPT_OUT })
   ],
   // The proving worker's WebAssembly arrives under a top-level await, which only the `es` format carries.
   worker: {
     format: 'es',
-    plugins: () => [wasm(), topLevelAwait()]
+    plugins: () => [wasm()]
   },
   resolve: {
     // The workspace's packages from their source, so nothing here reads a stale build.
@@ -59,6 +76,8 @@ export default defineConfig(({ mode }) => ({
   // A passkey is bound to its origin, port included, so the port is fixed: a wallet made on another is out of reach.
   server: { port: WALLET_PORT, strictPort: true, host: true, headers: { ...FRAMING_HEADERS } },
   preview: { headers: { ...FRAMING_HEADERS } },
+  // The public folder holds the proving keys alone, 1.5 GB that `keysServed` answers from where they lie.
+  publicDir: false,
   // Outside node_modules: a node_modules folder holding only a cache confuses npm.
   cacheDir: '../../.vite-cache',
   build: {

@@ -29,12 +29,12 @@ import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import type * as ReadForThePage from '../keyring/read-for-the-page.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { rememberSignIn, walletSignedInTo } from '../lib/signed-in-here.js';
-import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
 import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
@@ -193,17 +193,9 @@ const saying = async (text: string): Promise<HTMLElement> => {
   return screen.getByText(text);
 };
 
-/** Waits for the release to be written, which the screen does not wait for before it says it is done, then checks that a
- * release is what was written. */
-const remembered = async (pressed: { written: () => Promise<void> }): Promise<void> => {
-  await pressed.written();
-  const opened = await detailsOf(SECRET);
-  if (releasesOf(opened).length === 0) {
-    throw new Error(
-      'the write landed and it carried no release. That is the defect, not a wait that ' + 'needed longer.'
-    );
-  }
-};
+/** A company's key in the answer is written down as a line; an answer with no company is written nowhere. */
+const isWrittenDown = (message: unknown): boolean =>
+  isUnlockRelease(message) || (isKeyringRelease(message) && message.company !== null);
 
 /** Presses the button once the screen can answer it: a press before the sealed profile has loaded does nothing, and nothing
  * makes it again. */
@@ -211,13 +203,14 @@ const press = async (channel: Opened, origin = ORIGIN) => {
   await saying('Who is asking');
   await settle();
   /* Counted before the click: the write is not waited for by the answer, since a key that has gone cannot be un-given. */
-  const written = afterTheSave(SECRET);
+  const written = aLineKeptFor(SECRET, origin);
   /* The keyring's button says what the page is let do with what it reads; an unlock's says it gives the key. */
   const keyringButton = document.querySelector('[data-approve][data-keyring]');
   fireEvent.click(keyringButton ?? screen.getByText(giveTo(origin)));
   /* The answer is a signature worked out here, the one slow step, so the wait ends when it crosses and not at a time. */
-  await channel.answered();
-  return Object.assign(channel.sent, { written });
+  const answer = await channel.answered();
+  if (isWrittenDown(answer.message)) await written();
+  return channel.sent;
 };
 
 /** How big a thing is, by the place of its size token in the design system's ladder; a heading has none and is the largest. */
@@ -348,9 +341,8 @@ describe('THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CLAIMED', 
     /* The sentence afterwards and the warning show the code, and keep the sixty-four characters out of the sentence. */
     await someone();
     const first = open();
-    const pressed = await press(first);
+    await press(first);
     await saying('They have the key');
-    await remembered(pressed);
     /* THE SENTENCE AFTERWARDS: the fingerprint is IN the sentence and the
      * sixty-four characters are on a line of their own beneath it. */
     expect(document.querySelector('[data-given-fingerprint]')?.textContent).toBe(companyFingerprint(CO_A, ACCOUNT_A));
@@ -475,9 +467,8 @@ describe('THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', (
     await someone();
     /* Given once, at A. */
     const first = open();
-    const pressed = await press(first);
+    await press(first);
     await saying('They have the key');
-    await remembered(pressed);
     cleanup();
 
     /* Asked again, for the same company, from B. */
@@ -501,9 +492,8 @@ describe('THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', (
      * never ends. */
     await someone();
     const first = open();
-    const pressed = await press(first);
+    await press(first);
     await saying('They have the key');
-    await remembered(pressed);
     cleanup();
 
     open(unlock({ nonce: 'n2' }), OTHER);
@@ -525,9 +515,8 @@ describe('THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', (
   it('a DIFFERENT company from the same host is ordinary and says nothing', async () => {
     await someone();
     const first = open();
-    const pressed = await press(first);
+    await press(first);
     await saying('They have the key');
-    await remembered(pressed);
     cleanup();
 
     open(unlock({ company: CO_B, nonce: 'n2' }));
@@ -540,10 +529,9 @@ describe('THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', (
      * the company's records. */
     await someone();
     const first = open();
-    const pressed = await press(first);
+    await press(first);
     const atA = releaseFrom(first.sent);
     await saying('They have the key');
-    await remembered(pressed);
     cleanup();
 
     const second = open(unlock({ nonce: 'n2' }), OTHER);
@@ -656,10 +644,9 @@ describe('WHAT CROSSES BACK, AND WHICH KEY IT IS', () => {
 describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
   it('records that a key was given, to which origin, for which company, and when', async () => {
     await someone();
-    const pressed = await press(open());
+    await press(open());
     await saying('They have the key');
     /* The write is awaited, then the record is read once, so a wrong record says which field is wrong. */
-    await pressed.written();
     const opened = await detailsOf(SECRET);
     const releases = releasesOf(opened);
     expect(releases).toHaveLength(1);
@@ -680,9 +667,8 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
       grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
-    const pressed = await press(open());
+    await press(open());
     await saying('They have the key');
-    await pressed.written();
     const after = await detailsOf(SECRET);
     /* The release landed — the positive control for everything below, which is
      * all absences and would pass against a store nothing ever reached. */
@@ -699,7 +685,7 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
     const channel = open();
     const { sent } = channel;
     const before = document.body.outerHTML;
-    const pressed = await press(channel);
+    await press(channel);
     await saying('They have the key');
     const key = releaseFrom(sent).key;
     const raw = hex(fromBase64Url(key));
@@ -716,7 +702,6 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
     }
 
     /* The write is not waited for by the answer, and what the store is read for below is an absence. */
-    await pressed.written();
     const opened = await detailsOf(SECRET);
     const stored = JSON.stringify(opened);
     expect(stored.includes(key)).toBe(false);
@@ -937,14 +922,13 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect(document.querySelector('[data-company-fingerprint]')?.textContent).toBe(companyFingerprint(CO_A, ACCOUNT_A));
     expect(document.querySelector('[data-company-label]')?.textContent).toBe(CO_A);
 
-    const pressed = await press(channel);
+    await press(channel);
     const release = keyringReleaseFrom(channel.sent);
     expect(release.company).toBe(CO_A);
     const ordinary = releaseFor(identity, unlockAsk(unlock({ company: CO_A, nonce: 'k1' })), NOW);
     expect(release.companyKey).toBe(ordinary.key);
     expect('key' in release).toBe(false);
 
-    await remembered(pressed);
     const opened = await detailsOf(SECRET);
     const releases = releasesOf(opened);
     expect(releases).toHaveLength(1);
@@ -1013,7 +997,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     await settle();
     /* Another tab holds the store, so nothing can be written down until it lets go. */
     const letGo = await browser.stopATab('midnight-wallet', ['records']);
-    const written = afterTheSave(SECRET);
+    const written = aLineKeptFor(SECRET, ORIGIN);
     fireEvent.click(giveButton());
     await settled(40);
     expect(channel.sent).toHaveLength(1);
@@ -1123,8 +1107,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect(ids.length).toBeGreaterThan(0);
 
     /* With a company, where something IS written - the positive control. */
-    const pressed = await press(open(keyring({ signedInAs: mine(), company: CO_A, account: ACCOUNT_A })));
-    await remembered(pressed);
+    await press(open(keyring({ signedInAs: mine(), company: CO_A, account: ACCOUNT_A })));
     const opened = await detailsOf(SECRET);
     expect(releasesOf(opened)).toHaveLength(1);
     expect(opened.grants).toEqual([]);

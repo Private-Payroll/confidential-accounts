@@ -53,25 +53,40 @@ export function feeCeilingFrom(raw: string | undefined): FeeCeiling {
 const hasFields = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null;
 
-/**
- * The DUST a transaction declares it will spend, in SPECKs: every spend of every intent, in the shape the ledger
- * publishes. Zero when it spends none; `null` when it cannot be read, which a caller refuses and never takes for zero.
- */
-export function dustSpentBy(tx: unknown): bigint | null {
+/** Every DUST spend of every intent, in the shape the ledger publishes; null when they cannot be read. */
+function dustSpendsOf(tx: unknown): readonly unknown[] | null {
   const intents = hasFields(tx) ? tx.intents : undefined;
   if (!(intents instanceof Map)) return null;
-  let total = 0n;
+  const all: unknown[] = [];
   for (const intent of intents.values()) {
     if (!hasFields(intent)) return null;
     const actions = intent.dustActions;
     if (actions === undefined || actions === null) continue;
     const spends = hasFields(actions) ? actions.spends : undefined;
     if (!Array.isArray(spends)) return null;
-    for (const spend of spends) {
-      const fee = hasFields(spend) ? spend.vFee : undefined;
-      if (typeof fee !== 'bigint' || fee < 0n) return null;
-      total += fee;
-    }
+    all.push(...spends);
+  }
+  return all;
+}
+
+/** The DUST coins a transaction spends, each by its nullifier; none when they cannot be read. */
+export const dustCoinsSpentBy = (tx: unknown): readonly bigint[] =>
+  (dustSpendsOf(tx) ?? [])
+    .map((spend) => (hasFields(spend) ? spend.oldNullifier : undefined))
+    .filter((coin) => typeof coin === 'bigint');
+
+/**
+ * The DUST a transaction declares it will spend, in SPECKs: every spend of every intent, in the shape the ledger
+ * publishes. Zero when it spends none; `null` when it cannot be read, which a caller refuses and never takes for zero.
+ */
+export function dustSpentBy(tx: unknown): bigint | null {
+  const spends = dustSpendsOf(tx);
+  if (spends === null) return null;
+  let total = 0n;
+  for (const spend of spends) {
+    const fee = hasFields(spend) ? spend.vFee : undefined;
+    if (typeof fee !== 'bigint' || fee < 0n) return null;
+    total += fee;
   }
   return total;
 }

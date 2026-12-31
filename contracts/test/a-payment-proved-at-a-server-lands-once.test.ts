@@ -2,11 +2,18 @@
  * Payments out of a vault proved at the company's own server, on the ledger's own state machine: whatever that server does,
  * each person is paid once, and what the chain, the journal and the device then hold agree.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseContractKeyLocation } from '@midnightntwrk/compact-js/effect/ContractKeyLocation';
 import * as L from '@midnightntwrk/ledger-v9';
+import {
+  createProverKey,
+  createVerifierKey,
+  createZKIR,
+  type ZKConfig,
+  ZKConfigRegistry
+} from '@midnightntwrk/midnight-js-types';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
 import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
 import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
@@ -14,10 +21,10 @@ import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js
 import { remoteProverOfPayments, SecretProvedOnlyOnTheDevice } from 'vaults-core/midnight/remote-prover.js';
 import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
-import { provingProviderFor } from 'vaults-core/midnight/wasm-proving.js';
+import { provingProviderFor } from 'vaults-core/testing/proving-from-files.js';
 import { keysOfPayments, proofServerAnswers, proofServerAt } from 'vaults-wallet/chain/proof-server';
 import { vaultBuilderDeps } from 'vaults-wallet/chain/vault-builder';
-import { type CallKept, MayStillLand } from 'vaults-web-shared/hand-over.js';
+import { type CallKept, MayStillLand, refusedBeforeSending, refusedForItsProof } from 'vaults-web-shared/hand-over.js';
 import { PersonPaidAlready } from 'vaults-web-shared/line-paid-here.js';
 import { NotProvedHere, type NotProvedThere, paymentsProving } from 'vaults-web-shared/payment-proved-where-chosen.js';
 import type { NoteOnTheWire } from 'vaults-web-shared/vault-builder.js';
@@ -56,53 +63,60 @@ const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK)
   console.log(`  NOT CHECKED HERE: no payment was proved at a server standing in, because ${keysOnDisk().why}`);
 
-const ROOT = join(import.meta.dirname, '..');
-/** This build's own files for a circuit, its proving key cut short: a server standing in proves nothing with it. */
-const filesOf = async (keyLocation: string) => {
-  const circuit = /\/([A-Za-z]+)\?vk=/u.exec(keyLocation)?.[1];
-  if (circuit === undefined) return undefined;
-  const at = join(ROOT, circuit.startsWith('record') ? 'managed' : 'managed-vault');
-  return {
-    proverKey: new Uint8Array(readFileSync(join(at, 'keys', `${circuit}.prover`)).subarray(0, 4_000)),
-    verifierKey: new Uint8Array(readFileSync(join(at, 'keys', `${circuit}.verifier`))),
-    ir: new Uint8Array(readFileSync(join(at, 'zkir', `${circuit}.bzkir`)))
-  };
-};
-const proves = (asked: AskedToProve) => asked.proof();
-
 describe.skipIf(!KEYS_ON_DISK)(
   'A PAYMENT PROVED AT A SERVER LANDS ONCE [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]',
   () => {
+    const ROOT = join(import.meta.dirname, '..');
+    /** This build's own files for a circuit, its proving key cut short: a server standing in proves nothing with it. */
+    const filesOf = async (keyLocation: string) => {
+      const circuit = /\/([A-Za-z]+)\?vk=/u.exec(keyLocation)?.[1];
+      if (circuit === undefined) return undefined;
+      const at = join(ROOT, circuit.startsWith('record') ? 'managed' : 'managed-vault');
+      return {
+        proverKey: new Uint8Array(readFileSync(join(at, 'keys', `${circuit}.prover`)).subarray(0, 4_000)),
+        verifierKey: new Uint8Array(readFileSync(join(at, 'keys', `${circuit}.verifier`))),
+        ir: new Uint8Array(readFileSync(join(at, 'zkir', `${circuit}.bzkir`)))
+      };
+    };
     /* What checks a circuit on this device, and would prove one. */
     const thisDevice = provingProviderFor({ lookupKey: filesOf, getParams: async () => new Uint8Array(0) });
 
-    /** The wallet's own builder over those files, each pinned as the wallet pins its own: what it hands a payment to a server with. */
+    /** Those files as a wallet's own registry holds them. */
+    class OwnFiles extends ZKConfigRegistry {
+      constructor() {
+        super([]);
+      }
+      override async resolveKeyLocation(keyLocation: string): Promise<ZKConfig<string> | undefined> {
+        const circuitId = parseContractKeyLocation(keyLocation)?.circuitId;
+        const files = await filesOf(keyLocation);
+        return files === undefined || circuitId === undefined
+          ? undefined
+          : {
+              circuitId,
+              proverKey: createProverKey(files.proverKey),
+              verifierKey: createVerifierKey(files.verifierKey),
+              zkir: createZKIR(files.ir)
+            };
+      }
+    }
+
+    const KEYS_AT = 'http://wallet.test/keys';
+    /** What the wallet's own server answers: this build's whole files, which the wallet checks against what it pins. */
+    const servingTheWalletsKeys = (): void => {
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const [, contract = '', file = ''] =
+          /^http:\/\/wallet\.test\/keys\/(vault|account)\/(.+)$/u.exec(String(input)) ?? [];
+        if (contract === '') return real(input, init);
+        return new Response(
+          new Uint8Array(readFileSync(join(ROOT, contract === 'vault' ? 'managed-vault' : 'managed', file)))
+        );
+      });
+    };
+
+    /** The wallet's own builder over its own served files: what it hands a payment to a server with. */
     const theWalletsBuilder = vaultBuilderDeps({
-      keyMaterial: {
-        cache: { get: async () => null, put: async () => undefined, remove: async () => undefined },
-        fetchFn: async (input) => {
-          const path = String(input).replace('/keys/', '');
-          const served: Record<string, Uint8Array> = {};
-          for (const [folder, circuit] of [
-            ['vault', 'payout'],
-            ['account', 'recordPaymentFromVault']
-          ] as const) {
-            const files = await filesOf(`contract:x/${circuit}?vk=`);
-            if (files === undefined) throw new Error(`this build has no files for ${circuit}`);
-            served[`${folder}/${circuit}.prover`] = files.proverKey;
-            served[`${folder}/${circuit}.verifier`] = files.verifierKey;
-            served[`${folder}/${circuit}.bzkir`] = files.ir;
-          }
-          if (path !== 'manifest.json') return new Response(new Uint8Array(served[path] ?? []));
-          const artefacts = Object.fromEntries(
-            Object.entries(served).map(([name, b]) => [
-              name,
-              { bytes: b.length, sha256: createHash('sha256').update(b).digest('hex') }
-            ])
-          );
-          return Response.json({ version: 1, generatedAt: 'now', artefacts });
-        }
-      },
+      keysAt: KEYS_AT,
       provers: {
         run: async (op, keyLocation, preimage) => {
           if (op !== 'check') throw new Error('this device was asked to prove a payment its server proves');
@@ -112,6 +126,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         idle: 0
       }
     });
+    const proves = (asked: AskedToProve) => asked.proof();
 
     const page = aVaultPayingThroughThePage();
     let chain: ThisTest['chain'];
@@ -123,6 +138,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       ({ chain, company, me, wrapping } = page.thisTest());
     });
     afterEach(async () => {
+      vi.unstubAllGlobals();
       await server?.close();
       server = null;
     });
@@ -220,7 +236,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         proveAt: ({ at: named }: { at: string }, of: { vault: string; account: string }) => {
           const prover = proofServerAt(
             named,
-            { keys: keysOfPayments({ lookupKey: filesOf }), check: thisDevice.check },
+            { keys: keysOfPayments(new OwnFiles()), check: thisDevice.check },
             { withinMs: o.withinMs ?? 20_000 }
           );
           return async (unproven: Provable) => {
@@ -363,6 +379,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const run = await page.anApprovedRun(vault, 250n);
       const s = await serving(proves);
       const from = chain.applied.length;
+      servingTheWalletsKeys();
       const act = anAct(s.at, { walletsOwn: true });
       await payPrivatelyFromCompanyVault(act.doors, lineOf(run));
       expect([isPaid(run), landed(from), s.seen.proofs, act.asked]).toEqual([true, 1, 5, []]);
@@ -378,7 +395,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const run = await page.anApprovedRun(vault, 250n);
       const s = await serving(proves);
       await payPrivatelyFromCompanyVault(anAct(s.at).doors, lineOf(run));
-      const keys = keysOfPayments({ lookupKey: filesOf });
+      const keys = keysOfPayments(new OwnFiles());
       const given = vi.spyOn(AbortSignal, 'timeout');
       const never = { keys, check: () => new Promise<never>(() => undefined) };
       const asked = provedTransaction(proofServerAt(s.at, never, { withinMs: 700 }), handles[0]!);
@@ -397,9 +414,9 @@ describe.skipIf(!KEYS_ON_DISK)(
       const s = await serving(proves);
       await payPrivatelyFromCompanyVault(anAct(s.at).doors, lineOf(run));
       const { proofs } = s.seen;
-      const pinned = keysOfPayments({ lookupKey: filesOf });
+      const pinned = keysOfPayments(new OwnFiles());
       const slow = (ms: number, of: (keyLocation: string) => boolean = () => true) => {
-        const keys = keysOfPayments({ lookupKey: filesOf });
+        const keys = keysOfPayments(new OwnFiles());
         vi.spyOn(keys, 'resolveKeyLocation').mockImplementation(async (keyLocation) => {
           if (of(keyLocation)) await new Promise((r) => setTimeout(r, ms));
           return pinned.resolveKeyLocation(keyLocation);
@@ -441,6 +458,37 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(limits.length).toBeGreaterThan(0);
       /* RED WHEN: the time a request is given is counted before its keys had loaded, so it runs on past the limit. */
       expect(Math.max(...limits)).toBeLessThanOrEqual(19_300);
+    });
+
+    it('A KEY OF THIS WALLET THAT DOES NOT LOAD IS TOLD AS THIS DEVICE FAILING, AND SAYS WHETHER THE SERVER WAS ASKED ANYTHING', async () => {
+      const { vault } = await page.aFundedVault();
+      const run = await page.anApprovedRun(vault, 250n);
+      const s = await serving(proves);
+      await payPrivatelyFromCompanyVault(anAct(s.at).doors, lineOf(run));
+      const { proofs } = s.seen;
+      const missing = Object.assign(new Error('404'), { name: 'ZkArtifactFetchError' });
+      const { check } = thisDevice;
+      const none = keysOfPayments(new OwnFiles());
+      vi.spyOn(none, 'resolveKeyLocation').mockRejectedValue(missing);
+      const before = provedTransaction(proofServerAt(s.at, { keys: none, check }), handles[0]!);
+      /* RED WHEN: a payment the server never heard of is told as one it could still send. */
+      await expect(before).rejects.toMatchObject({
+        name: 'ServerNotAsked',
+        message: expect.stringMatching(/could not fetch a key/u)
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(s.seen.proofs).toBe(proofs);
+
+      const own = new OwnFiles();
+      const some = keysOfPayments(own);
+      vi.spyOn(some, 'resolveKeyLocation').mockImplementation(async (keyLocation) => {
+        if (keyLocation.startsWith('midnight/')) return undefined;
+        await vi.waitFor(() => expect(s.seen.proofs).toBeGreaterThan(proofs));
+        throw missing;
+      });
+      const after = provedTransaction(proofServerAt(s.at, { keys: some, check }), handles[0]!);
+      /* RED WHEN: a server that was sent part of the payment is said to hold nothing of it. */
+      await expect(after).rejects.not.toMatchObject({ name: 'ServerNotAsked' });
     });
 
     it('A PUBLIC PAYMENT GOES THERE TOO, WITH NO LINE WRITTEN AND NO COIN OF THE VAULT', async () => {
@@ -612,6 +660,37 @@ describe.skipIf(!KEYS_ON_DISK)(
     describe('A PROOF THE CHAIN DOES NOT TAKE', () => {
       /** The payer was asked and may have sent it; the ledger refuses the proof. */
       const badProof = () => sends(async (kept) => kept?.feeAdded(null), false);
+
+      it('AND THE NETWORK SAYS SO: NOTHING IS KEPT, THE SERVER IS STILL SAID TO HOLD ITS OWN, AND THE BOX PAYS ONCE', async () => {
+        const { vault } = await page.aFundedVault();
+        const run = await page.anApprovedRun(vault, 250n);
+        const s = await serving(proves);
+        const inFlight = paymentsInFlight();
+        const from = chain.applied.length;
+        const refusedForItself: PayoutDoors['handOver'] = {
+          path: 'chain',
+          toChain: async (tx, call, kept) => {
+            const e = await badProof().toChain!(tx, call, kept).catch((x: unknown) => x);
+            /* The control: the ledger itself refused it. */
+            expect(e).toBeInstanceOf(Error);
+            throw refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid')));
+          }
+        };
+        const first = anAct(s.at, { inFlight, handOver: refusedForItself });
+        const told = payPrivatelyFromCompanyVault(first.doors, lineOf(run));
+        await expect(told).rejects.toThrow(/Tick "Prove on this device this time" and pay again/u);
+        /* RED WHEN: bytes that can never land hold the vault, or the server's own copy is no longer warned of. */
+        expect([await inFlight.get(vault), first.held(), first.notSentHere()]).toEqual([null, true, 1]);
+        const box = anAct(s.at, { inFlight, box: true });
+        await payPrivatelyFromCompanyVault(box.doors, lineOf(run));
+        await expect(payPrivatelyFromCompanyVault(box.doors, lineOf(run))).rejects.toThrow(/paid/u);
+        expect([isPaid(run), landed(from), await poolValues(vault), await theRecordAgrees(vault)]).toEqual([
+          true,
+          1,
+          [750n],
+          true
+        ]);
+      });
 
       it('IS KEPT; WITH THE BOX ON THE SAME COINS ARE PROVED HERE, AND THE PERSON IS PAID ONCE', async () => {
         const { vault, note } = await page.aFundedVault();

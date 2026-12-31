@@ -26,13 +26,28 @@ const fromTheAccount = (data: unknown, origin = ACCOUNT) => {
   Object.defineProperty(e, 'source', { value: frameWindow });
   window.dispatchEvent(e);
 };
+/** The addresses of the account's frames in the page now, whose window is the one here; `loaded` runs as each is made. */
+const frames = new Set<string>();
+const placeFor = (loaded: () => void = () => undefined): HTMLElement => {
+  const place = document.createElement('div');
+  place.append = (...made) => {
+    for (const frame of made) {
+      if (!(frame instanceof HTMLIFrameElement)) continue;
+      Object.defineProperty(frame, 'contentWindow', { value: frameWindow });
+      frame.remove = () => void frames.delete(frame.src);
+      frames.add(frame.src);
+      loaded();
+    }
+  };
+  return place;
+};
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 async function load(origin = ACCOUNT) {
   vi.resetModules();
   vi.stubEnv('VITE_WALLET_ORIGIN', origin);
   const m = await import('./session.js');
-  m.accountFrame.mount({ src: '', contentWindow: frameWindow });
+  m.accountFrame.mount(placeFor());
   return m;
 }
 
@@ -50,6 +65,7 @@ beforeEach(() => {
   calls = [];
   answers = {};
   posted.length = 0;
+  frames.clear();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -234,15 +250,7 @@ describe('signing in', () => {
   /* RED WHEN: the account is shown before the challenge has come back, so the sign-in waits out its deadline; the account here says it is listening the moment its frame is pointed at it. */
   it('listens before the account can say it is listening', async () => {
     const m = await load();
-    m.accountFrame.mount({
-      get src() {
-        return '';
-      },
-      set src(_v: string) {
-        queueMicrotask(() => fromTheAccount({ schema: READY }));
-      },
-      contentWindow: frameWindow
-    });
+    m.accountFrame.mount(placeFor(() => queueMicrotask(() => fromTheAccount({ schema: READY }))));
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
     answers['/api/auth/wallet'] = reply(200, { user: { id: 'u1', name: 'Priya' }, created: false });
     const signing = m.signIn({ name: 'n', purpose: 'p' });
@@ -265,6 +273,39 @@ describe('signing in', () => {
     expect(m.accountFrame.state()).toBe('away');
     expect(seen).toEqual([true, false]);
     stop();
+  });
+});
+
+describe("the account's page that waits for the next press", () => {
+  const idle: (() => void)[] = [];
+  const nowIdle = () => idle.splice(0).forEach((run) => run());
+  beforeEach(() => {
+    idle.length = 0;
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => idle.push(run));
+  });
+
+  /* RED WHEN: the account is loaded for a visitor or before the page is idle, is not there for a person signed in, or stays once they are signed out, here or elsewhere. */
+  it('is there while somebody is signed in, and for nobody else', async () => {
+    const m = await load();
+    nowIdle();
+    expect(frames.size).toBe(0);
+    answers['/api/me'] = reply(200, { user: { id: 'u1', name: 'Priya' }, accounts: [] });
+    await m.whoIsSignedIn();
+    expect(frames.size).toBe(0);
+    nowIdle();
+    expect([...frames]).toEqual([`${ACCOUNT}/#/approve`]);
+    expect(m.accountFrame.state()).toBe('away');
+    answers['/api/me'] = reply(401, { error: 'not signed in' });
+    await m.whoIsSignedIn();
+    nowIdle();
+    expect(frames.size).toBe(0);
+    answers['/api/me'] = reply(200, { user: { id: 'u1', name: 'Priya' }, accounts: [] });
+    await m.whoIsSignedIn();
+    nowIdle();
+    expect(frames.size).toBe(1);
+    await m.signOut();
+    nowIdle();
+    expect(frames.size).toBe(0);
   });
 });
 

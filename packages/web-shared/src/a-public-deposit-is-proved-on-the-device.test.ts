@@ -1,10 +1,7 @@
-/** A public deposit is proved for real on the device, through the worker the page starts, on one thread and on two; the
- * served keys are checked against this build's digests and nothing is sent anywhere. */
-import { createHash } from 'node:crypto';
+/** A public deposit built as the wallet builds one is proved for real in this process with this build's keys, and only the
+ * prover checks a proof: nothing is sent anywhere. */
 import { existsSync, readFileSync } from 'node:fs';
-import type { Server } from 'node:http';
 import { join } from 'node:path';
-import { Worker as ThreadWorker } from 'node:worker_threads';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
@@ -12,20 +9,17 @@ import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import * as midnightTypes from '@midnightntwrk/midnight-js-types';
-import { createLedger9ProofProvider, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
-import express from 'express';
-import { IDBFactory } from 'fake-indexeddb';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import * as vaultModule from 'vaults-contracts/vault';
 import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
 import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
 import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
-import { fileKeyMaterialSource, wasmProofProvider } from 'vaults-core/midnight/wasm-proving.js';
 import { aVaultStartedAs } from 'vaults-core/testing/a-vault-started-here.js';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fileKeyMaterialSource, wasmProofProvider } from 'vaults-core/testing/proving-from-files.js';
+import { KEYS_DIR } from 'vaults-wallet/scripts/vendor-places.mjs';
+import { beforeAll, describe, expect, it } from 'vitest';
 
-import { publishedByMidnight } from '../../../src/server/proving-parameters.js';
-import { vaultArtefactPlaces, vaultArtefactRoutes } from '../../../src/server/vault-artefacts.js';
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import {
   buildPublicDeposit,
@@ -34,12 +28,9 @@ import {
   whyNotOnlyThisPublicDeposit
 } from './vault-builder.js';
 import { buildVaultBornHeld } from './vault-creation-built.js';
-import { type ProofWorkerLike, provingOnWorkers } from './vault-proof-workers.js';
-import type { VaultAsk } from './vault-worker-client.js';
-import { startVaultWorker } from './vault-worker-entry.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
-const PLACES = vaultArtefactPlaces(ROOT);
+const COMPILED = join(ROOT, 'contracts', 'managed-vault');
 const CIRCUIT = 'depositUnshielded';
 const PARAMETERS = 'bls_midnight_2p9';
 const NET = 'undeployed';
@@ -47,91 +38,28 @@ const TOKEN = 'ab'.repeat(32);
 const AMOUNT = 40n;
 const ACCOUNT = 'c0'.repeat(32);
 
-const sha256 = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
-const placeOf = (file: string): string => join(PLACES.compiled, file);
-const FILES = {
-  prover: `keys/${CIRCUIT}.prover`,
-  verifier: `keys/${CIRCUIT}.verifier`,
-  ir: `zkir/${CIRCUIT}.bzkir`
-} as const;
+const placeOf = (file: string): string => join(COMPILED, file);
+const FILES = [`keys/${CIRCUIT}.prover`, `keys/${CIRCUIT}.verifier`, `zkir/${CIRCUIT}.bzkir`];
 
 const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK)
   console.log(`  NOT CHECKED HERE: a public deposit was not proved on the device, because ${keysOnDisk().why}`);
 
-/** What a keyed run lacks to prove for real, or null: the files the one circuit needs and its parameters as published. */
+/** What a keyed run lacks to prove for real, or null: the files the one circuit needs and its parameters. */
 const missingHere = (): string | null => {
-  for (const file of Object.values(FILES)) if (!existsSync(placeOf(file))) return `${placeOf(file)} is missing`;
-  const params = join(PLACES.params, PARAMETERS);
-  if (!existsSync(params)) return `${params} is missing`;
-  if (sha256(readFileSync(params)) !== publishedByMidnight(PARAMETERS))
-    return `${params} is not the file Midnight publishes`;
-  return null;
-};
-
-/** What a proof thread tells the page, as the page's own proving code hears it. */
-type ToldByAThread = ProofWorkerLike['addEventListener'] extends {
-  (type: 'message', listener: infer Heard): void;
-  (type: 'error', listener: never): void;
-}
-  ? Heard
-  : never;
-
-/** The same thread the page spawns, run as a node thread. It counts what it was built for and what it was told. */
-const threads: { readonly told: { op?: string }[] }[] = [];
-class ThreadOnNode implements ProofWorkerLike {
-  private readonly worker: ThreadWorker;
-  readonly told: { op?: string }[] = [];
-  constructor(_url: unknown, _options?: unknown) {
-    threads.push(this);
-    const entry = JSON.stringify(`file://${join(ROOT, 'packages/web-shared/src/vault-proof-worker-entry.ts')}`);
-    // A worker scope over the thread's own global, `crypto` set on it because the prover reads randomness there; the
-    // entry is TypeScript, so the thread registers the repository's TypeScript loader before importing it.
-    this.worker = new ThreadWorker(
-      `const { parentPort } = require('node:worker_threads');
-require(require.resolve('tsx/esm/api', { paths: [${JSON.stringify(ROOT)}] })).register();
-globalThis.self = Object.create(globalThis, { crypto: { value: globalThis.crypto },
-  postMessage: { value: (m) => parentPort.postMessage(m) },
-  addEventListener: { value: (type, l) => { parentPort.on('message', (data) => l({ data })); } } });
-import(${entry});`,
-      { eval: true }
-    );
-  }
-  postMessage(message: { op?: string }): void {
-    this.told.push(message);
-    this.worker.postMessage(message);
-  }
-  addEventListener(
-    ...[type, listener]: ['message', ToldByAThread] | ['error', (event: { message?: string }) => void]
-  ): void {
-    if (type === 'message')
-      this.worker.on('message', (data: Parameters<ToldByAThread>[0]['data']) => listener({ data }));
-    else this.worker.on('error', (e: Error) => listener({ message: e.message }));
-  }
-  terminate(): void {
-    void this.worker.terminate();
-  }
-}
-
-type Posted = {
-  id?: number;
-  ok?: boolean;
-  kind?: string;
-  state?: string;
-  tx?: string;
-  error?: string;
-  name?: string;
-  ask?: string;
+  for (const file of FILES) if (!existsSync(placeOf(file))) return `${placeOf(file)} is missing`;
+  const params = join(KEYS_DIR, PARAMETERS);
+  return existsSync(params) ? null : `${params} is missing`;
 };
 
 describe.skipIf(!KEYS_ON_DISK)(
-  'A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npm run fetch:parameters` fetches the file]',
+  'A PUBLIC DEPOSIT PROVED FOR REAL [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npm run vendor-keys` fetches the file]',
   () => {
     beforeAll(() => {
       const missing = missingHere();
       if (missing !== null) throw new Error(`a public deposit cannot be proved on the device: ${missing}`);
     });
-    const zk = new NodeZkConfigProvider(PLACES.compiled);
+    const zk = new NodeZkConfigProvider(COMPILED);
     const compiled = CompiledContract.make('Vault', vaultModule.Contract).pipe(
       CompiledContract.withWitnesses({
         noteToSpend: () => {
@@ -163,10 +91,6 @@ describe.skipIf(!KEYS_ON_DISK)(
     let vault: string;
     let deployTx: L.Transaction<L.SignatureEnabled, L.PreProof, L.PreBinding>;
     let startedState: Uint8Array;
-    let server: Server;
-    let port: number;
-    let served: string[] = [];
-    let tamper: ((path: string) => Uint8Array | null) | null = null;
 
     beforeAll(async () => {
       const HOLDERS = { committee: [L.signatureVerifyingKey(L.sampleSigningKey('schnorr'))], threshold: 1 };
@@ -183,106 +107,12 @@ describe.skipIf(!KEYS_ON_DISK)(
       const deploy = [...(deployTx.intents?.values() ?? [])][0]?.actions[0];
       if (!(deploy instanceof L.ContractDeploy)) throw new Error('the vault deploy carries no deploy');
       startedState = await aVaultStartedAs(deploy.initialState.serialize(), held);
-
-      const app = express();
-      app.use((req, res, nxt) => {
-        served.push(req.path);
-        const altered = tamper?.(req.path) ?? null;
-        if (altered === null) {
-          nxt();
-          return;
-        }
-        res.type('application/octet-stream').send(Buffer.from(altered));
-      });
-      app.use(vaultArtefactRoutes(PLACES));
-      server = await new Promise<Server>((resolve) => {
-        const s = app.listen(0, '127.0.0.1', () => resolve(s));
-      });
-      const address = server.address();
-      if (address === null || typeof address === 'string') throw new Error('the artefact server listens on no port');
-      port = address.port;
     }, 60_000);
-    afterAll(async () => {
-      await new Promise((r) => server.close(r));
-    });
-
-    const flipped =
-      (file: string, at: number) =>
-      (path: string): Uint8Array | null => {
-        if (path !== `/artefacts/vault/${file}`) return null;
-        const bytes = Uint8Array.from(readFileSync(placeOf(file)));
-        bytes[at] = bytes[at]! ^ 1;
-        return bytes;
-      };
-
-    /** One public-deposit ask to the worker's own entry, on this device's scope. Resolves with everything the page was sent. */
-    const ask = async (how: { threads: boolean; state?: Uint8Array }) => {
-      const posted: Posted[] = [];
-      const idb = new IDBFactory();
-      let listener: ((e: { readonly data: VaultAsk }) => void) | undefined;
-      const scope = {
-        indexedDB: idb,
-        crypto: globalThis.crypto,
-        console,
-        navigator: { hardwareConcurrency: 2 },
-        fetch: (url: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${url}`, init),
-        postMessage: (m: Posted) => {
-          posted.push(m);
-        },
-        addEventListener: (_type: 'message', l: (e: { readonly data: VaultAsk }) => void) => {
-          listener = l;
-        },
-        ...(how.threads ? { Worker: ThreadOnNode } : {})
-      };
-      threads.length = 0;
-      served = [];
-      if (how.threads) vi.stubGlobal('Worker', ThreadOnNode);
-      try {
-        startVaultWorker(scope);
-        listener!({
-          data: {
-            id: 1,
-            network: NET,
-            ask: 'public-deposit',
-            vault,
-            token: TOKEN,
-            amount: String(AMOUNT),
-            state: Buffer.from(how.state ?? startedState).toString('base64'),
-            parameters: Buffer.from(parameters).toString('base64')
-          }
-        });
-        const deadline = Date.now() + 90_000;
-        while (!posted.some((p) => p.id === 1 && p.ok !== undefined) && Date.now() < deadline)
-          await new Promise((r) => setTimeout(r, 25));
-      } finally {
-        vi.unstubAllGlobals();
-      }
-      const answer = posted.find((p) => p.id === 1 && p.ok !== undefined);
-      return { posted, answer, served: [...new Set(served)].sort(), idb, threads: [...threads] };
-    };
-
-    const filedIn = (idb: IDBFactory): Promise<string[]> =>
-      new Promise((resolve, reject) => {
-        const open = idb.open('confidential-accounts-artefacts', 1);
-        open.onupgradeneeded = () => {
-          if (!open.result.objectStoreNames.contains('artefacts')) open.result.createObjectStore('artefacts');
-        };
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const keys = db.transaction('artefacts', 'readonly').objectStore('artefacts').getAllKeys();
-          keys.onsuccess = () => {
-            db.close();
-            resolve(keys.result.map(String).sort());
-          };
-          keys.onerror = () => reject(keys.error);
-        };
-      });
 
     type Proved = L.Transaction<L.SignatureEnabled, L.Proof, L.PreBinding>;
     const provedFrom = (bytes: Uint8Array): Proved =>
       L.Transaction.deserialize<L.SignatureEnabled, L.Proof, L.PreBinding>('signature', 'proof', 'pre-binding', bytes);
-    const proven = (b64: string | undefined): Proved => provedFrom(Buffer.from(b64!, 'base64'));
+    const proven = (b64: string): Proved => provedFrom(Buffer.from(b64, 'base64'));
     const actionsOf = (tx: Proved) => [...(tx.intents?.values() ?? [])].flatMap((i) => i.actions);
     const firstCallOf = (tx: Proved): L.ContractCall<L.Proof> => {
       const call = actionsOf(tx)[0];
@@ -292,7 +122,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     const proofBytesOf = (tx: Proved): Uint8Array => firstCallOf(tx).proof.serialize();
 
     /** What a proved public deposit must be: one call to the vault's public deposit, a real proof, no offer, the token and amount asked. */
-    const expectAPublicDeposit = (b64: string | undefined) => {
+    const expectAPublicDeposit = (b64: string) => {
       const tx = proven(b64);
       const calls = actionsOf(tx);
       expect(tx.intents?.size, 'one intent').toBe(1);
@@ -304,13 +134,13 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(tx.guaranteedOffer, 'no private money moves').toBeUndefined();
       expect(tx.fallibleOffer, 'no private money moves').toBeUndefined();
       for (const intent of tx.intents?.values() ?? []) {
-        expect(intent.dustActions, "the page's deposit carries no fee proof of its own").toBeUndefined();
-        expect(intent.guaranteedUnshieldedOffer, "the page's deposit moves no public money of its own").toBeUndefined();
+        expect(intent.dustActions, 'the deposit carries no fee proof of its own').toBeUndefined();
+        expect(intent.guaranteedUnshieldedOffer, 'the deposit moves no public money of its own').toBeUndefined();
       }
       expect(proofBytesOf(tx).length, 'a proof is there').toBeGreaterThan(1000);
       expect(whyNotOnlyThisPublicDeposit(tx.eraseProofs(), { vault, token: TOKEN, amount: AMOUNT })).toBeNull();
-      /* RED WHEN: the page's reader of a proved deposit, or its check of what the wallet hands back, refuses the real deposit it built. */
-      const read = readTransaction({ ledger: L }, Buffer.from(b64!, 'base64'));
+      /* RED WHEN: the reader of a proved deposit, or its check of what the wallet hands back, refuses the real deposit it built. */
+      const read = readTransaction({ ledger: L }, Buffer.from(b64, 'base64'));
       expect(read?.publicTakes, 'the real deposit takes in the token and amount').toEqual([
         { address: vault, entryPoint: CIRCUIT, colour: TOKEN.toLowerCase(), amount: AMOUNT.toString() }
       ]);
@@ -321,78 +151,8 @@ describe.skipIf(!KEYS_ON_DISK)(
       return tx;
     };
 
-    const SERVED_FOR_THE_DEPOSIT = [
-      `/artefacts/vault/${FILES.ir}`,
-      `/artefacts/vault/${FILES.prover}`,
-      `/artefacts/vault/${FILES.verifier}`,
-      `/artefacts/vault/params/${PARAMETERS}`
-    ].sort();
-
-    /** The deposit's three files and its parameters, each kept under the digest this build knows it by. */
-    const expectKeptUnderThisBuildsDigests = async (idb: IDBFactory) => {
-      const vk = vaultModule.expectedVk[CIRCUIT];
-      if (vk === undefined) throw new Error(`this build carries no digest for ${CIRCUIT}`);
-      const kept = await filedIn(idb);
-      expect(
-        kept,
-        "RED WHEN: the device keeps a file under a name that does not bind it to this build's digest"
-      ).toEqual(
-        [
-          `artefact:ir:${CIRCUIT}?vk=${vk}&sha256=${sha256(readFileSync(placeOf(FILES.ir)))}`,
-          `artefact:params:${PARAMETERS}?sha256=${publishedByMidnight(PARAMETERS)}`,
-          `artefact:prover:${CIRCUIT}?vk=${vk}&sha256=${sha256(readFileSync(placeOf(FILES.prover)))}`,
-          `artefact:verifier:${CIRCUIT}?vk=${vk}&sha256=${sha256(readFileSync(placeOf(FILES.verifier)))}`
-        ].sort()
-      );
-    };
-
-    const wordsAround = (posted: Posted[]) => {
-      const start = posted.findIndex((p) => p.kind === 'vault-proof' && p.state === 'started');
-      const end = posted.findIndex((p) => p.kind === 'vault-proof' && p.state === 'ended');
-      return {
-        start,
-        end,
-        busyWithin: posted.filter((p, i) => p.kind === 'vault-worker-busy' && i > start && i < end).length
-      };
-    };
-
-    it("a public deposit is proved for real on this device's own thread, from the files the service serves", async () => {
-      const run = await ask({ threads: false });
-      expect(run.answer?.ok, run.answer?.error).toBe(true);
-      expectAPublicDeposit(run.answer?.tx);
-      expect(run.served, 'RED WHEN: the deposit starts needing a key or circuit other than its own').toEqual(
-        SERVED_FOR_THE_DEPOSIT
-      );
-      await expectKeptUnderThisBuildsDigests(run.idb);
-      const { start, end } = wordsAround(run.posted);
-      const answered = run.posted.findIndex((p) => p.id === 1 && p.ok !== undefined);
-      expect(start, 'RED WHEN: the page is not told a proof began').toBeGreaterThanOrEqual(0);
-      expect(end, 'RED WHEN: the page is not told a proof ended').toBeGreaterThan(start);
-      expect(answered).toBeGreaterThan(end);
-      expect(run.threads, 'one thread means no worker thread was made').toHaveLength(0);
-    }, 120_000);
-
-    it('a public deposit is proved for real on a second thread, whose key fetches the page is told of', async () => {
-      const run = await ask({ threads: true });
-      expect(run.answer?.ok, run.answer?.error).toBe(true);
-      expectAPublicDeposit(run.answer?.tx);
-      expect(run.served, 'RED WHEN: the deposit starts needing a key or circuit other than its own').toEqual(
-        SERVED_FOR_THE_DEPOSIT
-      );
-      await expectKeptUnderThisBuildsDigests(run.idb);
-      expect(run.threads, "RED WHEN: the proof falls back to the page's own thread without saying so").toHaveLength(1);
-      expect(
-        run.threads[0]!.told.map((m) => m.op),
-        'the thread was told to prove'
-      ).toContain('prove');
-      expect(
-        wordsAround(run.posted).busyWithin,
-        "RED WHEN: the thread's key and parameter fetches are not told to the page while it proves"
-      ).toBeGreaterThanOrEqual(2);
-    }, 120_000);
-
     /** The one deposit, unproven, as bytes, so each prover is handed its own copy of the same transaction. */
-    const unprovenDeposit = async (state: Uint8Array = startedState): Promise<Uint8Array> => {
+    const unprovenDeposit = async (): Promise<Uint8Array> => {
       let bytes: Uint8Array | undefined;
       await buildPublicDeposit(
         {
@@ -402,7 +162,7 @@ describe.skipIf(!KEYS_ON_DISK)(
             return { serialize: () => new Uint8Array(1) };
           }
         },
-        { vault, token: TOKEN, amount: AMOUNT, state, parameters }
+        { vault, token: TOKEN, amount: AMOUNT, state: startedState, parameters }
       );
       return bytes!;
     };
@@ -416,33 +176,16 @@ describe.skipIf(!KEYS_ON_DISK)(
     /* A proof provider takes the sealed handle of an unproven transaction and answers the sealed handle of the proven one. */
     const sealed = (bytes: Uint8Array) => LedgerTransaction.seal('v9', 'Unproven', fresh(bytes));
     const opened = (handle: LedgerTransaction<'Unbound'>) => handle.deserialize({ v9: L.Transaction });
-    const material = () => fileKeyMaterialSource(PLACES.compiled, PLACES.params);
-    const spawnNodeThread = (): ProofWorkerLike => new ThreadOnNode(undefined);
+    const material = () => fileKeyMaterialSource(COMPILED, KEYS_DIR);
 
-    it('the same unproven deposit proves to the same transaction on one thread and on two', async () => {
-      const unproven = await unprovenDeposit();
-      const erased = Buffer.from(fresh(unproven).eraseProofs().serialize());
-      const source = await material();
-      const oneThread = opened(await (await wasmProofProvider(source)).proveTx(sealed(unproven)));
-      const provider = provingOnWorkers(source, spawnNodeThread);
-      const twoThreads = opened(await createLedger9ProofProvider(provider).proveTx(sealed(unproven)));
-      provider.stop();
-      for (const [how, tx] of [
-        ['one thread', oneThread],
-        ['two threads', twoThreads]
-      ] as const) {
-        const again = provedFrom(tx.serialize());
-        expect(
-          Buffer.from(again.eraseProofs().serialize()).equals(erased),
-          `RED WHEN: ${how} proves a different transaction from the one it was handed`
-        ).toBe(true);
-      }
-      const [a, b] = [proofBytesOf(oneThread), proofBytesOf(twoThreads)];
-      expect(a.length, 'RED WHEN: the two paths make proofs of different shapes').toBe(b.length);
-      expect(
-        Buffer.from(a).equals(Buffer.from(b)),
-        'RED WHEN: the second thread hands back a proof it did not make'
-      ).toBe(false);
+    /** The deposit proved for real, as the bytes a wallet sends on. */
+    const provedDeposit = async (): Promise<string> =>
+      Buffer.from(
+        opened(await (await wasmProofProvider(await material())).proveTx(sealed(await unprovenDeposit()))).serialize()
+      ).toString('base64');
+
+    it('is one call to the vault, with a real proof, for the token and the amount asked and nothing else', async () => {
+      expectAPublicDeposit(await provedDeposit());
     }, 120_000);
 
     it("the prover refuses a proof made against another circuit's verifier key, or a verifier key altered at its byte 600", async () => {
@@ -480,8 +223,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     }, 120_000);
 
     it("the ledger's well-formedness check accepts a deposit whose proof was altered, so it is no check of the proof", async () => {
-      const run = await ask({ threads: false });
-      expect(run.answer?.ok, run.answer?.error).toBe(true);
+      const deposit = await provedDeposit();
       const strictness = new L.WellFormedStrictness();
       strictness.enforceBalancing = false;
       strictness.verifyContractProofs = true;
@@ -497,10 +239,10 @@ describe.skipIf(!KEYS_ON_DISK)(
           lastBlockTime: 0n
         })
       );
-      const bytes = Buffer.from(run.answer!.tx!, 'base64');
+      const bytes = Buffer.from(deposit, 'base64');
       const checks = (b: Uint8Array) => provedFrom(b).wellFormed(ledger, strictness, new Date());
       expect(() => checks(bytes), 'the honest deposit is well formed against its deployed vault').not.toThrow();
-      const proof = proofBytesOf(proven(run.answer!.tx));
+      const proof = proofBytesOf(proven(deposit));
       const piece = (from: number) => bytes.indexOf(Buffer.from(proof.subarray(from, from + 32)));
       const places = [
         Math.floor(proof.length / 4),
@@ -520,75 +262,5 @@ describe.skipIf(!KEYS_ON_DISK)(
         ).not.toThrow();
       }
     }, 120_000);
-
-    describe('a key the service alters by one byte is refused by name, on both threads, and nothing of it is kept', () => {
-      const kinds = [
-        ['prover', FILES.prover, 70_000],
-        ['verifier', FILES.verifier, 600],
-        ['ir', FILES.ir, 250]
-      ] as const;
-      for (const onThreads of [false, true]) {
-        for (const [kind, file, at] of kinds) {
-          it(`${onThreads ? 'a second thread' : "the page's thread"} refuses a ${kind} the service altered, for the public deposit`, async () => {
-            tamper = flipped(file, at);
-            try {
-              const run = await ask({ threads: onThreads });
-              expect(run.answer?.ok, 'RED WHEN: the device proves with a file the service altered').toBe(false);
-              expect(
-                run.answer?.error,
-                "RED WHEN: the refusal does not say the service sent a file that is not this app's"
-              ).toMatch(
-                /The service sent an? (proving key|verifying key|circuit) for the depositUnshielded circuit of the vault that is not this app's, so it was neither used nor kept, and no proof was made/
-              );
-              expect(
-                { name: run.answer?.name, kind: run.answer?.kind },
-                "RED WHEN: the page is not told by name that the service sent a file that is not this app's"
-              ).toEqual({ name: 'ProvingMaterialRefused', kind: 'other-bytes-served' });
-              const kept = await filedIn(run.idb);
-              expect(
-                kept.filter((k) => k.startsWith(`artefact:${kind}:${CIRCUIT}`)),
-                'RED WHEN: a file the service altered is kept for the next proof'
-              ).toEqual([]);
-              expect(run.posted.some((p) => p.id === 1 && p.ok === true)).toBe(false);
-              if (onThreads && kind !== 'verifier') {
-                expect(run.threads, 'the refusal came from a proof on the second thread').toHaveLength(1);
-              }
-            } finally {
-              tamper = null;
-            }
-          }, 120_000);
-        }
-      }
-    });
-
-    describe("a vault whose deposit circuit is not this build's is refused before anything is fetched for the proof", () => {
-      const otherCircuit = async () => {
-        const state = L.ContractState.deserialize(startedState);
-        const operation = new L.ContractOperation();
-        operation.verifierKey = Uint8Array.from(readFileSync(placeOf('keys/payoutUnshielded.verifier')));
-        state.setOperation(CIRCUIT, operation);
-        return state.serialize();
-      };
-      for (const onThreads of [false, true]) {
-        it(`${onThreads ? 'a second thread' : "the page's thread"} refuses a vault whose deposit circuit is not this build's`, async () => {
-          const run = await ask({ threads: onThreads, state: await otherCircuit() });
-          expect(run.answer?.ok, "RED WHEN: a deposit is proved for a vault whose circuit is not this build's").toBe(
-            false
-          );
-          expect(
-            run.answer?.error,
-            "RED WHEN: the refusal does not say the vault's circuit is not the one this app proves"
-          ).toMatch(
-            /The depositUnshielded circuit this proof was asked for, for the vault, is not the one this app proves, so no proof was made/
-          );
-          expect(
-            { name: run.answer?.name, kind: run.answer?.kind },
-            "RED WHEN: the page is not told by name that the vault holds a circuit that is not this build's"
-          ).toEqual({ name: 'ProvingMaterialRefused', kind: 'not-this-builds-circuit' });
-          expect(run.served, "RED WHEN: anything is fetched for a vault whose circuit is not this build's").toEqual([]);
-          expect(run.threads.flatMap((t) => t.told.map((m) => m.op))).not.toContain('prove');
-        }, 120_000);
-      }
-    });
   }
 );

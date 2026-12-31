@@ -10,6 +10,7 @@ import { FeeRefused } from 'vaults-core/midnight/fee-ceiling.js';
 import {
   dustCannotDate,
   dustSyncFailed,
+  heldAsItIs,
   letGoLater,
   lifecycleEntry,
   neverReached,
@@ -23,6 +24,7 @@ import {
   type FeePayerView,
   type ViewTiming
 } from 'vaults-core/midnight/fee-payer-view.js';
+import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import { poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
 import { FeeNotPaid, type SponsorWalletHeld, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
 import type { Booking } from 'vaults-core/midnight/token-kinds.js';
@@ -496,6 +498,7 @@ describe('the block a DUST view covers', () => {
 
 /** Where a test's fee payer wallet is held: what it hands over next, and where a rebuild asked for is written. */
 const heldBy = (next: SponsorWalletHeld['next'], recover: SponsorWalletHeld['recover'] = () => undefined) => ({
+  ...heldAsItIs,
   next,
   recover
 });
@@ -598,24 +601,43 @@ describe('a fee payer found stuck or failing is built again, and taken over only
     expect(shownAsked).toEqual(['hash-of-the-last-payment']);
   });
 
-  /* RED WHEN: a rebuilt wallet takes over while the old wallet still awaits an answer for a fee it made. */
-  it('a rebuilt wallet takes over only once the old wallet awaits no answer, however long that takes', async () => {
+  /* RED WHEN: a rebuilt wallet takes over while the old one still awaits an answer for a fee it made, or the old gives another. */
+  it('a rebuilt wallet takes over only once the old wallet awaits no answer, and no fee is given until then', async () => {
     let entries: LifecycleEntry[] = [lifecycleEntry(['company', 'h1'], { _tag: 'Submitted' })];
     const first = fakeWallet({ lifecycle: () => Promise.resolve(entries) });
     const rebuilt = fakeWallet();
     const timing = fakeTiming();
-    const sponsor = new WalletFeeSponsor(
-      first.wallet,
-      CEILING,
-      undefined,
-      undefined,
-      timing,
-      heldBy(() => rebuilt.wallet)
-    );
+    const sponsor = new WalletFeeSponsor(first.wallet, CEILING, undefined, undefined, timing, {
+      ...heldBy(() => rebuilt.wallet),
+      waits: () => true
+    });
     await timing.sleep(60 * 60_000);
-    await sponsor.addFeeToHandBack({ tx: 1 }, new Date());
-    expect(rebuilt.calls).toEqual([]);
+    const refused = await failureOf(sponsor.addFeeToHandBack({ tx: 1 }, new Date()));
+    expect(refused).toBeInstanceOf(FeeNotPaid);
+    expect(saysNothingWasSent(refused)).toBe(true);
+    expect([first.calls, rebuilt.calls]).toEqual([[], []]);
     entries = [lifecycleEntry(['company', 'h1'], { _tag: 'Rejected', reason: { _tag: 'TTLPassed' } })];
+    await sponsor.addFeeToHandBack({ tx: 2 }, new Date());
+    expect(methodsOf(rebuilt.calls)).toContain('balanceFinalizedTransaction');
+  });
+
+  /* RED WHEN: a record that ended by this machine's clock frees the coin of a fee that a late block may still hold. */
+  it('waits out the margin after the last deadline when only the clock says a fee is over', async () => {
+    const byTheClock: LifecycleEntry[] = [
+      lifecycleEntry(['company', 'h1'], { _tag: 'Rejected', reason: { _tag: 'TTLPassed' } })
+    ];
+    const first = fakeWallet({ lifecycle: () => Promise.resolve(byTheClock) });
+    const rebuilt = fakeWallet();
+    const timing = fakeTiming();
+    const ends = timing.now();
+    const sponsor = new WalletFeeSponsor(first.wallet, CEILING, undefined, undefined, timing, {
+      ...heldBy(() => rebuilt.wallet),
+      waits: () => true,
+      lastFeeEnds: () => ends
+    });
+    const refused = await failureOf(sponsor.addFeeToHandBack({ tx: 1 }, new Date()));
+    expect(refused).toMatchObject({ until: mayLandUntil(ends) });
+    await timing.sleep(mayLandUntil(ends) - ends + 1);
     await sponsor.addFeeToHandBack({ tx: 2 }, new Date());
     expect(methodsOf(rebuilt.calls)).toContain('balanceFinalizedTransaction');
   });

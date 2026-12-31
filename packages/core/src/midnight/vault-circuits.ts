@@ -163,7 +163,8 @@ export function circuitsRefusal(
   what: string,
   circuits: readonly string[] = VAULT_CIRCUITS,
   whose = "the vault's",
-  after = NOTHING_SENT
+  after = NOTHING_SENT,
+  digest = asIs
 ): string | null {
   const expected = new Map(
     circuits.map((name) => {
@@ -171,7 +172,7 @@ export function circuitsRefusal(
       return [name, compiled === undefined ? [] : [compiled]] as [string, Uint8Array[]];
     })
   );
-  return circuitThatIsNotWanted(state, expected, asIs, what, whose, "this service's build", after)?.why ?? null;
+  return circuitThatIsNotWanted(state, expected, digest, what, whose, "this service's build", after)?.why ?? null;
 }
 
 /**
@@ -215,8 +216,10 @@ export interface VaultBornHeldExpectations {
   readonly account: string;
   /** The keys that hold the company's rules, and how many of them must sign: the vault is held by exactly these. */
   readonly holders: Committee;
-  /** Every vault circuit's verifying key as this build compiled it, by circuit name. */
+  /** Every vault circuit's verifying key as this build compiled it, or its digest where `digest` is given, by circuit name. */
   readonly verifierKeys: ReadonlyMap<string, Uint8Array>;
+  /** Makes a key's digest, for a caller that holds its build's digests and no key files. */
+  readonly digest?: (key: Uint8Array) => Uint8Array;
   /** Why a state's circuits are none this product published, or null; given for a vault an earlier build may have made. */
   readonly published?: (state: unknown) => string | null;
   /** What a vault's state holds, read through the vault's own compiled ledger. Throws for a state that is not a vault's. */
@@ -298,7 +301,8 @@ export function vaultBornHeldRefusal(
     `this is not ${what}`,
     undefined,
     undefined,
-    after
+    after,
+    expect.digest
   );
   if (circuits !== null && (expect.published === undefined || expect.published(state) !== null)) return circuits;
   let start: VaultStartingLedger;

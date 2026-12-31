@@ -1,6 +1,5 @@
 /** A run a helper raises under a grant is proved here at its full size against this build's keys, and the ledger takes
  * its reads and effects on the account as the chain holds it; the prover, not the ledger, checks the proof. */
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -14,12 +13,12 @@ import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
 import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
 import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
 import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
-import { fileKeyMaterialSource, wasmProofProvider, ZKIR_ENGINES } from 'vaults-core/midnight/wasm-proving.js';
+import { ZKIR_ENGINES } from 'vaults-core/midnight/wasm-proving.js';
 import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { fileKeyMaterialSource, wasmProofProvider } from 'vaults-core/testing/proving-from-files.js';
+import { KEYS_DIR } from 'vaults-wallet/scripts/vendor-places.mjs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { publishedByMidnight } from '../../src/server/proving-parameters.js';
-import { vaultArtefactPlaces } from '../../src/server/vault-artefacts.js';
 import { ledger, pureCircuits } from '../managed/contract/index.js';
 import { Chain } from './a-chain-of-one-transaction-a-block.js';
 import { A, ANA, BO, grant, grantRunOf, H, HELPER, live, NOW, POLICY } from './a-grant-for-a-helper.js';
@@ -28,14 +27,11 @@ import { AccountSimulator } from './simulator.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MANAGED = join(ROOT, 'contracts', 'managed');
-const PARAMS = vaultArtefactPlaces(ROOT).params;
 const CIRCUIT = 'raiseRunByGrant';
 const SIZE = 18;
 const PARAMETERS = `bls_midnight_2p${SIZE}`;
 const NET = 'undeployed';
 const IR = join(MANAGED, 'zkir', `${CIRCUIT}.bzkir`);
-
-const sha256 = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 
 const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK)
@@ -43,16 +39,13 @@ if (!KEYS_ON_DISK)
     `  NOT CHECKED HERE: a run raised under a grant was not proved at full size, because ${keysOnDisk().why}`
   );
 
-/** What a keyed run lacks to prove for real, or null: this circuit's files, and its parameters as published. */
+/** What a keyed run lacks to prove for real, or null: this circuit's files, and its parameters. */
 const missingHere = (): string | null => {
   for (const file of [`keys/${CIRCUIT}.prover`, `keys/${CIRCUIT}.verifier`, `zkir/${CIRCUIT}.bzkir`]) {
     if (!existsSync(join(MANAGED, file))) return `contracts/managed/${file} is missing`;
   }
-  const params = join(PARAMS, PARAMETERS);
-  if (!existsSync(params)) return `${params} is missing`;
-  if (sha256(readFileSync(params)) !== publishedByMidnight(PARAMETERS))
-    return `${params} is not the file Midnight publishes`;
-  return null;
+  const params = join(KEYS_DIR, PARAMETERS);
+  return existsSync(params) ? null : `${params} is missing`;
 };
 
 describe('THE ACCOUNT RUNS AT THE ADDRESS IT IS PLACED AT', () => {
@@ -83,7 +76,7 @@ describe.skipIf(!KEYS_ON_DISK)(
 );
 
 describe.skipIf(!KEYS_ON_DISK)(
-  'A RUN RAISED UNDER A GRANT IS PROVED AT FULL SIZE AND THE LEDGER TAKES IT [needs contracts/managed/keys and the bls_midnight_2p18 public parameter file; `npm run compact` builds the keys, `npm run fetch:parameters` fetches the file]',
+  'A RUN RAISED UNDER A GRANT IS PROVED AT FULL SIZE AND THE LEDGER TAKES IT [needs contracts/managed/keys and the bls_midnight_2p18 public parameter file; `npm run compact` builds the keys, `npm run vendor-keys` fetches the file]',
   () => {
     let chain: Chain;
     let address: string;
@@ -169,7 +162,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         },
         L.sampleEncryptionPublicKey()
       );
-      const source = await fileKeyMaterialSource(MANAGED, PARAMS);
+      const source = await fileKeyMaterialSource(MANAGED, KEYS_DIR);
       const sizes: number[] = [];
       const prover = await wasmProofProvider({
         lookupKey: (location) => source.lookupKey(location),

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import type * as Service from 'vaults-web-shared/service-transport.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as FilingJudge from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 
 /*
@@ -19,11 +23,11 @@ vi.mock('./keyring-person.js', () => ({
   keysOnTheWayIn: async () => ({ signerId: 's1', signingPublicKey: 'a1'.repeat(32) })
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   currentUser: () => ({ id: 'u1' }),
   canOpenCompanies: () => true,
   /* The wallet's window: asked for a company, it releases that company's key, which the quiet judge then holds. */
-  openKeysWithWallet: async (_o: unknown, _v: unknown, _a: unknown, _d: unknown, company?: string) => {
+  openKeysWithWallet: async (_o: unknown, _v: unknown, _a: unknown, company?: string) => {
     t.wallet += 1;
     t.askedFor.push(company);
     t.notOpened = [];
@@ -35,7 +39,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof Service>()),
     api: async (path: string) => {
       if (path === '/api/accounts/c1')
         return t.filed
@@ -46,7 +50,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   })
 );
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>()),
+  ...(await real<typeof FilingJudge>()),
   openedHere: async () => {
     t.withTheWallet += 1;
     return null;
@@ -103,7 +107,7 @@ describe('a company read as a page loads', () => {
     t.notOpened = [2];
     const c = await readCompany('u1', aViewOf('c1'));
     expect(c.of).toBe('open');
-    expect((c as { notOpened?: readonly number[] }).notOpened).toEqual([2]);
+    expect(c).toMatchObject({ notOpened: [2] });
     expect([t.wallet, t.withTheWallet]).toEqual([0, 0]);
   });
 });
@@ -129,10 +133,10 @@ describe('the one press that asks the wallet', () => {
   it('opens the epoch the quiet read left unopened, with the wallet asked exactly once for that company', async () => {
     const { readCompany, openWithYourAccount } = await load();
     t.notOpened = [2];
-    expect(((await readCompany('u1', aViewOf('c1'))) as { notOpened?: readonly number[] }).notOpened).toEqual([2]);
+    expect(await readCompany('u1', aViewOf('c1'))).toMatchObject({ notOpened: [2] });
     expect(t.wallet).toBe(0);
     expect(await openWithYourAccount('u1', 'c1')).toEqual({ of: 'done' });
-    expect(((await readCompany('u1', aViewOf('c1'))) as { notOpened?: readonly number[] }).notOpened).toEqual([]);
+    expect(await readCompany('u1', aViewOf('c1'))).toMatchObject({ notOpened: [] });
     expect([t.wallet, t.askedFor]).toEqual([1, ['c1']]);
   });
 });

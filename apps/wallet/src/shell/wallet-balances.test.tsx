@@ -5,17 +5,13 @@ import { identityFromSecret, newSecret } from 'midnight-identity';
 import { useEffect } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { saveWalletCheckpoint } from '../accounts/saved-balances.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
-import type { BalanceEngine } from '../chain/balance.js';
-import { coinPublicKeyOf } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
-import { Home } from '../screens/home.js';
+import type { BalanceEngine } from '../chain/balance-state.js';
 import { act, cleanup, render, waitFor } from '../testing/render.js';
-import { snapshotForTest } from '../testing/snapshot.js';
-import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 import type { WalletBalanceRows } from './wallet-balances.js';
-import { earnsAPreviewPlace, holdsMoney, SWEEP_SLOT_GIVE_UP_MS, useWalletBalances } from './wallet-balances.js';
+import { holdsMoney, SWEEP_SLOT_GIVE_UP_MS, useWalletBalances } from './wallet-balances.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -38,11 +34,11 @@ function replayingEngine(): {
   const engine: BalanceEngine = (_identity, account, tell) => {
     let live = false;
     let stop = false;
-    tell({ name: 'synced', night: 1n, asOf: 1_000 });
+    tell({ name: 'synced', night: 1n, asOf: 1_000, others: {} });
     setTimeout(() => {
       if (stop) return;
       live = true;
-      tell({ name: 'synced', night: BigInt(account) * 1_000_000n, asOf: Date.now() });
+      tell({ name: 'synced', night: BigInt(account) * 1_000_000n, asOf: Date.now(), others: {} });
     }, 5);
     return () => {
       stop = true;
@@ -107,7 +103,7 @@ describe('the check-all sweep, against an engine that replays before it reads', 
   it('a slot that never reads live keeps its replayed figure, with its old moment, at the deadline', async () => {
     /* Only the replay, then silence. The sweep must still finish. */
     const silent: BalanceEngine = (_identity, _account, tell) => {
-      tell({ name: 'synced', night: 7n, asOf: 1_000 });
+      tell({ name: 'synced', night: 7n, asOf: 1_000, others: {} });
       return () => undefined;
     };
     const { vi } = await import('vitest');
@@ -140,7 +136,7 @@ describe('the check-all sweep, against an engine that replays before it reads', 
        * ever, because an engine stops reporting failure once a figure is shown. */
       expect(sweeping).toBe(false);
       for (const account of WALLET_ACCOUNTS) {
-        expect(rows[account]).toEqual({ kind: 'known', night: 7n, asOf: 1_000 });
+        expect(rows[account]).toEqual({ kind: 'known', night: 7n, asOf: 1_000, others: {} });
       }
     } finally {
       vi.useRealTimers();
@@ -174,21 +170,21 @@ describe('the sweep, at its two other edges', () => {
 
   it('a check that fails after a replay keeps the replayed figure with its old moment', async () => {
     const engine: BalanceEngine = (_identity, _account, tell) => {
-      tell({ name: 'synced', night: 3n, asOf: 1_000 });
+      tell({ name: 'synced', night: 3n, asOf: 1_000, others: {} });
       setTimeout(() => tell({ name: 'failed', message: 'gone' }), 1);
       return () => undefined;
     };
     const rows = await sweepWith(engine);
     /* RED WHEN a failure discards the figure the slot already had. */
     for (const account of WALLET_ACCOUNTS) {
-      expect(rows[account]).toEqual({ kind: 'known', night: 3n, asOf: 1_000 });
+      expect(rows[account]).toEqual({ kind: 'known', night: 3n, asOf: 1_000, others: {} });
     }
   });
 
   it('an engine that answers before its handle is returned is still stopped, once', async () => {
     const stopped: Record<number, number> = {};
     const engine: BalanceEngine = (_identity, account, tell) => {
-      tell({ name: 'synced', night: 1n, asOf: Date.now() });
+      tell({ name: 'synced', night: 1n, asOf: Date.now(), others: {} });
       return () => {
         stopped[account] = (stopped[account] ?? 0) + 1;
       };
@@ -199,48 +195,8 @@ describe('the sweep, at its two other edges', () => {
   });
 });
 
-describe('a figure that did not record other tokens is not ranked empty', () => {
-  it('as a rule', () => {
-    expect(earnsAPreviewPlace({ kind: 'known', night: 0n, asOf: 1 })).toBe(true);
-    expect(earnsAPreviewPlace({ kind: 'known', night: 0n, asOf: 1, others: {} })).toBe(false);
-    expect(earnsAPreviewPlace({ kind: 'unknown' })).toBe(false);
-    /* And the money question itself is unchanged. */
-    expect(holdsMoney({ kind: 'known', night: 0n, asOf: 1 })).toBe(false);
-  });
-
-  it('on Home: an old figure with zero NIGHT takes a preview place ahead of a checked-empty slot', async () => {
-    const secret = newSecret();
-    const identity = identityFromSecret(secret);
-    const walletId = await aWalletHere({ secret });
-    /* Account 9 was saved by an older wallet that recorded NIGHT only. Account
-     * 11 was checked by this one and holds nothing. */
-    await saveWalletCheckpoint(
-      { identity, walletId, account: 9, coinPublicKey: coinPublicKeyOf(identity, 9) },
-      {
-        serialized: snapshotForTest({ coinPublicKey: coinPublicKeyOf(identity, 9) }),
-        night: 0n,
-        asOf: Date.now()
-      }
-    );
-    await saveWalletCheckpoint(
-      { identity, walletId, account: 11, coinPublicKey: coinPublicKeyOf(identity, 11) },
-      {
-        serialized: snapshotForTest({ coinPublicKey: coinPublicKeyOf(identity, 11) }),
-        night: 0n,
-        others: {},
-        asOf: Date.now()
-      }
-    );
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
-        <Home identity={identity} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
-    const previewed = (): string[] =>
-      [...document.querySelectorAll('[data-wallet-preview-row]')].map((row) => row.getAttribute('data-account') ?? '');
-    /* RED WHEN the preview ranks by `holdsMoney` alone: 9 reads as empty and
-     * the preview is 0, 2, 3. */
-    await waitFor(() => expect(previewed()).toContain('9'));
-    expect(previewed()).not.toContain('11');
-  });
+it('an account that holds any token holds money, and one never checked is not said to', () => {
+  expect(holdsMoney({ kind: 'known', night: 0n, asOf: 1, others: {} })).toBe(false);
+  expect(holdsMoney({ kind: 'known', night: 0n, asOf: 1, others: { ab: 1n } })).toBe(true);
+  expect(holdsMoney({ kind: 'unknown' })).toBe(false);
 });

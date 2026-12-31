@@ -117,6 +117,16 @@ export const callWasOutrun = (e: unknown): boolean => {
   return false;
 };
 
+/** What the network's refusal of a call's own proof means for what the call was to pay. */
+export const PROOF_NOT_TAKEN = 'the proof was not valid, so the network did not take it and nothing was paid by it';
+
+/** Marks the network's refusal of a call whose own proof does not hold: these bytes can never land, whoever sends them. */
+export const refusedForItsProof = <E extends Error>(e: E): E => Object.assign(e, { proofRefused: true as const });
+
+/** Whether an error carries that mark. Of another transaction for the same thing it says nothing. */
+export const proofWasRefused = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && Reflect.get(e, 'proofRefused') === true;
+
 /**
  * A call that left this device and that the chain does not show yet: a fee payer has held it, or the network may have it.
  * It is never told as not sent, and only the chain says how it ended.

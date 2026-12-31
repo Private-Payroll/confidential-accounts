@@ -1,12 +1,13 @@
 /** Builds the wallet a payer runs on with a DUST wallet that keeps its state between runs, never quotes a fee of zero, and is
  * read against the network's newest block before a fee is paid from it. */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { EnvironmentConfiguration, FluentWalletBuilder, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import type { DefaultConfiguration } from '@midnightntwrk/wallet-sdk';
 import { dustViewCovers, dustViewHeight } from 'vaults-core/midnight/fee-payer-view.js';
-import { projectionsDustWallet } from 'vaults-core/midnight/projections-dust-wallet.js';
+import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
+import { chainShowsDustSpent, projectionsDustWallet } from 'vaults-core/midnight/projections-dust-wallet.js';
 
 import {
   appliedOverhead,
@@ -16,6 +17,7 @@ import {
   type FeeFloorReason,
   feeFloorVerdict
 } from './dust-fee-floor.js';
+import { readLastFee } from './last-fee-given.js';
 import { field, toBig } from './shielded-wallet.js';
 
 /** A fee of zero selects no DUST coin, and the node refuses the transaction as malformed; this is a floor, not a tip. */
@@ -31,6 +33,34 @@ export const DUST_FEE_FLOOR_PROBLEM = REQUESTED_FEE_FLOOR.problem;
  * would restore as a wallet that replays them, so it is never read. */
 export const dustCachePath = (root: string, network: string, masterSeed: string) =>
   join(root, '.wallet-state', `dust-projections-${network}-${masterSeed.slice(0, 16)}.state`);
+
+/**
+ * Moves the saved DUST aside, so the next wallet reads its DUST from the chain; the two other parts stay.
+ *
+ * @returns the line that says where it went, without the part of the seed its name carries, or that there was none
+ */
+export function setSavedDustAside(root: string, network: string, masterSeed: string): string {
+  const file = dustCachePath(root, network, masterSeed);
+  if (!existsSync(file)) return 'no saved DUST was there to set aside';
+  const aside = `${file}.set-aside-${new Date().toISOString().replace(/[:.]/gu, '-')}`;
+  renameSync(file, aside);
+  return `the saved DUST was set aside as ${aside.replace(masterSeed.slice(0, 16), '…')}`;
+}
+
+/** What a DUST wallet says of itself to whoever pays with it. */
+export interface PayerDust {
+  /** Aborted when it finds a spend late and loses the change: its DUST is to be read again from the chain. */
+  readonly foundLate: AbortSignal;
+  /** Until when the last fee given from these keys can land, whatever run gave it; null when none was. */
+  readonly lastFeeEnds: number | null;
+  /** The same, when this wallet's DUST was not saved after that fee, so it does not know which coins are out. */
+  readonly noFeeBefore: number | null;
+  /** Asks the indexer once whether the chain shows one coin spent. */
+  chainShowsSpent(coin: bigint): Promise<boolean>;
+}
+
+/** The DUST wallets not saved before a time: one that lost a coin never, one that does not know its coins until none is out. */
+const notSavedBefore = new WeakMap<object, number>();
 
 /** A sub-wallet whose state can be watched; anything less is reported as unknown progress. */
 interface Watched {
@@ -117,6 +147,7 @@ export interface WalletWithDust {
   readonly installed: DustInstall;
   /** The protocol version ledger 9 begins at on this network, as the wallet was configured. */
   readonly forkV9: bigint;
+  readonly payerDust: PayerDust;
 }
 
 /** Whether a saved DUST snapshot records the projections sync. One that does not was written before the wallet finished its
@@ -282,13 +313,27 @@ export async function buildWalletWithDust(
       feeBlocksMargin: tk.DEFAULT_DUST_OPTIONS.feeBlocksMargin
     }
   };
-  const Dust = await projectionsDustWallet(dustConfig);
+  const late = new AbortController();
+  const Dust = await projectionsDustWallet(dustConfig, { foundLate: () => late.abort() });
+  const dustFile = dustCachePath(root, network, masterSeed);
+  const lastFee = readLastFee(root, network, masterSeed);
+  const knowsThatFee =
+    lastFee === null || (statSync(dustFile, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= lastFee.writtenAt;
   const dustStart = await fromCache(
     'DUST',
-    dustCachePath(root, network, masterSeed),
+    dustFile,
     (saved) => Dust.restore(saved),
     () => Dust.startWithSeed(seeds.dust, LedgerParameters.initialParameters().dust)
   );
+  late.signal.addEventListener('abort', () => notSavedBefore.set(dustStart.wallet, Infinity), { once: true });
+  const lands = lastFee === null ? 0 : mayLandUntil(lastFee.until);
+  const noFeeBefore = lands > Date.now() && !(knowsThatFee && dustStart.how === 'restored') ? lands : null;
+  if (noFeeBefore !== null) {
+    notSavedBefore.set(dustStart.wallet, noFeeBefore);
+    note(
+      `a fee given before this start can land until ${new Date(noFeeBefore).toLocaleTimeString()}, and the saved DUST does not know its coins: no fee is given before then`
+    );
+  }
   const started = { dust: dustStart.wallet, how: dustStart.how, detail: dustStart.detail };
   const facade = await tk.WalletFactory.createWalletFacade(baseConfig, shielded, unshielded, started.dust);
   const wallet = await tk.MidnightWalletProvider.withWallet(logger, cfg, facade, seeds, keystore);
@@ -302,7 +347,13 @@ export async function buildWalletWithDust(
   return {
     wallet,
     installed: await feeFloorOf(wallet, String(dustConfig.networkId ?? ''), started.how, how),
-    forkV9: BigInt(baseConfig.forks?.v9 ?? 0)
+    forkV9: BigInt(baseConfig.forks?.v9 ?? 0),
+    payerDust: {
+      foundLate: late.signal,
+      lastFeeEnds: lastFee?.until ?? null,
+      noFeeBefore,
+      chainShowsSpent: (coin) => chainShowsDustSpent(dustConfig, coin)
+    }
   };
 }
 
@@ -363,11 +414,15 @@ interface Serialized {
   serializeState?(): Promise<unknown>;
 }
 
-/** Writes one wallet's serialized state to `file`; answers its size, or null when there was none. Never throws. */
-async function saveState(file: string, subWallet: Serialized | null | undefined): Promise<number | null> {
+/** Writes one wallet's serialized state to `file` when it is `fit`; answers its size, or null when none was. Never throws. */
+async function saveState(
+  file: string,
+  subWallet: Serialized | null | undefined,
+  fit: (serialized: string) => boolean = () => true
+): Promise<number | null> {
   try {
     const serialized = await subWallet?.serializeState?.();
-    if (typeof serialized !== 'string' || !serialized) return null;
+    if (typeof serialized !== 'string' || !serialized || !fit(serialized)) return null;
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, serialized);
     return serialized.length;
@@ -383,7 +438,7 @@ interface Provider {
 
 /**
  * Writes the DUST, shielded and unshielded wallets' state for the next run, each to its own file, the DUST state only when
- * its snapshot records the projections sync. Never throws; call it as soon as the wallet is usable.
+ * its snapshot records the projections sync and knows its coins. Never throws; call it as soon as the wallet is usable.
  *
  * @returns the bytes written in all, or null when nothing was
  */
@@ -393,17 +448,12 @@ export async function saveWalletState(
   network: string,
   root: string
 ): Promise<number | null> {
-  let dustFile: string | null = null;
-  try {
-    const serialized = await wallet?.wallet?.dust?.serializeState?.();
-    if (typeof serialized === 'string' && recordsProjections(serialized)) {
-      dustFile = dustCachePath(root, network, masterSeed);
-    }
-  } catch {
-    /* no DUST state to save */
-  }
+  const dust = wallet?.wallet?.dust;
+  /* Judged once it is read: a wallet is marked before it applies the pass that loses the coin. */
+  const whole = (serialized: string) =>
+    recordsProjections(serialized) && (dust ? (notSavedBefore.get(dust) ?? 0) : 0) <= Date.now();
   const sizes = await Promise.all([
-    dustFile ? saveState(dustFile, wallet?.wallet?.dust) : Promise.resolve(null),
+    saveState(dustCachePath(root, network, masterSeed), dust, whole),
     saveState(walletCachePath(root, network, masterSeed, 'shielded'), wallet?.wallet?.shielded),
     saveState(walletCachePath(root, network, masterSeed, 'unshielded'), wallet?.wallet?.unshielded)
   ]);

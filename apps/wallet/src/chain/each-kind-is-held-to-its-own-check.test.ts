@@ -4,6 +4,7 @@ import { aCoinPaid, callsIn } from 'vaults-core/testing/a-transaction-the-ledger
 import type { ChainCall } from 'vaults-web-shared/hand-over.js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ownWalletOverAFacade } from './own-wallet-over-a-facade.test-support.js';
 import { sentFromTheOwnWallet } from './sent-straight-to-the-chain.js';
 import { arrivesFinished, notWhatIsSentRefusal } from './what-is-sent-straight.js';
 
@@ -113,14 +114,13 @@ describe('A FINISHED PRIVATE DEPOSIT THAT SHOWS ITS MONEY', () => {
       throw new Error('the wallet was opened');
     });
     const sent = sentFromTheOwnWallet(
-      {
+      ownWalletOverAFacade({
         ledger: async () => ({ Transaction: { deserialize: () => finished } }),
         facade,
         signSegment: () => vi.fn()
-      },
+      }),
       Buffer.from(finished.serialize()).toString('base64'),
       { kind: 'deposit', contract: VAULT, circuit: 'deposit', account: ACCOUNT },
-      Date.now,
       () => true,
       { over: false },
       { sponsor }

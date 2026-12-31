@@ -1,10 +1,11 @@
 /** The wallet's store, for the wallet and for a product built on it. */
 export { type CacheOfOne, openWalletCache } from './cache.js';
-export { StorageError, type StorageFailure } from './database.js';
+export { StorageError, type StorageFailure, withinLimit } from './database.js';
 export { type Kind, WalletKinds } from './kinds.js';
 export type { Landing } from './landing.js';
 export { aDayPast, type FoundRow, type Named, OF_THE_BROWSER, OF_THE_PAGE, type RowToKeep } from './record-row.js';
 export { openRow, type SavedStateKey, savedStateKeyOf, sealRow } from './seal-row.js';
+export { whenForgotten } from './wallet-channel.js';
 export { type Arrived, isFields, type ListedWallet, passkeyParted, walletIdOf } from './wallet-row.js';
 export {
   type Decided,

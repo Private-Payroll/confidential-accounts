@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, useText } from 'vaults-ui';
 
@@ -8,12 +8,13 @@ import { accountFrame, onWaiting, stopWaiting } from '../adapters/session.js';
 const BROWSER = {
   hiddenMarks: ['aria-hidden', 'data-aria-hidden'],
   focus: 'focus',
+  name: 'title',
   /* Where focus goes when the button that opened the window can take it no more. */
   behind: '[data-panel], [data-page-body]'
 } as const;
 
 /*
- * The frame is drawn once and never moved, since moving it reloads what is in it, and in the page's body, above the
+ * The place for the frames is drawn once and never moved, since moving a frame reloads it, and in the page's body, above the
  * right-hand panel, since an open panel hides the rest of the application's root from assistive tools and from presses.
  */
 
@@ -28,16 +29,26 @@ export function AccountFrame() {
   useEffect(() => accountFrame.onState(setState), []);
   useEffect(() => onWaiting(setWaiting), []);
   const card = useRef<HTMLDivElement>(null);
-  const frame = useRef<HTMLIFrameElement | null>(null);
+  /* The account has a frame of its own each time it is loaded, so the one there now is looked for and never kept. */
+  const place = useRef<HTMLDivElement>(null);
+  const focusTheAccount = (): void => {
+    const drawn = place.current?.firstElementChild;
+    if (drawn instanceof HTMLElement) drawn.focus();
+  };
   const stop = useRef<HTMLButtonElement>(null);
   const start = useRef<HTMLSpanElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   const title = useId();
-  /* Handed to the shared code once and kept, not made again at each draw: a frame handed over again is a frame taken away. */
-  const mountFrame = useCallback((element: HTMLIFrameElement | null) => {
-    frame.current = element;
-    accountFrame.mount(element);
+  /* Handed to the shared code once and kept: a place handed over again is one taken away, with the account in it. */
+  useLayoutEffect(() => {
+    accountFrame.mount(place.current);
+    return () => accountFrame.mount(null);
   }, []);
+  const name = t('accountFrame.title');
+  /* The frame there now was given its title when it was made: another language since then renames it. */
+  useEffect(() => {
+    place.current?.firstElementChild?.setAttribute(BROWSER.name, name);
+  }, [name]);
   /* Seen by assistive tools while shown: an open panel marks every other part of the body hidden, this one too, and is told otherwise each time it does. */
   useEffect(() => {
     const node = card.current;
@@ -55,7 +66,7 @@ export function AccountFrame() {
     const node = card.current;
     if (node === null || !shown) return undefined;
     const was = node.ownerDocument.activeElement;
-    frame.current?.focus();
+    focusTheAccount();
     return () => {
       const now = node.ownerDocument.activeElement;
       if (now !== null && now !== node.ownerDocument.body && !node.contains(now)) return;
@@ -74,7 +85,7 @@ export function AccountFrame() {
    * `onFocus`, which the panel does not let through (`useLeaveTheWalletWindowItsOwn`). */
   useEffect(() => {
     const ends: [HTMLElement | null, () => void][] = [
-      [start.current, () => frame.current?.focus()],
+      [start.current, focusTheAccount],
       [end.current, () => stop.current?.focus()]
     ];
     for (const [guard, go] of ends) guard?.addEventListener(BROWSER.focus, go);
@@ -113,11 +124,10 @@ export function AccountFrame() {
             {over ? t('accountFrame.close') : t('accountFrame.stop')}
           </Button>
         </div>
-        <iframe
-          ref={mountFrame}
-          title={t('accountFrame.title')}
-          allow={accountFrame.allow}
-          className="h-[36rem] min-h-[23rem] w-full shrink rounded-lg border"
+        <div
+          ref={place}
+          data-frame-title={name}
+          className="h-[36rem] min-h-[23rem] w-full shrink overflow-hidden rounded-lg border"
         />
         <span ref={end} className="sr-only" tabIndex={0} data-focus-guard="end" />
       </div>

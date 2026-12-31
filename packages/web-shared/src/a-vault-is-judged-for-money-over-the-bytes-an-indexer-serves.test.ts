@@ -1,5 +1,8 @@
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { signatureVerifyingKey, signingKeyFromBip340 } from '@midnightntwrk/ledger-v9';
+import { sha256 } from '@noble/hashes/sha2.js';
+import * as VaultModule from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
@@ -52,12 +55,9 @@ const madeAndLeft = (vault: State, account: State | null): ChainOfActions => ({
   [VAULT]: [deployed(5, vault)],
   ...(account === null ? {} : { [ACCOUNT]: [deployed(1, account)] })
 });
-const deps = workerDepsWith({
-  vaultKeys: {
-    getVerifierKey: async (c) => keyOf(c),
-    getVerifierKeys: async (cs) => cs.map((c) => [c, keyOf(c)])
-  }
-});
+/* A build that carries the digests of those keys: the worker is handed no key and nothing to fetch one with. */
+const expectedVk = Object.fromEntries(VAULT_CIRCUITS.map((c) => [c, toHex(sha256(keyOf(c)))]));
+const deps = workerDepsWith({ vault: { ...VaultModule, expectedVk } });
 const goesIn = () =>
   heldFromItsFirstTransactionOrThrow(
     {
@@ -154,6 +154,21 @@ describe('WHETHER MONEY GOES INTO A VAULT, READ OFF THE BYTES AN INDEXER SERVES'
       expect(said).toMatch(/was not on the chain, held by its super admins, when this vault was made/u);
       expect(said).not.toMatch(/Try again/u);
     }
+  });
+
+  it('REFUSES A VAULT WHOSE CIRCUIT IS OF NO BUILD OF OURS, AND ONE WITH A CIRCUIT TOO MANY, BY THE DIGESTS ALONE', async () => {
+    const operation = new runtime.ContractOperation();
+    operation.verifierKey = keyFileAround('a key nobody compiled');
+    const swapped = vaultHeldBy([KEY]);
+    swapped.setOperation('payout', operation);
+    chain.held = madeAndLeft(swapped, accountHeldBy([KEY]));
+    /* RED WHEN: a vault that would pay out on a stranger's proof is paid into. */
+    expect(await stopOf()).toMatch(/its 'payout' circuit is not the one/u);
+    const more = vaultHeldBy([KEY]);
+    more.setOperation('drain', operation);
+    chain.held = madeAndLeft(more, accountHeldBy([KEY]));
+    /* RED WHEN: a way out of the vault that this product never made goes unseen. */
+    expect(await stopOf()).toMatch(/it has circuits other than the vault's own/u);
   });
 
   it('SAYS TO TRY AGAIN, AND NEVER THAT THE VAULT CANNOT BE USED, WHERE WHAT WAS SERVED CANNOT BE READ', async () => {

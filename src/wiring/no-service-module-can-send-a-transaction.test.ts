@@ -158,6 +158,8 @@ describe('no module the service loads sends a transaction', () => {
       'held',
       'landed',
       'landedOnTheChain',
+      'neverLanded',
+      'noFeeYet',
       'notPaid',
       'onPay',
       'oneAtATime',

@@ -30,9 +30,13 @@ export type WalletRefusal =
   /** The wallet refused what this page sent before the person could approve it, so nobody declined anything. */
   | { readonly of: 'unreadable' }
   | { readonly of: 'no-wallet-tab' }
+  /** The wallet is at work on an ask already said yes to, so this one was not put to it. */
+  | { readonly of: 'busy' }
   /** The window opened and is not there any more, unlike one that never opened or one that is there and silent. */
   | { readonly of: 'window-gone' }
   | { readonly of: 'gave-up' }
+  /** Another ask took its window before the person said yes to it. */
+  | { readonly of: 'replaced' }
   | { readonly of: 'silent' };
 
 export class WalletClosed extends Error {
@@ -54,6 +58,9 @@ interface AskedFor {
   readonly purpose: string;
 }
 
+/** What ended an ask before its answer: the person, or another ask that took its window. */
+export type GivenUpBy = 'person' | 'another-ask';
+
 /** What this side needs of the window it opened; `Window` satisfies it. */
 export interface WalletWindow {
   postMessage(message: unknown, targetOrigin: string): void;
@@ -65,96 +72,70 @@ export interface WalletWindow {
   /** Its ask is over and it is left as it is, for the person to read and then close. */
   leftToRead?(): void;
   /** Runs `run` once if the window is put away under the ask in it, as when the person closes it. */
-  whenPutAway?(run: () => void): void;
+  whenPutAway?(run: (by: GivenUpBy) => void): void;
+  /** Whether its page had said it is listening before the window was handed over: it says so once. */
+  readonly saidReady?: boolean;
+  /** Told how far the ask in it is: sent, said yes to and at work, or `null` once it has ended. */
+  askIs?(now: 'asked' | 'at-work' | null): void;
 }
 
 export interface Openable {
-  open(url: string, target: string, features?: string): WalletWindow | null;
+  open(url: string, target: string): WalletWindow | null;
   addEventListener(type: 'message', handler: (e: MessageEvent) => void): void;
   removeEventListener(type: 'message', handler: (e: MessageEvent) => void): void;
   setTimeout(handler: () => void, ms: number): number;
   clearTimeout(id: number): void;
+  /** Whether `open` gives nothing because the wallet is at work on an ask it said yes to. */
+  busy?(): boolean;
   /** The clock the ask's own deadline is read against; `Date.now` when absent. */
   now?(): number;
-  /** Where the asking page sits on the screen, so the dialog opens in front of it. */
-  readonly screenX?: number;
-  readonly screenY?: number;
-  readonly outerWidth?: number;
-  readonly outerHeight?: number;
 }
 
 /** One window name, so a second ask reaches the window already open instead of stacking another. */
 export const WALLET_DIALOG_NAME = 'midnight-wallet';
-
-/** Tall and narrow, because everything on the wallet's screen is a column. */
-export const WALLET_DIALOG_SIZE = { width: 460, height: 760 } as const;
 
 // The wallet answers one ask per load and a browser reloads only a changed URL, so the URL carries a number that goes up.
 let asks = 0;
 
 const dialogUrl = (walletOrigin: string): string => `${walletOrigin}/?ask=${(asks += 1)}#/approve`;
 
-/** The window features: `popup` is what makes it a window rather than a tab. */
-const featuresFor = (view: Openable): string => {
-  const { width, height } = WALLET_DIALOG_SIZE;
-  const ownerX = typeof view.screenX === 'number' ? view.screenX : 0;
-  const ownerY = typeof view.screenY === 'number' ? view.screenY : 0;
-  const ownerWidth = typeof view.outerWidth === 'number' ? view.outerWidth : width;
-  const ownerHeight = typeof view.outerHeight === 'number' ? view.outerHeight : height;
-  // Centred across the page and a third of the way down, near the button just pressed.
-  const left = Math.max(0, Math.round(ownerX + (ownerWidth - width) / 2));
-  const top = Math.max(0, Math.round(ownerY + (ownerHeight - height) / 3));
-  // `noopener` must never be set, in any spelling: the wallet answers through `window.opener` and nothing else.
-  return `popup=1,width=${width},height=${height},left=${left},top=${top}`;
-};
-
 /** The window, opened while the click is still being handled, before anything is awaited: a browser lets a page open one at no other moment. */
 export interface WalletDialog {
   /** `null` when the browser would not open it. */
   readonly wallet: WalletWindow | null;
-  /** The window for one ask, with a document that has not answered yet: loaded again for every ask after the first, and `null` once the
-   * window has gone, since no new one can be opened without a press. */
+  /** True when the last window asked for was refused because the wallet is at work on another ask. */
+  readonly busy?: boolean;
+  /** True once another ask has taken this window's place. */
+  readonly replaced?: boolean;
+  /** The window for its one ask, or `null` when it has gone or was asked already: no new one opens without a press. */
   take(): WalletWindow | null;
-  /** Says this window is for more than one ask, so an ask that settles does not close it: the caller then closes it itself. */
-  moreThanOneAsk(): void;
-  /** One ask has finished with this window, which closes unless there is more to ask, or the wallet said it `stays` for the
-   * person to read: then this page stops listening to it and leaves it to them. */
+  /** The ask has finished with this window, which closes unless the wallet said it `stays` for the person to read: then
+   * this page stops listening to it and leaves it to them. */
   askEnded(stays?: boolean): void;
   /** Closes it and refuses whatever is in flight. Safe to call twice. */
-  giveUp(): void;
-  /** What `askWallet` runs when the person gives up. One at a time. */
-  onGiveUp(run: () => void): void;
-  /** What the wallet last said it was doing, or `null` before it has said anything and after the ask ends; never a guess. */
-  readonly stage?: ProgressStage | null;
-  /** Called with every change of `stage`. Returns the way to stop watching. */
-  onStage?(watch: (stage: ProgressStage | null) => void): () => void;
-  /** `askWallet` tells the dialog what the wallet said. Nothing else calls it. */
-  saw?(stage: ProgressStage | null): void;
+  giveUp(by?: GivenUpBy): void;
+  /** What `askWallet` runs when the person gives up, or another ask takes the window. One at a time. */
+  onGiveUp(run: (by: GivenUpBy) => void): void;
   /** Whether the document in the window has said it is listening, heard from the moment the window opens. */
   heardReady?(): boolean;
   /** Hands every message from this window at the wallet's origin to the one ask listening. Returns the way to stop hearing. */
   listen?(hears: (event: MessageEvent) => void): () => void;
-  /** Tells a document that is listening and was asked nothing why this page will not ask it. Returns whether it was told; a later ask
-   * then gets a fresh document. */
+  /** Tells a document that is listening and was asked nothing why this page will not ask it. Returns whether it was told. */
   notAsking?(why: NotAskedWhy): boolean;
 }
 
 export function openWalletDialog(view: Openable, walletOrigin: string): WalletDialog {
-  // A reload can hand back a different window when the first has gone, so the handle is replaced with it.
-  let wallet = view.open(dialogUrl(walletOrigin), WALLET_DIALOG_NAME, featuresFor(view));
+  const busy = view.busy?.() === true;
+  const wallet = view.open(dialogUrl(walletOrigin), WALLET_DIALOG_NAME);
   // A window that was already open sits behind this page until it is brought forward.
   wallet?.focus?.();
 
-  let over = false;
-  let onCancel: (() => void) | null = null;
-  // The document just opened can take the first ask as it stands.
+  let over: GivenUpBy | null = null;
+  let onCancel: ((by: GivenUpBy) => void) | null = null;
   let unasked = true;
-  let more = false;
   let shut = false;
-  let stage: ProgressStage | null = null;
-  const stageWatchers = new Set<(stage: ProgressStage | null) => void>();
   // Heard from the moment the window opens: the wallet says it once and does not wait for this page.
-  let ready = false;
+  let ready = wallet?.saidReady === true;
   let hears: ((event: MessageEvent) => void) | null = null;
   const fromTheWindow = (event: MessageEvent): void => {
     if (!wallet || event.origin !== walletOrigin) return;
@@ -163,6 +144,7 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
     hears?.(event);
   };
   if (wallet) view.addEventListener('message', fromTheWindow);
+  // Two paths reach this, an ask settling and the person giving up, and it closes once.
   const finished = (then: 'close' | 'leftToRead'): void => {
     if (shut) return;
     shut = true;
@@ -170,49 +152,23 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
     view.removeEventListener('message', fromTheWindow);
     wallet?.[then]?.();
   };
-  // Two paths reach this, an ask settling and the person giving up, and it closes once.
-  const closeNow = (): void => finished('close');
-  const giveUp = (): void => {
-    if (over) return;
-    over = true;
+  const giveUp = (by: GivenUpBy = 'person'): void => {
+    if (over !== null) return;
+    over = by;
     // Refused first, while the window is still there, then closed.
-    onCancel?.();
-    closeNow();
+    onCancel?.(by);
+    finished('close');
   };
+  const canAsk = (): boolean => wallet !== null && unasked && wallet.closed !== true;
   wallet?.whenPutAway?.(giveUp);
   return {
-    get wallet(): WalletWindow | null {
-      return wallet ?? null;
-    },
-    get stage(): ProgressStage | null {
-      return stage;
-    },
-    onStage(watch: (stage: ProgressStage | null) => void): () => void {
-      stageWatchers.add(watch);
-      return () => {
-        stageWatchers.delete(watch);
-      };
-    },
-    saw(next: ProgressStage | null): void {
-      if (next === stage) return;
-      stage = next;
-      for (const watch of stageWatchers) watch(stage);
+    wallet,
+    busy,
+    get replaced(): boolean {
+      return over === 'another-ask';
     },
     take(): WalletWindow | null {
-      if (!wallet || shut) return null;
-      if (wallet.closed === true) return null;
-      if (!unasked) {
-        // What comes back is taken: `null` is a browser refusing, and another window is one made because the person closed the first.
-        ready = false;
-        const reached = view.open(dialogUrl(walletOrigin), WALLET_DIALOG_NAME, featuresFor(view));
-        if (!reached) return null;
-        wallet = reached;
-        wallet.focus?.();
-        wallet.whenPutAway?.(giveUp);
-        // A fresh document says it is listening once it has loaded; the window's listener starts again for it.
-        view.removeEventListener('message', fromTheWindow);
-        view.addEventListener('message', fromTheWindow);
-      }
+      if (!canAsk()) return null;
       unasked = false;
       return wallet;
     },
@@ -226,43 +182,47 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
       };
     },
     notAsking(why: NotAskedWhy): boolean {
-      if (!wallet || shut || !ready || !unasked || wallet.closed === true) return false;
+      if (!ready || !canAsk()) return false;
       unasked = false;
       // Telling the window is a courtesy: one that cannot take it is closed all the same.
       try {
-        wallet.postMessage({ schema: NOT_ASKING_SCHEMA, why }, walletOrigin);
+        wallet?.postMessage({ schema: NOT_ASKING_SCHEMA, why }, walletOrigin);
       } catch {
         return false;
       }
       return true;
     },
-    moreThanOneAsk(): void {
-      more = true;
-    },
     askEnded(stays = false): void {
-      if (!more) finished(stays ? 'leftToRead' : 'close');
+      finished(stays ? 'leftToRead' : 'close');
     },
     giveUp,
-    onGiveUp(run: () => void): void {
+    onGiveUp(run: (by: GivenUpBy) => void): void {
       onCancel = run;
-      if (over) run();
+      if (over !== null) run(over);
     }
   };
 }
 
-// It blames no browser setting: a window fails to open when the page let the press pass before it opened one.
+// It blames no browser setting: the wallet fails to open only where the page has no place to show it.
 const NO_WINDOW_SAYS =
-  'your wallet window did not open, so nothing has been signed and nothing has been sent. ' +
-  'Press the button again. A window can only be opened at the moment a button is ' +
-  'pressed, so this is something this page has to get right rather than a setting for ' +
-  'you to change.';
+  'your wallet window did not open, so nothing has been signed and nothing has been sent. Press the button again.';
 
 const WINDOW_GONE_SAYS =
   'your wallet window could not be reached, so nothing has been signed and nothing has been ' +
-  'sent. Press the button again — a press is what lets this page open a fresh one.';
+  'sent. Press the button again.';
+
+/** The wallet is at work on an earlier yes, which another ask would have cut off. */
+const BUSY_SAYS =
+  'your wallet is still working on what you approved before this. Wait until that has ended, then try again.';
 
 const GAVE_UP_SAYS =
-  'you stopped waiting for your wallet. Nothing was signed, nothing was released, and ' + 'nothing has changed here.';
+  'you stopped waiting for your wallet. Nothing was signed or released, and nothing has changed here.';
+
+const replaced = (): WalletClosed =>
+  new WalletClosed(
+    { of: 'replaced' },
+    "another request took this one's place, so nothing was signed or sent for this one."
+  );
 
 /** The wallet would not take what this page sent. */
 export const UNREADABLE_SAYS =
@@ -272,25 +232,21 @@ export const UNREADABLE_SAYS =
 // Silence, with nothing heard since the ask was sent.
 const NOTHING_CAME_BACK_SAYS = 'your wallet was opened but nothing came back. Nothing has been signed.';
 
+/** What every end of waiting says after its reason: the wallet handed nothing over, so nothing was sent. */
+const stoppedWaiting = (why: string): string =>
+  `${why}, so this page stopped waiting. It handed this page nothing, so nothing has been sent. Try again.`;
+
 /** Silence after the wallet had said what it was doing: which stage it went quiet in. */
 export const WENT_QUIET_SAYS: Readonly<Record<ProgressStage, string>> = Object.freeze({
-  reading:
-    'your wallet stopped answering while it was reading the network to find your money, so this page ' +
-    'stopped waiting. It handed this page nothing, so nothing has been sent. Try again.',
-  proving:
-    'your wallet stopped answering while it was preparing the transaction, so this page stopped ' +
-    'waiting. It handed this page nothing, so nothing has been sent. Try again.'
+  reading: stoppedWaiting('your wallet stopped answering while it was reading the network to find your money'),
+  proving: stoppedWaiting('your wallet stopped answering while it was preparing the transaction')
 });
 
 /** The ask's own deadline passed before the wallet had said anything. */
-export const RAN_OUT_SAYS =
-  'this request ran out of time before your wallet answered, so this page stopped waiting. Your wallet handed ' +
-  'this page nothing, so nothing has been sent. Try again.';
+export const RAN_OUT_SAYS = stoppedWaiting('this request ran out of time before your wallet answered');
 
 /** The ask's own deadline passed while the wallet had said it was at work. */
-export const OUT_OF_TIME_SAYS =
-  'your wallet was still working when this request ran out of time, so this page stopped waiting. It handed ' +
-  'this page nothing, so nothing has been sent. Try again.';
+export const OUT_OF_TIME_SAYS = stoppedWaiting('your wallet was still working when this request ran out of time');
 
 /** The deadline this page wrote into what it sent, when it wrote one. */
 const deadlineOf = (message: unknown): number | null => {
@@ -333,9 +289,13 @@ export function askWallet<Answer = unknown>(
     if (!opened) {
       // A window that never opened and one that has gone are told apart, since what the person does next differs.
       reject(
-        dialog.wallet
-          ? new WalletClosed({ of: 'window-gone' }, WINDOW_GONE_SAYS)
-          : new WalletClosed({ of: 'no-wallet-tab' }, NO_WINDOW_SAYS)
+        dialog.busy === true
+          ? new WalletClosed({ of: 'busy' }, BUSY_SAYS)
+          : dialog.replaced === true
+            ? replaced()
+            : dialog.wallet
+              ? new WalletClosed({ of: 'window-gone' }, WINDOW_GONE_SAYS)
+              : new WalletClosed({ of: 'no-wallet-tab' }, NO_WINDOW_SAYS)
       );
       return;
     }
@@ -346,14 +306,7 @@ export function askWallet<Answer = unknown>(
     // Set once the ask is listening; until then there is nothing to stop hearing.
     let unhear = (): void => undefined;
     let timer = view.setTimeout(
-      () =>
-        stop(
-          new WalletClosed(
-            { of: 'silent' },
-            'your wallet did not answer. It may not have finished loading, or the window may have ' +
-              'been closed before it could.'
-          )
-        ),
+      () => stop(new WalletClosed({ of: 'silent' }, 'your wallet did not answer. It may not have finished loading.')),
       READY_TIMEOUT_MS
     );
     // Set when the ask is first posted, and never moved.
@@ -383,17 +336,30 @@ export function askWallet<Answer = unknown>(
       );
     };
 
+    const sendTheAsk = (): void => {
+      if (!asked) wallet.askIs?.('asked');
+      asked = true;
+      waitForTheWallet();
+      wallet.postMessage(message, walletOrigin);
+    };
+
     function stop(err?: Error, stays = false): void {
       if (done) return;
       done = true;
       view.clearTimeout(timer);
       unhear();
-      dialog.saw?.(null);
+      wallet.askIs?.(null);
       dialog.askEnded(stays);
       if (err) reject(err);
     }
 
-    dialog.onGiveUp(() => stop(new WalletClosed({ of: 'gave-up' }, GAVE_UP_SAYS)));
+    dialog.onGiveUp((by) => stop(by === 'person' ? new WalletClosed({ of: 'gave-up' }, GAVE_UP_SAYS) : replaced()));
+
+    // The wallet speaks of its work only after the person's yes, and from then on no other ask may take its place.
+    const workedOn = (): void => {
+      wallet.askIs?.('at-work');
+      waitForTheWallet();
+    };
 
     function onMessage(event: MessageEvent): void {
       if (done) return;
@@ -404,9 +370,7 @@ export function askWallet<Answer = unknown>(
       if (body === null || typeof body !== 'object') return;
 
       if (body.schema === READY_PING) {
-        asked = true;
-        waitForTheWallet();
-        wallet.postMessage(message, walletOrigin);
+        sendTheAsk();
         return;
       }
 
@@ -415,8 +379,7 @@ export function askWallet<Answer = unknown>(
         if (!asked) return;
         const known = PROGRESS_STAGES.find((stage) => stage === body.stage) ?? null;
         if (known !== null) lastStage = known;
-        waitForTheWallet();
-        dialog.saw?.(lastStage);
+        workedOn();
         hears?.(body);
         return;
       }
@@ -424,7 +387,7 @@ export function askWallet<Answer = unknown>(
       // Work handed over by an action is the wallet at work too, never the answer.
       if (body.schema === ACT_KEEP_SCHEMA || body.schema === ACT_CALL_SCHEMA) {
         if (!asked) return;
-        waitForTheWallet();
+        workedOn();
         hears?.(body);
         return;
       }
@@ -441,8 +404,7 @@ export function askWallet<Answer = unknown>(
             { of: reason },
             reason === 'expired'
               ? 'the request had expired by the time it reached your wallet. Try again.'
-              : 'you did not approve it in your wallet, so nothing was signed, nothing was ' +
-                  'released, and nothing has changed here.'
+              : 'you did not approve it in your wallet, so nothing was signed or released, and nothing has changed here.'
           )
         );
         return;
@@ -465,9 +427,7 @@ export function askWallet<Answer = unknown>(
     }
     // Said before this ask began, and it will not say so again, so the ask is sent now.
     if (dialog.heardReady?.() === true) {
-      asked = true;
-      waitForTheWallet();
-      wallet.postMessage(message, walletOrigin);
+      sendTheAsk();
     }
   });
 }

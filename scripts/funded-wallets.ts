@@ -13,12 +13,7 @@ import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import type { FeeCeiling } from 'vaults-core/midnight/fee-ceiling.js';
 import { dustViewHeight, type FeePayerView } from 'vaults-core/midnight/fee-payer-view.js';
 import { finalisedTransactionOf } from 'vaults-core/midnight/finalised-transaction.js';
-import {
-  finalisedHandleFor,
-  type SponsorWallet,
-  type SponsorWalletHeld,
-  WalletFeeSponsor
-} from 'vaults-core/midnight/sponsor.js';
+import { finalisedHandleFor, type SponsorWallet, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
 import type { SponsoredFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
 import { dustIndexerHttpOf, dustNumbers, dustProgressOf } from './dust-wallet.js';
@@ -197,61 +192,22 @@ export function sponsorWalletOver(w: LiveWalletParts, paidFee: (ref: string) => 
 }
 
 /**
- * The fee payer over a live wallet; its record is required, because which company a fee was for cannot be read back
- * off a shielded transaction, and its ceiling is the most one transaction may spend.
- *
- * @param payer The fee payer's live wallet.
- * @param paidFee How a submitted transaction's charged fee is read.
- * @param feeRecord Where each fee is recorded.
- * @param onPay Told each fee paid and the DUST left.
- * @param ceiling The most one transaction may spend.
- * @returns The fee payer.
- */
-export function feePayerOver(
-  payer: LiveWalletParts,
-  paidFee: (ref: string) => Promise<bigint | null>,
-  feeRecord: SponsoredFeeSink,
-  onPay: (info: { fee?: bigint; remaining?: bigint }) => void,
-  ceiling: FeeCeiling
-): WalletFeeSponsor {
-  return sponsorOver(sponsorWalletOver(payer, paidFee), feeRecord, onPay, ceiling);
-}
-
-/**
- * The fee payer over a held wallet, which pays with the wallet the holder hands over between two payments and asks
- * the holder to build it again when it finds it stuck or failing.
+ * The fee payer over a held wallet, which pays with the wallet the holder hands over between two payments, asks it to
+ * build that again when it finds it stuck, and tells it of every fee. One serves every payment: the holder has one wallet.
  *
  * @param holder Where the fee payer's wallet is held.
  * @param paidFee How a submitted transaction's charged fee is read.
- * @param feeRecord Where each fee is recorded.
+ * @param feeRecord Where each fee is recorded: which company one was for cannot be read back off a shielded transaction.
  * @param onPay Told each fee paid and the DUST left.
  * @param ceiling The most one transaction may spend.
  * @returns The fee payer.
  */
 export function feePayerHeldOver(
-  holder: Pick<FeePayerHolder<LiveWalletParts>, 'current' | 'settle' | 'recover' | 'save'>,
+  holder: Omit<FeePayerHolder<LiveWalletParts>, 'watchHeight'>,
   paidFee: (ref: string) => Promise<bigint | null>,
   feeRecord: SponsoredFeeSink,
   onPay: (info: { fee?: bigint; remaining?: bigint }) => void,
   ceiling: FeeCeiling
-): WalletFeeSponsor {
-  const held: SponsorWalletHeld = {
-    next: () => {
-      const handed = holder.settle();
-      return handed === null ? null : sponsorWalletOver(handed, paidFee);
-    },
-    recover: (why) => holder.recover(why),
-    save: () => holder.save()
-  };
-  return sponsorOver(sponsorWalletOver(holder.current(), paidFee), feeRecord, onPay, ceiling, held);
-}
-
-function sponsorOver(
-  wallet: SponsorWallet,
-  feeRecord: SponsoredFeeSink,
-  onPay: (info: { fee?: bigint; remaining?: bigint }) => void,
-  ceiling: FeeCeiling,
-  held?: SponsorWalletHeld
 ): WalletFeeSponsor {
   if (!feeRecord || typeof feeRecord.record !== 'function') {
     throw new Error(
@@ -260,5 +216,10 @@ function sponsorOver(
         'so nothing was built and nothing was spent.'
     );
   }
-  return new WalletFeeSponsor(wallet, ceiling, onPay, feeRecord, undefined, held);
+  const next = () => {
+    const handed = holder.settle();
+    return handed === null ? null : sponsorWalletOver(handed, paidFee);
+  };
+  const wallet = sponsorWalletOver(holder.current(), paidFee);
+  return new WalletFeeSponsor(wallet, ceiling, onPay, feeRecord, undefined, { ...holder, next });
 }

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
-import { SERVICE_PORT, VAULT_ARTEFACT_PATH } from 'vaults-core/core/service-address.js';
+import { SERVICE_PORT } from 'vaults-core/core/service-address.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,6 +16,8 @@ import {
   PAGE_SETTING,
   pageStartsFor,
   refuseWhatTheServerSaid,
+  SERVE_SETTING,
+  servedFrom,
   theWalletsBuiltPageOrigin
 } from './serve-rules.js';
 
@@ -233,10 +235,36 @@ describe("which application is served on the application's origin", () => {
     expect(text).toMatch(
       /const chosen = applicationPageFrom\(process\.env\);\s*if \('refusal' in chosen\) throw new Error\(chosen\.refusal\);/
     );
-    expect(text).toMatch(/const plan = pageStartsFor\(posture, chosen\.page\);/);
+    expect(text).toMatch(/const plan = pageStartsFor\(posture, chosen\.page, undefined, served\.from\);/);
     expect(text).not.toMatch(/process\.argv/);
     /* And the read-only command reads no choice at all: it serves the default. */
     expect(code('scripts/serve.ts')).toMatch(/const plan = pageStartsFor\(process\.env\);/);
+  });
+});
+
+describe('what the pages are served from', () => {
+  /* RED WHEN: whoever writes code is served an old build, or a word that means nothing is taken as an answer. */
+  it('is their source unless the setting says they are built', () => {
+    expect(SERVE_SETTING).toBe('PAYROLL_SERVE');
+    for (const v of [undefined, '', 'source']) expect(servedFrom({ PAYROLL_SERVE: v })).toEqual({ from: 'source' });
+    expect(servedFrom({ PAYROLL_SERVE: 'built' })).toEqual({ from: 'built' });
+    for (const v of ['1', 'BUILT', 'dist'])
+      expect(servedFrom({ PAYROLL_SERVE: v })).toEqual({ refusal: expect.stringMatching(/^PAYROLL_SERVE is /) });
+  });
+
+  /* RED WHEN: a built page is served by the development server, on another origin or port, or without its own configuration, which carries who may frame it. */
+  it('starts the same pages on the same origins, from what was built', () => {
+    const [source, built] = (['source', 'built'] as const).map((from) => {
+      const plan = pageStartsFor(devSettings(), 'web', undefined, from);
+      if (!('starts' in plan)) throw new Error(plan.refusals.join('; '));
+      return plan.starts;
+    });
+    expect(built!.map((s) => s.origin)).toEqual(source!.map((s) => s.origin));
+    const pinned = (port: string) => ['--host', 'localhost', '--port', port, '--strictPort'];
+    expect(built!.map(({ command }) => command)).toEqual([
+      ['node_modules/.bin/vite', 'preview', '--config', 'apps/web/vite.config.ts', ...pinned('5173')],
+      ['npm', 'run', 'wallet', '--', 'preview', ...pinned('5180')]
+    ]);
   });
 });
 
@@ -323,14 +351,13 @@ describe('both commands start the product the same way', () => {
 });
 
 describe('the application passes on to the service what the service answers', () => {
-  /* RED WHEN: the page's calls, or a vault's proving files, stop reaching the service in development. */
+  /* RED WHEN: the page's calls stop reaching the service in development. */
   it.each(['apps/web/vite.config.ts'])(
     '%s passes on exactly that, to the port the service listens on when none is named',
     async (config) => {
       const { default: loaded } = await import(/* @vite-ignore */ join(ROOT, config));
       expect(loaded.server?.proxy).toEqual({
-        '/api': `http://localhost:${SERVICE_PORT}`,
-        [VAULT_ARTEFACT_PATH]: `http://localhost:${SERVICE_PORT}`
+        '/api': `http://localhost:${SERVICE_PORT}`
       });
     }
   );

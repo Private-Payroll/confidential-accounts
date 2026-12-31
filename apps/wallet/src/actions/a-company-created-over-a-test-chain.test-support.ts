@@ -8,12 +8,10 @@ import { join } from 'node:path';
 import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import { createVerifierKey } from '@midnightntwrk/midnight-js-types';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import type { ActEnded, CalledOver } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { SealedKeyring } from 'midnight-identity/profile/unlock';
-import { of } from 'rxjs';
 import * as accountModule from 'vaults-contracts/account';
 import { toHex } from 'vaults-core/core/crypto.js';
 import {
@@ -41,7 +39,8 @@ import { type AccountBuilderAsk, accountBuilderDeps, answerAccountAsk } from '..
 import { accountBuilding } from '../chain/account-builder-client.js';
 import { labelReader } from '../chain/company-label-on-chain.js';
 import { owedStepOf } from '../chain/creation-chain.js';
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
+import type { OwnWalletDoors } from '../chain/own-wallet.js';
+import { ownWalletOverAFacade } from '../chain/own-wallet-over-a-facade.test-support.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { aBuilderAnswering, keptFor } from './a-company-kept-to-be-finished.test-support.js';
 import { anActingChannel, endedInto } from './a-company-reach.test-support.js';
@@ -97,7 +96,7 @@ const isACall = (action: object): boolean => 'entryPoint' in action;
 
 /** The builder this wallet runs, over the keys on disk, with circuit proofs stood in for: the chain here checks none. */
 const theWalletsBuilder = async () => {
-  const deps = await accountBuilderDeps()();
+  const deps = await accountBuilderDeps({ keysAt: 'http://wallet.test/keys' })();
   const NEVER_ASKED: L.ProvingProvider = {
     check: async () => {
       throw new Error('asked to check a circuit');
@@ -276,45 +275,37 @@ export async function aCompanyToFinish(minutesAheadOfThisDevice = 0) {
     if (refused) throw await refusedAtTheDoor(1010, 'Custom error: 170');
     if (taken !== 'lands') throw new Error('the connection to the node dropped');
   };
-  const ownWallet = (): OwnWalletDoors => ({
-    ledger: async () => ({
-      Transaction: {
-        deserialize: (_s: 'signature', _p: 'proof', binding: 'pre-binding' | 'binding', raw: Uint8Array) =>
-          binding === 'binding' ? finishedFrom(raw) : readOnce(raw)
-      }
-    }),
-    signSegment: () => () => {
-      throw new Error('a fee in DUST is signed by nothing here');
-    },
-    pace: { lookEveryMs: 5, noAnswerAfterMs: 60 },
-    chain: {
-      status: async (name) =>
-        chain.landed.has(name) ? { found: true, status: 'SUCCESS', segments: [] } : { found: false },
-      newestBlockTime: async () => chain.time()
-    },
-    facade: async () =>
-      facadeOf({
-        dust: {
-          state: {
-            subscribe: (w: { next: (s: unknown) => void }) => {
-              w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => undefined };
-            }
-          }
-        },
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        adoptTransaction: (raw: Uint8Array) => finishedFrom(raw),
-        estimateTransactionFee: async (tx: Finished) => dustSpentOn(tx),
-        balanceFinalizedTransaction: async (tx: Finished) => ({
-          originalTransaction: tx,
-          balancingTransaction: theFeeFor(tx)
-        }),
-        signRecipe: async (r: never) => r,
-        finalizeRecipe: async (r: never) => r,
-        submitTransaction: submit,
-        revert: async () => undefined
-      })
-  });
+  const ownWallet = (): OwnWalletDoors =>
+    ownWalletOverAFacade({
+      ledger: async () => ({
+        Transaction: {
+          deserialize: (_s: 'signature', _p: 'proof', binding: 'pre-binding' | 'binding', raw: Uint8Array) =>
+            binding === 'binding' ? finishedFrom(raw) : readOnce(raw)
+        }
+      }),
+      signSegment: () => () => {
+        throw new Error('a fee in DUST is signed by nothing here');
+      },
+      pace: { lookEveryMs: 5, noAnswerAfterMs: 60 },
+      chain: {
+        status: async (name) =>
+          chain.landed.has(name) ? { found: true, status: 'SUCCESS', segments: [] } : { found: false },
+        newestBlock: async () => ({ height: 1, time: chain.time() })
+      },
+      facade: async () =>
+        facadeOf({
+          adoptTransaction: (raw: Uint8Array) => finishedFrom(raw),
+          estimateTransactionFee: async (tx: Finished) => dustSpentOn(tx),
+          balanceFinalizedTransaction: async (tx: Finished) => ({
+            originalTransaction: tx,
+            balancingTransaction: theFeeFor(tx)
+          }),
+          signRecipe: async (r: never) => r,
+          finalizeRecipe: async (r: never) => r,
+          submitTransaction: submit,
+          revert: async () => undefined
+        })
+    });
 
   const answered = (status: number, body: unknown): CalledOver => ({ of: 'answered', status, body });
   const recorded = (made: { deploy: string; inserts: readonly string[] }): CalledOver => {

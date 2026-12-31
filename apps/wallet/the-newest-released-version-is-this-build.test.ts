@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as L from '@midnightntwrk/ledger-v9';
@@ -134,7 +143,7 @@ describe.skipIf(!KEYS_HERE)(
 
     it('SERVES A PARAMETER FOR EVERY SIZE THE CIRCUITS OF THIS BUILD NEED, THE SMALLEST CIRCUIT INCLUDED', async () => {
       const at = (c: keyof typeof CONTRACT_TABLE) => join(ROOT, CONTRACT_TABLE[c].compiled);
-      const listed = everyCompiledCircuit({ compiled: at('vault'), account: at('account'), params: KEYS_DIR });
+      const listed = everyCompiledCircuit({ compiled: at('vault'), account: at('account') });
       const { needs, unread } = await parametersNeeded(
         everyOtherCircuit({ listed, repoRoot: ROOT, keysDir: KEYS_DIR })
       );
@@ -144,9 +153,8 @@ describe.skipIf(!KEYS_HERE)(
       const { sizes } = sizesToVendor({ needs: [...needs.keys()], asked: null });
       /* RED WHEN: the sizes vendored leave out the smallest a compiled circuit needs. */
       expect(sizes[0]).toBe(smallest);
-      const pins = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8')).artefacts;
       /* RED WHEN: the wallet serves no parameter for a size a circuit it may prove needs. */
-      expect(sizes.filter((k) => pins[`bls_midnight_2p${k}`] === undefined)).toEqual([]);
+      expect(sizes.filter((k) => !existsSync(join(KEYS_DIR, `bls_midnight_2p${k}`)))).toEqual([]);
       // A size is found only by laying its circuit out, and every circuit is read: 89 s alone, 135 s beside two proofs on
       // two processors.
     }, 600_000);
@@ -155,22 +163,26 @@ describe.skipIf(!KEYS_HERE)(
       /* RED WHEN: the wallet serves keys this build did not compile (the VENDOR-KEYS door copies them). */
       expect(walletKeysProblems()).toEqual([]);
       const dir = mkdtempSync(join(tmpdir(), 'wallet-keys-'));
-      const { artefacts, ...rest } = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8'));
-      const stale = { bytes: 1, sha256: sha(Buffer.from('a key an earlier compile made')) };
-      const pins = {
-        ...Object.fromEntries(Object.entries(artefacts).filter(([served]) => served !== 'account/propose.prover'))
+      const put = (file: string, bytes: string) => {
+        mkdirSync(dirname(join(dir, file)), { recursive: true });
+        writeFileSync(join(dir, file), bytes);
       };
-      writeFileSync(
-        join(dir, 'manifest.json'),
-        JSON.stringify({ ...rest, artefacts: { ...pins, 'vault/setConverter.verifier': stale } })
+      /* The same size as the right one, so only its bytes tell them apart. */
+      put(
+        'vault/keys/setConverter.verifier',
+        'x'.repeat(statSync(join(KEYS_DIR, 'vault/keys/setConverter.verifier')).size)
       );
+      put('vault/compiler/contract-manifest.json', '{}');
       const problems = walletKeysProblems(dir);
-      /* RED WHEN: a served key an earlier compile made passes the gate. */
+      /* RED WHEN: a served key, or a manifest, an earlier compile made passes the gate. */
       expect(problems).toContain(
-        `${join(dir, 'vault/setConverter.verifier')} is stale: it is not the file this build's compile certifies`
+        `${join(dir, 'vault/keys/setConverter.verifier')} is stale: it is not the file this build's compile certifies`
+      );
+      expect(problems).toContain(
+        `${join(dir, 'vault/compiler/contract-manifest.json')} is stale: it is not the manifest this build's compile wrote`
       );
       /* RED WHEN: a key the wallet serves and was never copied passes the gate. */
-      expect(problems).toContain(`${join(dir, 'account/propose.prover')} is not vendored`);
+      expect(problems).toContain(`${join(dir, 'account/keys/propose.prover')} is not vendored`);
       rmSync(dir, { recursive: true });
     });
   }

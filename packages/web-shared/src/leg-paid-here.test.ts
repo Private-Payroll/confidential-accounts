@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { recordsServing } from './a-company-after-a-key-change.test-support.js';
 import { messageOf } from './company-view.test-support.js';
-import type { LegDoors, LegHere, LegPaid, LegStepSent } from './leg-paid-here.js';
+import type { LegHere, LegPaid, LegStepSent } from './leg-paid-here.js';
 import type * as vaultNotesHereModule from './vault-notes-here.js';
 import { inFlightInMemory, legDoorsServing } from './vault-operation.test-support.js';
 import type * as vaultPayPrivatelyAndMergeModule from './vault-pay-privately-and-merge.js';
@@ -192,7 +192,6 @@ vi.mock('vaults-core/midnight/payment-plan.js', async (real) => {
 });
 const { payAnApprovedLeg, LegNotPayable, LegStopped } = await import('./leg-paid-here.js');
 type Leg = LegHere;
-type Doors = LegDoors;
 type Paid = LegPaid;
 type StepSent = LegStepSent;
 
@@ -676,6 +675,27 @@ describe('A LEG THAT STOPS PART WAY, AND PAID AGAIN', () => {
     expect(again).toMatchObject({ paid: [2], alreadyPaid: [0, 1] });
   });
 
+  it('A PRESS THAT SENDS NOTHING ON A LEG PARTLY PAID EARLIER SAYS WHO WAS PAID, WHY EVER IT STOPS', async () => {
+    const five = (form: 'shielded' | 'unshielded') => [0, 1, 2, 3, 4].map((i) => aPayment(i, 30, form));
+    const paidEarlier = { paid: [], sentNotNamed: [], alreadyPaid: [0, 1], steps: [], payees: 5 };
+    paidOnTheAccount.add(0).add(1);
+    order = anOrder(five('shielded'));
+    /* RED WHEN: another payment took the vault's coins, and a run that paid two people is told as one that paid nobody. */
+    const short = await payAnApprovedLeg(await aVault([{ nonce: 'a1'.repeat(32), value: 10n }]), leg).catch((e) => e);
+    expect(short).toBeInstanceOf(LegStopped);
+    expect(short).toMatchObject({ done: paidEarlier, cause: expect.any(LegNotPayable) });
+    /* RED WHEN: a key is missing at the second press, and those paid at the first are not told of. */
+    for (const form of ['shielded', 'unshielded'] as const) {
+      order = anOrder(five(form), form);
+      stopsAt = 2;
+      const vault = await aVault(form === 'shielded' ? [{ nonce: 'a1'.repeat(32), value: 200n }] : []);
+      const stopped = await payAnApprovedLeg(vault, leg).catch((e) => e);
+      expect(stopped, form).toBeInstanceOf(LegStopped);
+      expect(stopped, form).toMatchObject({ done: paidEarlier });
+      expect(String(stopped), form).toMatch(/0 of the leg's 5 payment\(s\) were sent and 2 were already paid/u);
+    }
+  });
+
   it('A PUBLIC LEG STOPPED AFTER ITS FIRST PERSON SAYS WHO WAS PAID; PAID AGAIN, NOBODY THE ACCOUNT RECORDS PAID IS PAID AGAIN', async () => {
     order = anOrder([aPayment(0, 30, 'unshielded'), aPayment(1, 40, 'unshielded')], 'unshielded');
     stopsAt = 1;
@@ -701,35 +721,17 @@ describe('A LEG THAT STOPS PART WAY, AND PAID AGAIN', () => {
   });
 });
 
-describe('A MERGE THIS DEVICE CANNOT PROVE', () => {
-  it('A PLAN WITH A MERGE IS REFUSED BEFORE THE RUN IS CHARGED WHEN THIS DEVICE CANNOT PROVE A MERGE, AND PAID AS PLANNED WHEN IT CAN', async () => {
+describe('A PLAN WITH A MERGE', () => {
+  it('charges the run, merges the notes, then pays from the merged one', async () => {
     charging = 'charged';
     order = anOrder([aPayment(0, 250)]);
-    const notes = [
+    const vault = await aVault([
       { nonce: 'a1'.repeat(32), value: 120n },
       { nonce: 'a2'.repeat(32), value: 100n },
       { nonce: 'a3'.repeat(32), value: 90n }
-    ];
-    const cannot = { ...(await aVault(notes)), mergesProvedHere: async () => false } as Doors;
-    /* RED WHEN: a run whose plan needs a merge this wallet cannot prove is charged first, and then stops at the merge. */
-    await expect(payAnApprovedLeg(cannot, leg)).rejects.toThrow(LegNotPayable);
-    await expect(payAnApprovedLeg(cannot, leg)).rejects.toThrow(
-      /does not\s+yet hold the key a merge is proved with, so the run was not charged/u
-    );
-    expect(charges).toEqual([]);
-    expect(calls).toEqual([]);
-    const can = { ...(await aVault(notes)), mergesProvedHere: async () => true } as Doors;
-    await payAnApprovedLeg(can, leg);
+    ]);
+    /* RED WHEN: a merge is sent before the run is charged, or the payment before its merge. */
+    await payAnApprovedLeg(vault, leg);
     expect(calls).toEqual(['charge charged', 'merge a1:120+a2:100+a3:90', 'pay 0 250 from e7:310']);
-  });
-
-  it('A PLAN WITH NO MERGE IS PAID WHETHER OR NOT THIS DEVICE CAN PROVE A MERGE', async () => {
-    order = anOrder([aPayment(0, 30)]);
-    const doors = {
-      ...(await aVault([{ nonce: 'a1'.repeat(32), value: 100n }])),
-      mergesProvedHere: async () => false
-    } as Doors;
-    /* RED WHEN: a leg that needs no merge is refused because this wallet cannot prove one. */
-    expect(await payAnApprovedLeg(doors, leg)).toMatchObject({ paid: [0] });
   });
 });

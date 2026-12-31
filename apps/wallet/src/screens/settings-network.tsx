@@ -2,12 +2,12 @@
 import type { ReactNode } from 'react';
 import { Card, CardContent, Section } from 'vaults-ui';
 
-import { NODE_RPC_URL } from '../chain/facade.js';
 import { loadTermsSeen } from '../chain/terms.js';
 import { day } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
-import { INDEXER_HOST, NETWORK, ORIGIN, RP_ID } from '../config.js';
+import { INDEXER_HOST, NETWORK, NODE_RPC_URL } from '../config.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { ORIGIN, RP_ID } from '../page-origin.js';
 
 /** Read-only: a changeable network or indexer would put money or addresses at risk. */
 export function NetworkAndHosts(): ReactNode {

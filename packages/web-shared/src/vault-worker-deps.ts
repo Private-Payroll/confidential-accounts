@@ -1,10 +1,10 @@
 /**
- * What the vault worker builds with, loaded once on the first ask that needs it; every proving file it reads is
- * checked against this build before it is used.
+ * What the company page's own vault worker works with, loaded once on the first ask that needs it. It reads and checks
+ * by its build's own digests, holding no key: every call is built and proved in the person's wallet, with the wallet's.
  */
-import { sha256 } from '@noble/hashes/sha2.js';
 import type * as AccountModule from 'vaults-contracts/account';
 import type * as VaultModule from 'vaults-contracts/vault';
+import { NothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
 import type { ContractHistory } from 'vaults-core/midnight/contract-history.js';
 import type { indexerTransactionsByIdentifier } from 'vaults-core/midnight/note-index.js';
@@ -12,29 +12,9 @@ import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
 
 import { once } from './company-view-doors.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
-import { type IDBFactoryLike, IndexedDbArtefactCache } from './key-material.js';
-import { toldOfEachCall, toldThePage } from './proving-told-to-the-page.js';
-import { checkedAccountKeys, thisBuildsSources } from './this-builds-proving-material.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { VaultChainSource } from './vault-on-chain-here.js';
-import { proofProviderOnWorkers, provedTransaction } from './vault-proof-workers.js';
-import { byCircuitName, runtimeVersionOf, zkConfigOver } from './zk-config.js';
-
-/** A contract's verifying keys, each checked against this build's own digest for it before it is used. */
-export interface CheckedVerifierKeys {
-  getVerifierKey(c: string): Promise<Uint8Array>;
-  getVerifierKeys(cs: readonly string[]): Promise<[string, Uint8Array][]>;
-}
-
-/** What the loader reads from the thread it runs on: its store, its fetch, its console, and the page, if any, it tells. */
-export interface LoaderScope {
-  readonly indexedDB: IDBFactoryLike;
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-  readonly console?: { warn?(why: string): void };
-  postMessage?(m: unknown): void;
-  readonly Worker?: unknown;
-  readonly navigator?: { readonly hardwareConcurrency?: unknown };
-}
+import { runtimeVersionOf } from './zk-config.js';
 
 /** What this worker builds with: the vault's builder, with the account's circuits and compiled ledger reader beside it. */
 export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger'> & {
@@ -47,8 +27,6 @@ export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger'> & {
      * absent, every read that holds an account against it refuses.
      */
     accountExpectedVk?: Readonly<Record<string, string>>;
-    /** Every vault circuit's verifying key, checked the same way against the compiled vault's own digests. */
-    vaultKeys: CheckedVerifierKeys;
     /** Where a vault is read from, at the indexer the wallet names; absent, the indexer itself. A test hands its own. */
     chainSourceAt?: (indexer: { indexerUri: string; indexerWsUri: string }) => VaultChainSource;
     /** Where an account's history is read from, at the indexer the wallet names; absent, the indexer itself. A test hands its own. */
@@ -67,58 +45,38 @@ const modulesBuiltWith = () =>
     import('@midnight-ntwrk/compact-runtime'),
     import('@midnightntwrk/midnight-js-contracts'),
     import('vaults-contracts/vault'),
-    import('vaults-core/midnight/wasm-proving.js'),
     import('vaults-contracts/account'),
     import('vaults-contracts/account/compiled'),
     import('vaults-contracts/vault/compiled'),
     import('vaults-contracts/vault/contract-manifest.json'),
     import('vaults-contracts/account/contract-manifest.json'),
-    import('vaults-wallet/keys/manifest.json'),
     import('@midnightntwrk/midnight-js-types'),
     import('vaults-core/midnight/providers.js'),
-    import('vaults-core/midnight/contract-modules.js')
+    import('vaults-core/midnight/contract-modules.js'),
+    import('./verifier-keys-in-hand.js')
   ]);
 
 /** Everything heavy, loaded the first time it is needed and kept. */
-export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
+export const loadDeps = (): (() => Promise<WorkerDeps>) =>
   once(async (): Promise<WorkerDeps> => {
     const [
       ledger,
       runtime,
       contracts,
       vault,
-      proving,
       account,
       { compiledAccount },
       { compiledVault, compiledVaultWith },
       vaultManifest,
       accountManifest,
-      networkKeys,
       types,
       providers,
-      modules
+      modules,
+      { VerifierKeysInHand }
     ] = await modulesBuiltWith();
-    const options = {
-      /* A store that will not keep a file costs a download; it is said in this thread's console. */
-      cache: new IndexedDbArtefactCache(scope.indexedDB, undefined, (why: string) => scope.console?.warn?.(why)),
-      fetchImpl: scope.fetch.bind(scope)
-    };
-    const vaultCompiled = vaultManifest.default;
-    const accountCompiled = accountManifest.default;
-    const built = thisBuildsSources(options, {
-      vault: { expectedVk: vault.expectedVk, manifest: vaultCompiled },
-      account: { expectedVk: account.expectedVk, manifest: accountCompiled },
-      network: networkKeys.default
-    });
-    /* Every fetch of proving material is told to the page, where there is one, so a long download is not taken for a worker gone quiet. */
-    const page = { postMessage: (m: unknown) => scope.postMessage?.(m) };
-    const busy = () => toldThePage(page, { kind: 'vault-worker-busy' });
-    const source = toldOfEachCall(built.source, busy);
-    const vaultFolder = toldOfEachCall(built.vault, busy);
-    /* Each proof on a thread of its own where this thread can start one (`vault-proof-workers.ts`); on this thread where it cannot. */
-    const prover = await proofProviderOnWorkers(source, scope, () => proving.wasmProofProvider(source));
-    const zkConfig = zkConfigOver(source, byCircuitName, runtimeVersionOf(vaultCompiled, 'the vault'));
-    const accountRuntime = runtimeVersionOf(accountCompiled, 'the company account');
+    /* A builder needs a source of keys to name its contract runtime. This one holds none, so no call is finished here. */
+    const noKeys = (manifest: unknown, whose: string) =>
+      new VerifierKeysInHand(new Map(), runtimeVersionOf(manifest, whose));
     return {
       ledger,
       vault,
@@ -138,19 +96,23 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
         accountModuleFor: modules.accountModuleFor
       }),
       compiled: compiledVault,
-      /* A payment out is the one transaction built here that spends a note, and it hands in the one it chose. */
+      /* A payment out is the one transaction that spends a note, and it hands in the one it chose. */
       compiledWith: compiledVaultWith,
-      zkConfig,
+      zkConfig: noKeys(vaultManifest.default, 'the vault'),
       /* The company account with its own witnesses: each call is handed its record as a value, never a store. */
       accountCompiled: compiledAccount,
-      accountZkConfig: zkConfigOver(source, byCircuitName, accountRuntime),
+      accountZkConfig: noKeys(accountManifest.default, 'the company account'),
       accountPure: account.pureCircuits,
       accountExpectedVk: account.expectedVk,
-      vaultKeys: checkedAccountKeys((c) => vaultFolder.artefact('verifier', c), vault.expectedVk, sha256, 'the vault'),
       accountLedger: account.ledger,
       /* The vault's two details circuits, paired once: what a payee's leaf is made with when a run is rebuilt here. */
       vaultDetails: detailsOfKind(vault.pureCircuits),
       startPure: { vault: vault.pureCircuits, account: account.pureCircuits },
-      prove: async (unproven: unknown) => provedTransaction(prover, unproven)
+      prove: () =>
+        Promise.reject(
+          new NothingWasSent(
+            "This page proves nothing, so nothing was sent. The person's own wallet makes every proof."
+          )
+        )
     };
   });

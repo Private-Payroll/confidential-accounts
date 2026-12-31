@@ -37,7 +37,7 @@ import { deviceSignerFrom } from 'vaults-web-shared/vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { vaultsReadInTheView, type VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.js';
 
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
+import type { OwnWalletDoors } from '../chain/own-wallet.js';
 import { companyAnchorsOnChain, holdersOn, ownChainReadsOf, rolesOn } from '../chain/view-doors.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
 import { ownCopyOpenerFor, ownPayKeyOpenerFor } from '../keyring/own-copy-opener.js';

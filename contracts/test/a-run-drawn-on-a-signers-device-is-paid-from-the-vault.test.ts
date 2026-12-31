@@ -340,6 +340,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       async () => {
         const { vault } = await aFundedVault();
         const doors = {
+          provingKeysMissing: async () => [],
           ...pacing,
           handOver,
           service,
@@ -513,6 +514,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     });
     /** A second device of the signer: its own worker, its own reads, its own store for a charge on its way, and the routes. */
     const aSecondDevice = () => ({
+      provingKeysMissing: async () => [],
       ...pacing,
       handOver,
       service,

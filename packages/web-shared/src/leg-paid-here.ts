@@ -33,9 +33,8 @@ import { poolOf } from './vault-record-opened.js';
 export interface LegDoors extends PayoutDoors {
   /** Where this device keeps a charge it sent until the chain shows it; a run from a policy vault is not paid without it. */
   readonly chargesInFlight?: ChargeDoors['chargesInFlight'];
-  /** Whether this device can prove a merge of the vault's notes: when not, a plan with one is refused before the run is
-   * charged. Absent, a merge is proved as any step is. */
-  readonly mergesProvedHere?: () => Promise<boolean>;
+  /** The proving keys not served now, looked at before the run is charged (`chargeTheRunHere`). */
+  readonly provingKeysMissing: ChargeDoors['provingKeysMissing'];
 }
 
 /** The approved leg, as this device opens it from the company's records: a leg, or one retry raised on it. */
@@ -86,8 +85,8 @@ export class LegNotPayable extends Error {
   }
 }
 
-/** The leg stopped after some of its steps were sent: `done` is what was sent, `cause` the stop. Paying it again pays only
- * the people still owed. */
+/** The leg stopped after some of it was sent, by this press or an earlier one: `done` says what, `cause` the stop. Paying it
+ * again pays only the people still owed. */
 export class LegStopped extends Error {
   constructor(
     readonly done: LegPaid & { readonly payees: number },
@@ -103,11 +102,6 @@ export class LegStopped extends Error {
     this.name = 'LegStopped';
   }
 }
-
-/** Why a plan with a merge step is not started here: this wallet cannot yet prove the merge. */
-const A_MERGE_IS_NOT_PROVED_HERE =
-  "This leg's plan merges some of the vault's notes into one before it pays, and this wallet does not " +
-  'yet hold the key a merge is proved with, so the run was not charged. Update the wallet and pay the run again.';
 
 /** How many times a leg is planned again after the vault's notes moved under one of its steps, before it stops. */
 const PLANS_AT_MOST = 3;
@@ -146,14 +140,15 @@ async function sendStep(
   }
 }
 
-/** Pays an approved leg, or a retry on it: each step in the plan's order, everyone the account records paid skipped, and
- * the run charged once, after the leg is known payable and before its first step. A stop after a send is a `LegStopped`. */
+/** Pays an approved leg, or a retry on it, in the plan's order: everyone the account records paid skipped, the run charged
+ * once, just before its first step. Once anything was sent, now or earlier, a stop is a `LegStopped`. */
 export async function payAnApprovedLeg(doors: LegDoors, leg: LegHere): Promise<LegPaid> {
   const done: LegProgress = { steps: [], paid: [], sentNotNamed: [], alreadyPaid: null, payees: 0 };
   try {
     return await legPaidStepByStep(doors, leg, done);
   } catch (e) {
-    if (done.steps.length === 0 || e instanceof LegStopped) throw e;
+    const nobodyYet = done.steps.length === 0 && (done.alreadyPaid ?? []).length === 0;
+    if (nobodyYet || e instanceof LegStopped) throw e;
     throw new LegStopped(
       {
         paid: [...done.paid],
@@ -361,13 +356,6 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
       continue;
     }
     if (plan.steps.some((st) => st.kind === 'batch')) throw new LegNotPayable(A_BATCH_IS_NOT_PAID_YET);
-    if (
-      plan.steps.some((st) => st.kind === 'merge') &&
-      doors.mergesProvedHere !== undefined &&
-      !(await doors.mergesProvedHere())
-    ) {
-      throw new LegNotPayable(A_MERGE_IS_NOT_PROVED_HERE);
-    }
     /* ---- the leg is payable as planned: the run charged to its period before the plan's first step is sent ---- */
     await chargedFirst(toPay);
     const held = new Map(pool.notes.map((n) => [n.nonce, wireOf(n)]));

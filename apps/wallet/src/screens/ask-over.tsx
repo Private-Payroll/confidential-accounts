@@ -50,10 +50,10 @@ const sentHere = ({ ended, heldByAService }: Pick<EndedHere, 'ended' | 'heldByAS
   ended.unconfirmed - (heldByAService ?? 0);
 
 /** The stopped window's title, from the runner's own count of the transactions that had left the wallet by then. */
-const titleOf = ({ ended, heldByAService }: EndedHere): string => {
+const titleOf = ({ ended, heldByAService, notTaken }: EndedHere): string => {
   if (ended.why !== 'check-failed') return `act.why.${ended.why ?? 'step-failed'}`;
   if (sentHere({ ended, heldByAService }) > 0) return 'act.over.refused-maybe-sent';
-  return 'act.why.check-failed';
+  return notTaken === true ? 'act.over.not-taken' : 'act.why.check-failed';
 };
 
 /** What the wallet says once an action has ended, done or stopped: its steps as they were left, and why it stopped. */

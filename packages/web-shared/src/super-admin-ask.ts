@@ -9,7 +9,6 @@ import { readsAreStale, STALE } from './company-reads-stale.js';
 import { currentUser, isSignedIn, savedKeysForTheWallet } from './keyring.js';
 import type { SuperAdminDoors } from './super-admin-change.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
-import { showWaitingFor } from './wallet-asks.js';
 import {
   askWalletToSignSuperAdminUpdates,
   askWalletToSignTheChange,
@@ -27,7 +26,7 @@ export interface SuperAdminCompany {
   readonly account: AccountAddress;
 }
 
-/** Opens the wallet for one ask, shows the page waiting on it, and closes it when the ask fails. */
+/** Opens the wallet for one ask, and closes it when the ask fails. */
 async function inTheWallet<T>(
   walletOrigin: string,
   view: Openable,
@@ -35,14 +34,11 @@ async function inTheWallet<T>(
 ): Promise<T> {
   if (!isSignedIn()) throw new Error('not signed in');
   const dialog = openWalletDialog(view, walletOrigin);
-  const done = showWaitingFor(dialog);
   try {
     return await ask(dialog);
   } catch (e) {
     dialog.giveUp();
     throw e;
-  } finally {
-    done();
   }
 }
 

@@ -3,8 +3,7 @@ import { bare } from 'vaults-core/midnight/account-deploy.js';
 import { PUBLIC_DEPOSIT_ENTRY, readPublicDepositCall } from 'vaults-core/midnight/public-deposit-call.js';
 
 import { BalanceRefused } from './balance-refused.js';
-import { carriedBy } from './carried.js';
-import type { TakenByTheDeposit, UnboundTransactionLike } from './deposit-paid-here.js';
+import type { TakenByTheDeposit, UnboundTransactionLike } from './deposit-read.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
 
 export const carriesDustActions = (tx: Pick<UnboundTransactionLike, 'intents'>): boolean => {
@@ -73,62 +72,5 @@ export function readThePublicDeposit(tx: UnboundTransactionLike, vault: string):
 }
 
 /** A value as a transaction whose parts are read where they are there, or null where it is not an object. */
-const asTransaction = (value: unknown): Partial<UnboundTransactionLike> | null =>
+export const asTransaction = (value: unknown): Partial<UnboundTransactionLike> | null =>
   typeof value === 'object' && value !== null ? value : null;
-
-/**
- * Why what a public deposit's balancing added is not what was approved, or null when it is: it spends exactly the
- * approved amount of the approved token, net of change, from one coin, and every public coin made comes back to `own`.
- */
-export function whyThePublicBalancingIsNotWhatWasApproved(
-  recipe: unknown,
-  approved: TakenByTheDeposit,
-  own: string
-): string | null {
-  const base = asTransaction(carriedBy(fieldOf(recipe, 'baseTransaction')));
-  if (base === null) return 'this wallet could not read what it was about to add';
-  const balancing = fieldOf(recipe, 'balancingTransaction');
-  if (balancing !== undefined && balancing !== null) {
-    return 'this wallet was about to add more to it than this deposit';
-  }
-  if (
-    carriesDustActions(base) ||
-    (base.guaranteedOffer ?? null) !== null ||
-    (base.fallibleOffer !== undefined && base.fallibleOffer !== null && base.fallibleOffer.size > 0)
-  ) {
-    return 'this wallet was about to add more to it than this deposit';
-  }
-  const net = new Map<string, bigint>();
-  let spent = 0;
-  for (const intent of base.intents?.values() ?? []) {
-    for (const offer of [intent.guaranteedUnshieldedOffer, intent.fallibleUnshieldedOffer]) {
-      if (offer === undefined || offer === null) continue;
-      for (const input of offer.inputs ?? []) {
-        const value = fieldOf(input, 'value');
-        if (typeof value !== 'bigint') return 'this wallet could not read what it was about to add';
-        const type = bare(String(fieldOf(input, 'type')));
-        spent += 1;
-        net.set(type, (net.get(type) ?? 0n) + value);
-      }
-      for (const output of offer.outputs ?? []) {
-        const value = fieldOf(output, 'value');
-        if (typeof value !== 'bigint') return 'this wallet could not read what it was about to add';
-        if (bare(String(fieldOf(output, 'owner'))) !== bare(own))
-          return 'this wallet was about to pay public money to someone other than itself';
-        const type = bare(String(fieldOf(output, 'type')));
-        net.set(type, (net.get(type) ?? 0n) - value);
-      }
-    }
-  }
-  for (const [token, value] of net) {
-    if (value === 0n) continue;
-    if (token !== bare(approved.token) || value !== approved.amount) {
-      return 'this wallet was about to spend a different public amount from the one you approved';
-    }
-  }
-  if (net.get(bare(approved.token)) !== approved.amount) {
-    return 'this wallet was about to spend a different public amount from the one you approved';
-  }
-  /* The deposit is laid out for one public coin, and the chain refuses one that spends two. */
-  return spent > 1 ? 'more-than-one-coin' : null;
-}

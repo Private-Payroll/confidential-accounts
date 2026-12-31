@@ -1,6 +1,4 @@
 /** Brings a test wallet or a fee payer's wallet up: built, started, its NIGHT making DUST, and read up to the chain. */
-import { rmSync } from 'node:fs';
-
 import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
@@ -14,10 +12,11 @@ import {
   type AtTipOutcome,
   buildWalletWithDust,
   describeDustView,
-  dustCachePath,
   dustIndexerHttpOf,
   facadeAtLedger9,
+  type PayerDust,
   registrationSidesSynced,
+  setSavedDustAside,
   waitForDustAtTip,
   type WalletWithDust
 } from './dust-wallet.js';
@@ -36,6 +35,8 @@ const isSettings = (cfg: unknown): cfg is WalletSettings => typeof cfg === 'obje
 export interface LiveWallet {
   /** The testkit's wallet provider, once started. A getter, because a retry without the saved state replaces it. */
   readonly wallet: MidnightWalletProvider;
+  /** What its DUST wallet says of a spend found late and of fees given before this start. A getter, as the wallet is. */
+  readonly payerDust: PayerDust;
   /** The most recent state from the subscription. Null until the first arrives. */
   state(): WalletState | null;
   /** DUST available now. A method, not a field: dust accrues over time. */
@@ -251,6 +252,7 @@ export async function bringUpWallet(
   const NIGHT = unshieldedToken().raw;
 
   let wallet: MidnightWalletProvider | null = null;
+  let payerDust: PayerDust | null = null;
   let latest: WalletState | null = null;
   let sub: { unsubscribe(): void } | null = null;
   let waited: number;
@@ -260,6 +262,10 @@ export async function bringUpWallet(
     get wallet() {
       if (wallet === null) throw new Error('the wallet was asked for before it was built');
       return wallet;
+    },
+    get payerDust() {
+      if (payerDust === null) throw new Error('the wallet was asked for before it was built');
+      return payerDust;
     },
     state: () => latest,
     dust: () => {
@@ -298,6 +304,7 @@ export async function bringUpWallet(
         ? await buildWalletWithDust(loggerWithoutSecret(logger, seed), cfg, seed, network, root, { note })
         : await walletWithOurDust(logger, cfg, seed, network, root, note);
     const { forkV9 } = built;
+    payerDust = built.payerDust;
     const usedCache = built.installed.how === 'restored';
     const mine = built.wallet;
     wallet = mine;
@@ -338,19 +345,15 @@ export async function bringUpWallet(
 
     if (usedCache) {
       note(
-        '  the restored wallet did not reach a DUST balance in time — discarding the cache and syncing from scratch'
+        '  the restored wallet did not reach a DUST balance in time — setting the cache aside and syncing from scratch'
       );
-      try {
-        rmSync(dustCachePath(root, network, seed), { force: true });
-      } catch {
-        /* it may already be gone */
-      }
       live.stop();
       try {
         await mine.stop();
       } catch {
         /* nothing useful to do */
       }
+      note(`  ${setSavedDustAside(root, network, seed)}`);
       continue;
     }
 

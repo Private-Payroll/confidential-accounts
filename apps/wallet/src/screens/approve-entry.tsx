@@ -17,6 +17,7 @@ import { AnswerHolders, type HoldersReader } from './answer-holders.js';
 import { ApproveWindow } from './approve-window.js';
 import { ActOver, AskOver } from './ask-over.js';
 import type { LabelReader } from './company-on-chain.js';
+import { useFreshWhenAsked } from './fresh-when-asked.js';
 import { thisWindow } from './this-window.js';
 
 /**
@@ -51,18 +52,20 @@ export interface ApproveEntryProps {
   /** How a holders ask reads the account. Injected so a test can answer it. */
   readonly readHolders?: HoldersReader;
   readonly readLabel?: LabelReader;
+  /** Loads this page again. Injected so a test can watch it. */
+  readonly loadAgain?: () => void;
 }
 
-export function ApproveEntry({
-  phase,
-  entry,
-  view,
-  now = Date.now,
-  embedder = EMBEDDER,
-  readHolders,
-  readLabel
-}: ApproveEntryProps): ReactNode {
-  const { createAccount, busy, error } = useSession();
+const reloadThisPage = (): void => {
+  window.location.reload();
+};
+
+/** Listens for the page's ask while the window is open: what has come of it, and the way to answer. */
+function useChannel(
+  view: ChannelWindow | undefined,
+  now: () => number,
+  embedder: string | null
+): [ChannelState, Channel | null] {
   const [channelState, setChannelState] = useState<ChannelState>({ of: 'waiting' });
   const [channel, setChannel] = useState<Channel | null>(null);
 
@@ -81,21 +84,42 @@ export function ApproveEntry({
     mine = opened;
     return () => opened.stop();
   }, [view, now, embedder]);
+  return [channelState, channel];
+}
 
-  /* The origin, which is a fact, and not the name, which is a claim. */
-  const askedBy = channelState.of === 'request' ? channelState.request.requester.origin : null;
-
-  /* An action's outcome is shown only until a different request comes in. */
-  const asked = channelState.of === 'request' ? channelState.request.nonce : null;
+/** An action's outcome is shown only until a different request comes in. */
+function useTheEndUntilTheNext(asked: string | null): void {
   useEffect(() => {
     const end = theEndHere();
     if (asked !== null && end !== null && end.ended.nonce !== asked) forgetTheEnd();
   }, [asked]);
+}
+
+export function ApproveEntry({
+  phase,
+  entry,
+  view,
+  now = Date.now,
+  embedder = EMBEDDER,
+  readHolders,
+  readLabel,
+  loadAgain = reloadThisPage
+}: ApproveEntryProps): ReactNode {
+  const [channelState, channel] = useChannel(view, now, embedder);
+
+  /* The origin, which is a fact, and not the name, which is a claim. */
+  const askedBy = channelState.of === 'request' ? channelState.request.requester.origin : null;
+
+  const asked = channelState.of === 'request' ? channelState.request.nonce : null;
+  useTheEndUntilTheNext(asked);
 
   /* A framed wallet shows no control until the page it was built for has spoken, so no other page can put its buttons
    * under a press. */
   const framing = useMemo(() => framingOf(view ?? thisWindow(), embedder), [view, embedder]);
   const framed = framing.of === 'framed';
+  /* A question about who holds a company comes to a page loaded for it alone, which is fresh. */
+  const mayBeOld = framed && channelState.of === 'request' && channelState.request.kind !== 'holders';
+  const looking = useFreshWhenAsked(phase.name, mayBeOld ? asked : null, loadAgain);
   /* A page asking who holds a company is answered with no wallet open: the answer is public, read off the chain here. */
   if (channelState.of === 'request' && channelState.request.kind === 'holders') {
     return (
@@ -125,6 +149,7 @@ export function ApproveEntry({
         request={channelState.request}
         channel={channel}
         framing={framing}
+        looking={looking}
         {...(readLabel === undefined ? {} : { readLabel })}
       />
     );
@@ -132,7 +157,7 @@ export function ApproveEntry({
 
   if (phase.name !== 'welcome') return entry;
 
-  return <NoWalletYet askedBy={askedBy} framed={framed} busy={busy} error={error} createAccount={createAccount} />;
+  return <NoWalletYet askedBy={askedBy} framed={framed} looking={looking} />;
 }
 
 function DidNotAsk({ why }: { readonly why: NotAskedWhy | null }): ReactNode {
@@ -173,16 +198,13 @@ function WaitingForTheAsk(): ReactNode {
 function NoWalletYet({
   askedBy,
   framed,
-  busy,
-  error,
-  createAccount
+  looking
 }: {
   readonly askedBy: string | null;
   readonly framed: boolean;
-  readonly busy: string | null;
-  readonly error: string | null;
-  readonly createAccount: () => Promise<unknown>;
+  readonly looking: boolean;
 }): ReactNode {
+  const { createAccount, busy, error } = useSession();
   return (
     <>
       <div className="hero">
@@ -210,7 +232,7 @@ function NoWalletYet({
             onClick={() => {
               void createAccount();
             }}
-            disabled={busy !== null}
+            disabled={looking || busy !== null}
           >
             Create your wallet
           </Button>

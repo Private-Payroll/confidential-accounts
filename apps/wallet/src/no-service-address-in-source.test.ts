@@ -17,12 +17,7 @@ const NOT_SHIPPED = /(\.test\.tsx?|\.test-support\.tsx?|\.fixtures\.ts|\.d\.ts)$
 /** Every address the shipping source may write, by file, with what it is. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   /* An address under a name that never resolves, so a rehearsal reaches nothing. */
-  'apps/wallet/src/chain/rehearsal.ts': ['https://rehearsal.invalid/graphql', 'wss://rehearsal.invalid/graphql/ws'],
-  /* The public hosts the proving parameters are fetched from. */
-  'src/server/proving-parameters.ts': [
-    'https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com',
-    'https://srs.midnight.network'
-  ]
+  'apps/wallet/src/chain/rehearsal.ts': ['https://rehearsal.invalid/graphql', 'wss://rehearsal.invalid/graphql/ws']
 };
 
 /** Every address written as a string in `source`, comments left out. */

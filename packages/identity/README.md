@@ -51,8 +51,8 @@ preprod through Blockfrost, so set `BLOCKFROST_PREPROD_PROJECT_ID` in the enviro
 repository's `.env` before you start it. With that you get a real passkey, a real address, real
 recovery and real device pairing. **It cannot produce a proof until the key material is fetched.** Proving needs about 117 MB of key
 material that is not in this repository. `npm run vendor-keys`, run from the repository root
-(`apps/wallet/scripts/vendor-keys.mjs`), downloads it and verifies it against the SHA-256 pins in
-`apps/wallet/public/keys/manifest.json`. Until then anything requiring a proof will tell you the key
+(`apps/wallet/scripts/vendor-keys.mjs`), downloads it into `apps/wallet/public/keys`, each file checked by
+Midnight's wallet library before it is written. Until then anything requiring a proof will tell you the key
 material is missing. Balances, addresses,
 recovery and pairing do not need it.
 

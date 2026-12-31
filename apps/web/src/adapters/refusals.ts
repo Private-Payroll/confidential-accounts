@@ -43,8 +43,12 @@ export function refusalOf(e: unknown): ActRefusal {
         return ACT_REFUSAL.noWindow;
       case 'window-gone':
         return ACT_REFUSAL.windowGone;
+      case 'busy':
+        return ACT_REFUSAL.stillAtWork;
       case 'gave-up':
         return ACT_REFUSAL.gaveUp;
+      case 'replaced':
+        return ACT_REFUSAL.replaced;
       case 'silent':
         return ACT_REFUSAL.silent;
       default:

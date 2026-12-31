@@ -18,8 +18,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DERIVED_ATTRIBUTES, producerFor } from '../accounts/derived.js';
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
-import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
+import { aBrowserWith, aLineKeptFor, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
@@ -132,7 +132,7 @@ const pickTheName = async (): Promise<void> => {
 
 const press = async (channel: Opened, origin = A): Promise<DisclosureResponse> => {
   /* The first screen's write is not awaited by the screen, and the second is offered a wallet by what it saved. */
-  const written = afterTheSave(SECRET);
+  const written = aLineKeptFor(SECRET, origin);
   fireEvent.click(screen.getByText(`Send these to ${origin}`));
   /* A real signature is made here, so a busy machine is slower and must not fail. */
   await channel.answered();

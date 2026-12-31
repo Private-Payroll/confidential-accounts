@@ -10,7 +10,7 @@ import { sealToInbox } from 'midnight-identity/profile/inbox';
 import type { Profile, Recipient, Sent } from 'midnight-identity/profile/model';
 import { grantTo, recordDisclosure } from 'midnight-identity/profile/model';
 
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
 import { rememberSignIn } from '../lib/signed-in-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';

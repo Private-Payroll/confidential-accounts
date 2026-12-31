@@ -20,6 +20,8 @@ export function ActRefused({ why }: { why: ActRefusal }) {
     [ACT_REFUSAL.feeNotPaid]: t('act.refused.feeNotPaid'),
     [ACT_REFUSAL.noWindow]: t('act.refused.noWindow'),
     [ACT_REFUSAL.windowGone]: t('act.refused.windowGone'),
+    [ACT_REFUSAL.stillAtWork]: t('act.refused.stillAtWork'),
+    [ACT_REFUSAL.replaced]: t('act.refused.replaced'),
     [ACT_REFUSAL.gaveUp]: t('act.refused.gaveUp'),
     [ACT_REFUSAL.silent]: t('act.refused.silent'),
     [ACT_REFUSAL.noKeysHere]: t('act.refused.noKeysHere'),

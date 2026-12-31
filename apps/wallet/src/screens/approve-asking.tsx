@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle, Label, Section } from 'vaults
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
 import { displayNameOf, WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { accountNamesOf } from '../accounts/wallet-names.js';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
 import { StatusAlert } from '../components/status.js';
 import type { ScreenAsking } from './approve-shape.js';
 import { CLAIM_TEXT } from './approve-text.js';

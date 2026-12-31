@@ -7,6 +7,7 @@ import { bare, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 import { DEPOSIT_STATE, DEPOSIT_STOP, type DepositStop } from 'vaults-web-shared/deposit-ends.js';
+import { type CallKept, type HandOver, proofWasRefused, saysNothingWasSent } from 'vaults-web-shared/hand-over.js';
 import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import {
   type DepositRefusedOnChain,
@@ -18,9 +19,11 @@ import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vau
 import type { DepositDoors } from 'vaults-web-shared/vault-private-deposit.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { NoOneCoinCovers } from '../chain/balance-refused.js';
-import { type BalanceDoors, payForTheDeposit, readTheDeposit, shortOf } from '../chain/deposit-paid-here.js';
-import { OwnFeeNotPaid } from '../chain/paid-from-own-dust.js';
+import { NoOneCoinCovers, shortOf } from '../chain/balance-refused.js';
+import { readTheDeposit } from '../chain/deposit-read.js';
+import { OwnFeeNotPaid } from '../chain/fee-refused.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import type { DepositPayer, PaidDeposit } from '../chain/own-wallet-here.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
 
@@ -30,8 +33,8 @@ export interface DepositReach {
   readonly builder: () => VaultBuilderClient;
   readonly now: () => number;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** The wallet's own balancing for the person's account `account`: the coins it pays the deposit from. */
-  readonly balance: (identity: Identity, account: number) => BalanceDoors;
+  /** What pays the deposit from the coins of the person's account `account`. */
+  readonly balance: (identity: Identity, account: number) => DepositPayer;
   /** The company and this seat as the wallet reads them; `companyReachFor` unless a test stands it in. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
 }
@@ -83,27 +86,55 @@ export const askedOf = (intent: ActIntent, why: (key: string) => Words): Deposit
   return { vault, money };
 };
 
-/** The paying account's wallet for one deposit step: opened once, and stopped at the step's end. */
+/** The paying account's wallet for one deposit step, and whether the deposit it paid left it. */
 export interface DepositWallet {
-  readonly doors: () => BalanceDoors;
-  readonly stop: () => Promise<void>;
+  readonly payer: () => DepositPayer;
+  /** The step's way out, watched for whether the finished deposit was handed to anyone. */
+  readonly watched: (over: HandOver) => HandOver;
+  /** Keeps what is to be said of a paid deposit's coins at the step's end. */
+  readonly paid: (deposit: PaidDeposit) => void;
+  /** The step's end: the coins of a deposit that nobody was handed are given back. */
+  readonly end: () => void;
 }
+
+/** Whether a failure says that the call never left this wallet, where no fee payer was asked. */
+const neverLeft = (e: unknown): boolean => saysNothingWasSent(e) || fieldOf(e, 'thisSendNotSent') === true;
 
 export function depositWalletFor(
   balance: DepositReach['balance'],
   identity: Identity,
   account: number | undefined
 ): DepositWallet {
-  let doors: BalanceDoors | null = null;
+  let isHandedOver = false;
+  let deposit: PaidDeposit | null = null;
   return {
-    doors: () => (doors ??= balance(identity, account ?? 0)),
-    stop: async () => {
-      const opened = doors;
-      doors = null;
-      await opened?.stop?.().catch(() => {
-        /* stopping a wallet that failed to start has nothing to give back */
-      });
-    }
+    payer: () => balance(identity, account ?? 0),
+    paid: (made) => {
+      deposit = made;
+    },
+    watched: (over) => {
+      const { toChain } = over;
+      if (toChain === undefined) return over;
+      return {
+        ...over,
+        toChain: async (tx, call, kept) => {
+          const before = isHandedOver;
+          isHandedOver = true;
+          let isPayerAsked = false;
+          const feeAdded: CallKept['feeAdded'] = async (until) => {
+            isPayerAsked = true;
+            await kept?.feeAdded(until);
+          };
+          try {
+            await toChain(tx, call, kept === undefined ? undefined : { ...kept, feeAdded });
+          } catch (e) {
+            isHandedOver = before || (!proofWasRefused(e) && (isPayerAsked || !neverLeft(e)));
+            throw e;
+          }
+        }
+      };
+    },
+    end: () => deposit?.end(isHandedOver)
   };
 }
 
@@ -123,8 +154,9 @@ export const paidFromThisWallet =
     if (ask.company !== r.label || ask.account !== r.account || ask.vault.toLowerCase() !== asked.vault)
       throw new StepRefused(why('not-as-built'));
     if (ctx.held.account === undefined) throw new StepRefused(why('no-account'));
-    const doors = wallet.doors();
-    const { tx, takes } = readTheDeposit(await doors.ledger(), ask.transaction, {
+    const payer = wallet.payer();
+    const deposit = { transaction: ask.transaction, vault: asked.vault, company: r.account };
+    const { takes } = readTheDeposit(await payer.ledger(), ask.transaction, {
       vault: asked.vault,
       account: r.account
     });
@@ -134,7 +166,9 @@ export const paidFromThisWallet =
       takes.amount !== asked.money.value
     )
       throw new StepRefused(why('not-as-built'));
-    return payForTheDeposit(doors, tx, takes, { stillWanted: () => !ctx.signal.aborted });
+    const paid = await payer.pay(deposit, () => !ctx.signal.aborted);
+    wallet.paid(paid);
+    return paid.finished;
   };
 
 /** Tells that the deposit may now arrive, until the time given. */

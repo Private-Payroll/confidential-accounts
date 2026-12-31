@@ -1,6 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
@@ -23,19 +21,18 @@ import {
 } from 'vaults-web-shared/governed-call-builder.js';
 import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
 import { accountBuilderDeps, answerAccountAsk } from './account-builder.js';
 import { keptProvers } from './proving.js';
-import { vaultBuilderDeps, type VaultBuilderOptions } from './vault-builder.js';
+import { KEYS_AT, servedKeys } from './the-wallets-own-keys-served.test-support.js';
+import { vaultBuilderDeps } from './vault-builder.js';
 
 /* The wallet's account builder builds and proves the pay key's calls with its own keys, and the chain checks every proof. */
 
 /* A raise's deadline as a device writes it down: a day after now, in seconds. */
 const aDayFromNow = (): string => String(Math.floor(Date.now() / 1000) + 86_400);
-const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
-const WALLET_KEYS = join(ROOT, 'apps', 'wallet', 'public', 'keys');
 const NET = 'undeployed';
 
 const CAN_PROVE_HERE = provingKeysHere();
@@ -60,31 +57,12 @@ describe.skipIf(!CAN_PROVE_HERE)(
       blinding: hex(founder.blinding),
       scope: hex(founder.scope)
     };
-    const fetched: string[] = [];
-    const fetchFn: typeof fetch = async (input) => {
-      const url = String(input);
-      fetched.push(url);
-      const file = join(WALLET_KEYS, url.replace(/^\/keys\//u, ''));
-      return existsSync(file)
-        ? new Response(new Uint8Array(readFileSync(file)))
-        : new Response('none', { status: 404 });
-    };
-    const store = new Map<string, Uint8Array>();
-    const keyMaterial: VaultBuilderOptions['keyMaterial'] = {
-      fetchFn,
-      cache: {
-        get: async (p) => store.get(p)?.slice() ?? null,
-        put: async (p, b) => {
-          store.set(p, b.slice());
-        },
-        remove: async (p) => {
-          store.delete(p);
-        }
-      }
-    };
-    const deps = accountBuilderDeps({ keyMaterial, provers: keptProvers(() => new ProverThread()) });
+    const served = servedKeys();
+    beforeAll(() => vi.stubGlobal('fetch', served.serve));
+    afterAll(() => vi.unstubAllGlobals());
+    const deps = accountBuilderDeps({ keysAt: KEYS_AT, provers: keptProvers(() => new ProverThread()) });
     /* The wallet's own vault builder, which builds the calls anyone may send, such as the close of a dead proposal. */
-    const vaultDeps = vaultBuilderDeps({ keyMaterial, provers: keptProvers(() => new ProverThread()) });
+    const vaultDeps = vaultBuilderDeps({ keysAt: KEYS_AT, provers: keptProvers(() => new ProverThread()) });
 
     beforeEach(async () => {
       chain = new Chain(NET);
@@ -159,8 +137,8 @@ describe.skipIf(!CAN_PROVE_HERE)(
         throw new Error(`the proposal was not built: ${JSON.stringify(answer)}`);
       expect(chain.apply(proved(answer.tx), true)).toEqual({ ok: true, error: '' });
       expect(openOnChain(round.proposal)).toBe(true);
-      expect(fetched.length).toBeGreaterThan(0);
-      expect(fetched.filter((u) => !u.startsWith('/keys/'))).toEqual([]);
+      /* The keys' address is the only one served, so a proof with any other fails. */
+      expect(served.asked.length).toBeGreaterThan(0);
     }, 600_000);
 
     it('the proposal is withdrawn by a call built and proved in the wallet, and the chain checks its proof and closes it', async () => {
@@ -197,7 +175,6 @@ describe.skipIf(!CAN_PROVE_HERE)(
         throw new Error(`the withdrawal was not built: ${JSON.stringify(answer)}`);
       expect(chain.apply(proved(answer.tx), true)).toEqual({ ok: true, error: '' });
       expect(openOnChain(round.proposal)).toBe(false);
-      expect(fetched.filter((u) => !u.startsWith('/keys/'))).toEqual([]);
     }, 600_000);
 
     it("a proposal past its time is closed by a call built and proved in the wallet's own vault builder, and the chain takes it", async () => {
@@ -274,7 +251,6 @@ describe.skipIf(!CAN_PROVE_HERE)(
       if (!a.ok || a.ask !== 'seal-to-seat') throw new Error(`the seal was not built: ${JSON.stringify(a)}`);
       expect(chain.apply(proved(a.tx), true)).toEqual({ ok: true, error: '' });
       expect(await standing(12)).toMatchObject({ published: true, wrapped: true });
-      expect(fetched.filter((u) => !u.startsWith('/keys/'))).toEqual([]);
     }, 1_200_000);
   }
 );

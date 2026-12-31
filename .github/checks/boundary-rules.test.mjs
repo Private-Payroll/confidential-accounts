@@ -182,3 +182,29 @@ test('the service, its scripts and the packages it runs take the browser code in
   }
   assert.ok(!(await held('src/x.ts', "import 'a-core/index.js';")));
 });
+
+test("the wallet SDK's wallets are loaded by the files of the wallet's worker alone", async () => {
+  const NO_WALLET = 'boundaries/names-no-wallet-of-the-sdk';
+  const refuses = async (path, code) => (await refused(path, code)).filter((rule) => rule === NO_WALLET);
+  put('apps/wallet/package.json', { name: 'a-wallet', version: PINNED });
+  put('apps/wallet/src/chain/running-wallet.ts', 'export const a = 1;\n');
+  const screen = 'apps/wallet/src/screens/x.ts';
+  for (const code of [
+    "import { WalletFacade } from '@midnightntwrk/wallet-sdk';",
+    "import { type A, b } from '@midnightntwrk/wallet-sdk-facade';",
+    "export * from '@midnightntwrk/wallet-sdk/shielded';",
+    "await import('@midnightntwrk/wallet-sdk/capabilities/submission');",
+    "import { a } from 'vaults-core/midnight/dust-registration.js';",
+    "import { a } from '../chain/running-wallet.js';"
+  ])
+    assert.deepEqual(await refuses(screen, code), [NO_WALLET], code);
+  for (const code of [
+    "import type { WalletFacade } from '@midnightntwrk/wallet-sdk';",
+    "import { DustAddress } from '@midnightntwrk/wallet-sdk-address-format';",
+    "import { QueryRunner } from '@midnightntwrk/wallet-sdk-indexer-client/effect';",
+    "import type { A } from '../chain/running-wallet.js';"
+  ])
+    assert.deepEqual(await refuses(screen, code), [], code);
+  const worker = 'apps/wallet/src/chain/wallet-worker.ts';
+  assert.deepEqual(await refuses(worker, "import { a } from './running-wallet.js';"), []);
+});

@@ -28,6 +28,17 @@ export class ProofServerFailed extends Error {
   }
 }
 
+/** This device's own failure to make a payment ready for a proof server, which was asked nothing and holds nothing of it. */
+export class ServerNotAsked extends Error {
+  constructor(why: string) {
+    super(why);
+    this.name = 'ServerNotAsked';
+  }
+}
+
+/** Whether `e` says so, as it was thrown or as it crossed from the worker. */
+export const serverNotAsked = (e: unknown): boolean => e instanceof Error && e.name === 'ServerNotAsked';
+
 /** The failure `e` is, as it was thrown or as it crossed from the worker that asked the server; null for any other error. */
 export const proofServerFailureOf = (e: unknown): ProofServerFailure | null =>
   e instanceof Error && e.name === 'ProofServerFailed' && 'kind' in e && isFailure(e.kind) ? e.kind : null;

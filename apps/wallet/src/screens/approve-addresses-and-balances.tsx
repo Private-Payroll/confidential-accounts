@@ -1,52 +1,27 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { AddressesAndBalancesRequest } from 'midnight-identity/profile/request';
-import type { Channel } from 'midnight-identity/profile/channel';
 import {
-  AddressesAndBalancesRefused,
   addressesAndBalancesAnswerFor,
+  AddressesAndBalancesRefused,
   type AddressesAndBalancesShown,
   type HeldAmount,
   type Visibility
 } from 'midnight-identity/profile/addresses-and-balances';
+import type { Channel } from 'midnight-identity/profile/channel';
+import type { AddressesAndBalancesRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Button, Section, useText } from 'vaults-ui';
-import { BalanceEnginesContext } from '../chain/balance-context.js';
-import type { BalanceState } from '../chain/balance.js';
-import { GIVE_UP_AFTER_MS, NIGHT_RAW } from '../chain/balance.js';
-import { NIGHT_UNSHIELDED_RAW } from '../chain/unshielded.js';
-import { nightFromStars } from '../chain/amount.js';
-import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
-import type { OwnedAddress } from '../accounts/owned-address.js';
-import { StatusAlert } from '../components/status.js';
-import { hrefOf } from '../routes.js';
-import { useAnswerAtOnce } from '../framing.js';
-import type { Consent } from '../framing.js';
 
-/**
- * THE SCREEN FOR A PAGE ASKING WHERE ONE OF THIS PERSON'S WALLETS RECEIVES
- * PRIVATELY, AND WHAT IT HOLDS.
- *
- * The page is served by a service that is not trusted with anybody's money, so
- * **nothing about it leaves this wallet without one press, every time a page
- * asks** - Show them here, or the Approve in the locked wallet's window. The
- * screen shows exactly what is handed over: the wallet's
- * private receiving address, and every token it holds on each side, each
- * marked private or public, with the moment each side was read. **The public
- * address is never handed over here**: a page holding it could follow every
- * public payment to and from it on the network.
- *
- * **WHAT IT READS IS THE WALLET'S OWN.** The address is the chosen wallet's
- * own (`owned`, the one value every other screen here derives from), and the
- * amounts are read by the same balance engines the wallet's own balance screen
- * runs, from the network, when this screen opens. Only a figure read after the
- * screen opened is shown: a side whose engine gives up, or that has not been
- * read within the engines' own give-up time, is shown as not known, and handed
- * over as not known, never as zero. (An engine that replayed a saved figure
- * stops reporting failures, so the screen keeps a clock of its own.)
- *
- * Nothing is signed, and nothing here can pay anything.
- */
+import type { OwnedAddress } from '../accounts/owned-address.js';
+import { nightFromStars } from '../chain/amount.js';
+import { BalanceEnginesContext } from '../chain/balance-context.js';
+import type { BalanceEngine, BalanceState } from '../chain/balance-state.js';
+import { GIVE_UP_AFTER_MS, NIGHT_RAW, NIGHT_UNSHIELDED_RAW } from '../chain/balance-state.js';
+import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
+import { StatusAlert } from '../components/status.js';
+import type { Consent } from '../framing.js';
+import { useAnswerAtOnce } from '../framing.js';
+import { hrefOf } from '../routes.js';
 
 /** What one side of the wallet is doing while the screen reads it. */
 type Side =
@@ -61,71 +36,75 @@ const amountsOf = (
   synced: Extract<BalanceState, { name: 'synced' }>
 ): readonly HeldAmount[] => [
   { token: nightToken, amount: synced.night.toString(), visibility },
-  ...otherTokenLines(synced.others ?? {}).map(([token, amount]) => ({ token, amount: amount.toString(), visibility }))
+  ...otherTokenLines(synced.others).map(([token, amount]) => ({ token, amount: amount.toString(), visibility }))
 ];
 
-/**
- * **BOTH SIDES OF ONE WALLET, READ AFRESH.** Each engine is started when the
- * screen opens or the wallet changes, and stopped as soon as its side has
- * settled, or when the screen goes. A figure an engine replays from its saved
- * state carries an older moment and is not taken: only one read after this
- * screen opened is.
- */
-function useBothSides(identity: Identity, account: number, now: () => number): { private: Side; public: Side } {
-  const engines = useContext(BalanceEnginesContext);
-  const [sides, setSides] = useState<{ account: number; private: Side; public: Side }>({
-    account,
-    private: { of: 'reading' },
-    public: { of: 'reading' }
+type Sides = Readonly<Record<Visibility, Side>>;
+
+const READING: Sides = { private: { of: 'reading' }, public: { of: 'reading' } };
+
+/** Reads one side until it is known or its time is up, and says so once. A figure from before `since` is not taken. */
+function readSide(
+  start: BalanceEngine,
+  { identity, account, since }: { readonly identity: Identity; readonly account: number; readonly since: number },
+  figureOf: (state: Extract<BalanceState, { name: 'synced' }>) => readonly HeldAmount[],
+  tell: (side: Side) => void
+): () => void {
+  let settled = false;
+  const stops: (() => void)[] = [];
+  const end = (): void => {
+    settled = true;
+    for (const stop of stops) stop();
+  };
+  const settle = (side: Side): void => {
+    if (settled) return;
+    end();
+    tell(side);
+  };
+  const deadline = setTimeout(() => {
+    settle({ of: 'not-read' });
+  }, GIVE_UP_AFTER_MS);
+  stops.push(() => {
+    clearTimeout(deadline);
   });
+  const stop = start(identity, account, (state) => {
+    if (state.name === 'synced' && state.asOf >= since)
+      settle({ of: 'read', asOf: state.asOf, amounts: figureOf(state) });
+    else if (state.name === 'failed') settle({ of: 'not-read' });
+  });
+  stops.push(stop);
+  if (settled) stop();
+  return () => {
+    if (!settled) end();
+  };
+}
+
+/** Both sides of one wallet, read afresh as the screen opens and again for another wallet; one not read is not known, never zero. */
+function useBothSides(identity: Identity, account: number, now: () => number): Sides {
+  const { shielded, unshielded } = useContext(BalanceEnginesContext);
+  const [read, setRead] = useState<{ readonly account: number; readonly sides: Sides }>({ account, sides: READING });
   useEffect(() => {
-    setSides({ account, private: { of: 'reading' }, public: { of: 'reading' } });
-    const openedAt = now();
-    const stops: (() => void)[] = [];
-    const watch = (visibility: Visibility, nightToken: string, start: typeof engines.shielded): void => {
-      let settled = false;
-      let stop: (() => void) | null = null;
-      /* The screen's own deadline: a side not read afresh by then is not known. */
-      const deadline = setTimeout(() => settle({ of: 'not-read' }), GIVE_UP_AFTER_MS);
-      const settle = (side: Side): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(deadline);
-        setSides((was) => (was.account === account ? { ...was, [visibility]: side } : was));
-        stop?.();
-      };
-      stop = start(identity, account, (state) => {
-        if (state.name === 'synced' && state.asOf >= openedAt && state.others !== undefined) {
-          settle({ of: 'read', asOf: state.asOf, amounts: amountsOf(visibility, nightToken, state) });
-        } else if (state.name === 'failed') {
-          settle({ of: 'not-read' });
-        }
-      });
-      if (settled) stop();
-      stops.push(() => {
-        clearTimeout(deadline);
-        if (!settled) {
-          settled = true;
-          stop?.();
-        }
-      });
+    const of = { identity, account, since: now() };
+    const tell = (visibility: Visibility) => (side: Side) => {
+      setRead((was) => ({
+        account,
+        sides: { ...(was.account === account ? was.sides : READING), [visibility]: side }
+      }));
     };
-    watch('private', NIGHT_RAW, engines.shielded);
-    watch('public', NIGHT_UNSHIELDED_RAW, engines.unshielded);
+    const stops = [
+      readSide(shielded, of, (state) => amountsOf('private', NIGHT_RAW, state), tell('private')),
+      readSide(unshielded, of, (state) => amountsOf('public', NIGHT_UNSHIELDED_RAW, state), tell('public'))
+    ];
     return () => {
-      for (const s of stops) s();
+      for (const stop of stops) stop();
+      setRead({ account, sides: READING });
     };
-  }, [engines, identity, account, now]);
-  return sides.account === account
-    ? { private: sides.private, public: sides.public }
-    : { private: { of: 'reading' }, public: { of: 'reading' } };
+  }, [shielded, unshielded, identity, account, now]);
+  return read.account === account ? read.sides : READING;
 }
 
 /** What the press hands over, once both sides have settled; null while either is still being read. */
-export const shownFrom = (
-  owned: OwnedAddress,
-  sides: { private: Side; public: Side }
-): AddressesAndBalancesShown | null => {
+export const shownFrom = (owned: OwnedAddress, sides: Sides): AddressesAndBalancesShown | null => {
   if (sides.private.of === 'reading' || sides.public.of === 'reading') return null;
   const asOf = (side: Side): number | null => (side.of === 'read' ? side.asOf : null);
   const amounts = (side: Side): readonly HeldAmount[] => (side.of === 'read' ? side.amounts : []);
@@ -222,6 +201,49 @@ const sideSent = (shown: AddressesAndBalancesShown, visibility: Visibility): Sid
     : { of: 'read', asOf, amounts: shown.balances.filter((b) => b.visibility === visibility) };
 };
 
+/** What went, as it went: the answer is kept with the stage, and a later reading never changes this screen. */
+function Sent({
+  origin,
+  at,
+  shown
+}: {
+  readonly origin: string;
+  readonly at: number;
+  readonly shown: AddressesAndBalancesShown;
+}): ReactNode {
+  /* Focus follows the press to what it did, so a keyboard or screen-reader user is told. */
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        data-shown-heading
+      >{`You showed ${origin} your wallet’s private address and balances`}</h1>
+      <p className="lede" data-shown>
+        {`On ${moment(at)} this wallet showed the page the private address and balances below. Nothing was signed and nothing was paid.`}
+      </p>
+      <SideShown
+        visibility="private"
+        address={shown.addresses.private}
+        side={sideSent(shown, 'private')}
+        shown={shown}
+      />
+      <SideShown visibility="public" address={null} side={sideSent(shown, 'public')} shown={shown} />
+      <p style={{ marginTop: '1.5rem' }}>
+        <a href={hrefOf('home')}>&larr; Your wallet</a>
+      </p>
+    </>
+  );
+}
+
+/**
+ * Asks before a page is shown one wallet's private address and what it holds, each time it asks. The public address is
+ * never handed over: with it a page could follow every public payment to and from it.
+ */
 export function ApproveAddressesAndBalances({
   request,
   identity,
@@ -253,12 +275,6 @@ export function ApproveAddressesAndBalances({
   const [stage, setStage] = useState<Stage>({ of: 'ready' });
   const sides = useBothSides(identity, owned.account, now);
   const shown = shownFrom(owned, sides);
-  /* Focus follows the press to what it did, so a keyboard or screen-reader user is told. */
-  const sentHeading = useRef<HTMLHeadingElement | null>(null);
-  useEffect(() => {
-    if (stage.of === 'sent') sentHeading.current?.focus();
-  }, [stage.of]);
-
   /* The press hands over `shown` - the value this render listed - and nothing else. */
   const show = useCallback((): void => {
     if (!consent.ok || stage.of !== 'ready' || channel === null || shown === null) return;
@@ -286,31 +302,7 @@ export function ApproveAddressesAndBalances({
   }, [consent, stage, channel, shown, now, request, onBusy]);
   useAnswerAtOnce(answerAtOnce, consent.ok && stage.of === 'ready' && channel !== null && shown !== null, show);
 
-  if (stage.of === 'sent') {
-    /* What went, as it went: the answer is kept with the stage, and a later reading never changes this screen. */
-    return (
-      <>
-        <h1
-          ref={sentHeading}
-          tabIndex={-1}
-          data-shown-heading
-        >{`You showed ${request.requester.origin} your wallet’s private address and balances`}</h1>
-        <p className="lede" data-shown>
-          {`On ${moment(stage.at)} this wallet showed the page the private address and balances below. Nothing was signed and nothing was paid.`}
-        </p>
-        <SideShown
-          visibility="private"
-          address={stage.shown.addresses.private}
-          side={sideSent(stage.shown, 'private')}
-          shown={stage.shown}
-        />
-        <SideShown visibility="public" address={null} side={sideSent(stage.shown, 'public')} shown={stage.shown} />
-        <p style={{ marginTop: '1.5rem' }}>
-          <a href={hrefOf('home')}>&larr; Your wallet</a>
-        </p>
-      </>
-    );
-  }
+  if (stage.of === 'sent') return <Sent origin={request.requester.origin} at={stage.at} shown={stage.shown} />;
 
   return (
     <>

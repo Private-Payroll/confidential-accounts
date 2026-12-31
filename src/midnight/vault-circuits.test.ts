@@ -124,6 +124,74 @@ describe('a vault an earlier build made, judged for the money it may take', () =
   });
 });
 
+describe('a vault judged by the digests a build carries, as a device judges it, and by the keys themselves', () => {
+  const otherBuild = keyFileAround('a circuit of another build');
+  const FEWER = VAULT_CIRCUITS.slice(1);
+  const read = (state: unknown, start: Partial<VaultStartingLedger> = {}, published?: () => string | null) => {
+    const wanted = { ...expecting({ ...fresh, ...start }), ...(published === undefined ? {} : { published }) };
+    const verifierKeys = new Map(VAULT_CIRCUITS.map((c) => [c, sha256(KEY)] as const));
+    return {
+      byKeys: vaultBornHeldRefusal(state, wanted, WHAT),
+      byDigests: vaultBornHeldRefusal(state, { ...wanted, verifierKeys, digest: sha256 }, WHAT)
+    };
+  };
+  it.each<[string, ReturnType<typeof read>, RegExp | null]>([
+    ['this build, this company', read(deployed), null],
+    ['another build', read({ ...deployed, operation: () => operationHolding(otherBuild) }), /is not the one/],
+    [
+      'one circuit of another build',
+      read({ ...deployed, operation: (n: string) => operationHolding(n === 'retire' ? otherBuild : KEY) }),
+      /its 'retire' circuit is not the one/
+    ],
+    [
+      'a build this product published',
+      read({ ...deployed, operation: () => operationHolding(otherBuild) }, {}, () => null),
+      null
+    ],
+    [
+      "another company's vault",
+      read(deployed, { account: 'd0'.repeat(32) }),
+      /pinned to a different company's account/
+    ],
+    ['a circuit missing', read({ ...deployed, operations: () => [...FEWER] }), /circuits other than the vault's own/],
+    ['a circuit added', read({ ...deployed, operations: () => [...VAULT_CIRCUITS, 'more'] }), /circuits other than/],
+    [
+      'a second key in the other slot',
+      read({ ...deployed, operation: () => operationHolding(keyFileAround('a key nobody compiled', 'older'), KEY) }),
+      /is not the one/
+    ],
+    ['a circuit with no key', read({ ...deployed, operation: () => ({ verifierKey: KEY }) }), /is not the one/],
+    [
+      'a state with no circuits to read',
+      read({
+        ...deployed,
+        operations: () => {
+          throw new Error('no');
+        }
+      }),
+      /cannot be read/
+    ],
+    [
+      'held by others',
+      read({ ...deployed, maintenanceAuthority: { committee: [vk(3)], threshold: 1, counter: 0n } }),
+      /held by other keys/
+    ]
+  ])('answers the same in the same words for %s', (_what, { byKeys, byDigests }, why) => {
+    /* RED WHEN: a device that holds no key file judges a vault otherwise than one that does. */
+    expect(byDigests).toBe(byKeys);
+    if (why === null) expect(byKeys).toBeNull();
+    else expect(byKeys).toMatch(why);
+  });
+
+  it('refuses every vault when the build carries no digest of a circuit', () => {
+    const verifierKeys = new Map(FEWER.map((c) => [c, sha256(KEY)] as const));
+    /* RED WHEN: a circuit nobody can check is passed over. */
+    expect(vaultBornHeldRefusal(deployed, { ...expecting(fresh), verifierKeys, digest: sha256 }, WHAT)).toMatch(
+      new RegExp(`its '${VAULT_CIRCUITS[0]}' circuit is not the one`, 'u')
+    );
+  });
+});
+
 describe('a vault circuit that hides a second key in its other slot', () => {
   const HIDDEN = keyFileAround('a key nobody compiled', 'older');
   const hiding = (circuit: string) => ({

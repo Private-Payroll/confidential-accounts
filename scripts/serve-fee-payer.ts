@@ -16,10 +16,10 @@ import { feePayerApp } from '../src/fee-payer/service.js';
 import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
 import { FEE_PAYER_URL_SETTING, settingsFrom } from '../src/settings.js';
 import { storeDir } from '../src/wiring/deployment.js';
-import { feePayerOver, type LiveWalletParts, paidFeeFrom } from './funded-wallets.js';
+import { heldFeePayer } from './fee-payer-held.js';
+import { feePayerHeldOver, paidFeeFrom } from './funded-wallets.js';
 import { FEE_PAYER_HOST, feePayerSetupFrom } from './serve-fee-payer-rules.js';
 import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
-import { bringUpWallet } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const NETWORK: NetworkName = theNetwork();
@@ -59,12 +59,8 @@ async function main() {
   const { env, how } = testEnvironmentFor(NETWORK, QUIET_LOGGER);
   good(how);
   const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
-  const payerLive = await bringUpWallet(QUIET_LOGGER, cfg, readFileSync(setup.seedFile, 'utf8').trim(), NETWORK, ROOT, {
-    withDust: true,
-    requireDust: true,
-    onNote: (m) => good(m)
-  });
-  good(`the wallet that pays holds ${payerLive.night()} NIGHT and ${payerLive.dust()} DUST`);
+  const seed = readFileSync(setup.seedFile, 'utf8').trim();
+  const { holder } = await heldFeePayer(QUIET_LOGGER, cfg, { seed, network: NETWORK, root: ROOT }, good);
 
   step(3, 3, 'Serving');
 
@@ -73,25 +69,21 @@ async function main() {
   mkdirSync(STATE_DIR, { recursive: true });
   const feeRecord = fileFeeSink(FEE_RECORD, (p, l) => appendFileSync(p, l));
 
-  const parts: LiveWalletParts = {
-    provider: payerLive.wallet,
-    facade: payerLive.wallet.wallet,
-    dust: () => payerLive.dust(),
-    night: () => payerLive.night()
-  };
+  const payer = feePayerHeldOver(
+    holder,
+    paidFeeFrom(publicData),
+    feeRecord,
+    ({ fee, remaining }) => {
+      good(
+        `paid ${fee ?? 'an amount that was not read back'}; ` +
+          `${remaining} DUST reported after (it lags, and is not a capacity reading)`
+      );
+      void holder.save();
+    },
+    setup.ceiling
+  );
   const app = feePayerApp({
-    newPayer: () =>
-      feePayerOver(
-        parts,
-        paidFeeFrom(publicData),
-        feeRecord,
-        ({ fee, remaining }) =>
-          good(
-            `paid ${fee ?? 'an amount that was not read back'}; ` +
-              `${remaining} DUST reported after (it lags, and is not a capacity reading)`
-          ),
-        setup.ceiling
-      ),
+    payer,
     codec: finalisedTransactionCodec(),
     secret: setup.secret
   });

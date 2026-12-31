@@ -7,8 +7,8 @@ import { Button, Checkbox, Label } from 'vaults-ui';
 import { alwaysPaysOwnFees, setAlwaysPaysOwnFees } from '../accounts/own-fees.js';
 import { dustFromSpecks, exactSpecks } from '../chain/amount.js';
 import { NightIntoDustContext } from '../chain/balance-context.js';
-import type { NightTurned } from '../chain/dust-registered.js';
-import { TURN_NIGHT_INTO_DUST } from '../chain/too-little-dust.js';
+import { TURN_NIGHT_INTO_DUST } from '../chain/dust-words.js';
+import type { NightTurned } from '../chain/night-into-dust.js';
 import { StatusAlert } from '../components/status.js';
 import { describeFailure } from '../lib/failure-text.js';
 

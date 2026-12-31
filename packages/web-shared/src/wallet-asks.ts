@@ -1,11 +1,12 @@
-/** The asks this page makes of the person's own wallet that need no more of it than a press, and how the page
- * shows it is waiting for one: the window opens in the press and is put away when the ask fails. */
+/** The asks this page makes of the person's own wallet that need no more of it than a press: the window opens in
+ * the press and is put away when the ask fails. */
 
 import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 
 import { sessionIsLive } from './service-transport.js';
 import { askWalletToSignCommittee, type CommitteeAsked } from './wallet-committee.js';
-import { walletInThisPage, walletQuietlyInThisPage } from './wallet-frame.js';
+import { walletInThisPage } from './wallet-frame.js';
+import { walletQuietlyInThisPage } from './wallet-quiet-frame.js';
 import {
   askWalletToSignRecordsKey,
   askWalletWhoHolds,
@@ -15,44 +16,6 @@ import {
   type RecordsKeySigned
 } from './wallet-records-key.js';
 import { type Openable, openWalletDialog, type WalletDialog } from './wallet-sign-in.js';
-
-/* A person who sees nothing change after a press presses again, and a second press is a second ask: every ask opens its
- * dialog through `openTheWallet`, so the screen, subscribed once, draws the wait and its way out. */
-type WalletWaiting = (dialog: WalletDialog | null) => void;
-
-const watching = new Set<WalletWaiting>();
-
-/** Returns the way to stop watching. Call it from an effect's cleanup. */
-export function onWalletWaiting(watch: WalletWaiting): () => void {
-  watching.add(watch);
-  return () => {
-    watching.delete(watch);
-  };
-}
-
-const nowWaiting = (dialog: WalletDialog | null): void => {
-  for (const watch of watching) watch(dialog);
-};
-
-/** Opens the wallet's window; every caller calls this before its first `await`. `already` is the dialog a longer
- * journey opened in its own press, so its second half opens no second window. */
-export function openTheWallet(view: Openable, walletOrigin: string, already?: WalletDialog): WalletDialog {
-  const dialog = already ?? openWalletDialog(view, walletOrigin);
-  nowWaiting(dialog);
-  return dialog;
-}
-
-/** Nothing is waiting on a wallet any more, however it ended. */
-export const doneWaiting = (): void => {
-  nowWaiting(null);
-};
-
-/** Announces a dialog a journey opened itself, so its wait offers a stop that refuses the ask in flight.
- * @returns the way to stop announcing; call it when the journey ends. */
-export function showWaitingFor(dialog: WalletDialog): () => void {
-  nowWaiting(dialog);
-  return doneWaiting;
-}
 
 /** Puts a failed journey's wallet away before the page stops saying it waits; safe after anything, since a second
  * close is not a second event. */
@@ -65,11 +28,10 @@ export async function signCommitteeChangeFromTheWallet(
   walletOrigin: string,
   ask: Pick<CommitteeAsked, 'company' | 'account' | 'to' | 'contracts'>,
   view: Openable = walletInThisPage(window),
-  atOrigin: string = window.location.origin,
-  already?: WalletDialog
+  atOrigin: string = window.location.origin
 ): Promise<Awaited<ReturnType<typeof askWalletToSignCommittee>>> {
   if (!sessionIsLive()) throw new Error('not signed in');
-  const dialog = openTheWallet(view, walletOrigin, already);
+  const dialog = openWalletDialog(view, walletOrigin);
   try {
     return await askWalletToSignCommittee(
       view,
@@ -83,10 +45,8 @@ export async function signCommitteeChangeFromTheWallet(
       dialog
     );
   } catch (e) {
-    if (!already) putAway(dialog);
+    putAway(dialog);
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 
@@ -96,11 +56,10 @@ export async function recordsKeyFromTheWallet(
   walletOrigin: string,
   ask: Pick<RecordsKeyAsked, 'company' | 'account' | 'seat' | 'vault' | 'signingKey' | 'invitedBy' | 'firstSecret'>,
   view: Openable = walletInThisPage(window),
-  atOrigin: string = window.location.origin,
-  already?: WalletDialog
+  atOrigin: string = window.location.origin
 ): Promise<RecordsKeySigned> {
   if (!sessionIsLive()) throw new Error('not signed in');
-  const dialog = openTheWallet(view, walletOrigin, already);
+  const dialog = openWalletDialog(view, walletOrigin);
   try {
     return await askWalletToSignRecordsKey(
       view,
@@ -114,10 +73,8 @@ export async function recordsKeyFromTheWallet(
       dialog
     );
   } catch (e) {
-    if (!already) putAway(dialog);
+    putAway(dialog);
     throw e;
-  } finally {
-    doneWaiting();
   }
 }
 

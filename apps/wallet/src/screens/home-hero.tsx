@@ -2,13 +2,13 @@
 import type { Identity, Secret } from 'midnight-identity';
 import type { CSSProperties, ReactNode } from 'react';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Button, Card, CardContent, CardDescription, CardHeader, Separator, Skeleton } from 'vaults-ui';
+import { Button, Card, CardContent, CardDescription, CardHeader, Separator, Skeleton, useText } from 'vaults-ui';
 
 import type { OwnedAddress } from '../accounts/owned-address.js';
 import { defaultNameOf, hueOf, MAIN_ACCOUNT } from '../accounts/subwallets.js';
 import { dustFromSpecks, exactSpecks, exactStars, nightFromStars } from '../chain/amount.js';
-import type { BalanceState, StopBalance } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
+import type { BalanceState, StopBalance } from '../chain/balance-state.js';
 import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
 import { RenameForm } from '../components/rename-form.js';
 import { StatusBadge } from '../components/status.js';
@@ -19,8 +19,14 @@ import { WalletSwitcher } from '../shell/switcher.js';
 import { DustActions } from './home-dust.js';
 import { FAUCET_NAME } from './network-words.js';
 
-const asClock = (ms: number): string =>
-  new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+/** A moment of today by its time alone; a figure saved on an earlier day names the day too. */
+const asClock = (ms: number): string => {
+  const at = new Date(ms);
+  const time = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const;
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString(undefined, time)
+    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...time });
+};
 
 /** The three balances, in the order they are shown. Unshielded first: it is the kind an ordinary transfer pays. */
 const TOKEN_LINES: readonly {
@@ -277,6 +283,7 @@ function BalanceLine({
   readonly state: BalanceState | null;
   readonly owner: string;
 }): ReactNode {
+  const say = useText();
   const arriving = state?.name === 'connecting' || state?.name === 'syncing';
   return (
     <div data-kind={kind} aria-busy={arriving ? 'true' : undefined}>
@@ -285,6 +292,12 @@ function BalanceLine({
       {state === null && (
         <p className="m-0 mt-1 text-sm text-muted-foreground" role="status">
           Not asked yet.
+        </p>
+      )}
+
+      {arriving && state.again === true && (
+        <p className="m-0 mt-2 text-sm text-muted-foreground" role="status">
+          {say(kind === 'dust' ? 'home.balance.dust-again' : 'home.balance.again')}
         </p>
       )}
 
@@ -361,7 +374,6 @@ function SyncedFigure({
         Exactly {exact(state.night)}, as of {asClock(state.asOf)}.
       </p>
       {kind !== 'dust' &&
-        state.others !== undefined &&
         otherTokenLines(state.others).map(([colour, amount]) => (
           /* No name or scale is known for these, so each is told in its smallest unit and named by its colour. */
           <p key={colour} className="m-0 mt-1 text-sm text-foreground" data-token={colour}>
@@ -372,13 +384,6 @@ function SyncedFigure({
             <span className="block break-all font-mono text-xs text-muted-foreground">{colour}</span>
           </p>
         ))}
-      {kind === 'shielded' && state.others === undefined && (
-        /* The figure was saved before other tokens were recorded, so it says so instead of showing none. */
-        <p className="m-0 mt-1 text-xs text-muted-foreground" data-others="not-recorded">
-          Other private tokens are not recorded in this saved figure. A completed check of this wallet&rsquo;s balance
-          reads them.
-        </p>
-      )}
       {kind === 'shielded' && (
         /* A mint writes its amount in public though its coin is private, so this line says so. */
         <p className="m-0 mt-1 text-xs text-muted-foreground">

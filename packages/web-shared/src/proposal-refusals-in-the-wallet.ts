@@ -34,7 +34,9 @@ export const PAY_RUN_WHY = {
   windowClosed: 'window-closed',
   stopped: 'pay-stopped',
   stoppedUnseen: 'pay-stopped-unseen',
+  stoppedNoKey: 'pay-stopped-no-key',
   notPaid: 'not-paid',
+  notProved: 'not-proved',
   notAsBuilt: 'payment-not-as-built',
   notPayable: 'not-payable'
 } as const;
@@ -91,6 +93,7 @@ const REFUSED: Readonly<Record<ProposalAct, Readonly<Record<string, ProposalWhy>
       'not-charged',
       'charge-not-seen',
       'not-paid',
+      'not-proved',
       'payment-not-seen',
       'payment-not-recorded',
       'payment-on-its-way'
@@ -134,8 +137,10 @@ const REFUSED: Readonly<Record<ProposalAct, Readonly<Record<string, ProposalWhy>
     [PAY_RUN_WHY.notPayable]: ['not-payable'],
     [PAY_RUN_WHY.stopped]: ['stopped'],
     [PAY_RUN_WHY.stoppedUnseen]: ['stopped-unseen'],
+    [PAY_RUN_WHY.stoppedNoKey]: ['stopped-no-key'],
     [PAY_RUN_WHY.notAsBuilt]: ['payment-not-as-built'],
     [PAY_RUN_WHY.notPaid]: ['not-paid', 'not-charged'],
+    [PAY_RUN_WHY.notProved]: ['not-proved'],
     [WHY.mayBeSent]: [
       'may-be-sent',
       'charge-not-seen',
@@ -174,6 +179,7 @@ export const payRunPartlyPaid = (why: PayRunWhy): boolean =>
   why === WHY.mayBeSent ||
   why === PAY_RUN_WHY.stopped ||
   why === PAY_RUN_WHY.stoppedUnseen ||
+  why === PAY_RUN_WHY.stoppedNoKey ||
   why === PAY_RUN_WHY.notAsBuilt;
 
 /** Why the wallet stopped a run it was asked to raise, as a page names it. */

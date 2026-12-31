@@ -22,9 +22,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BROWSER_BUILDS, type BrowserBuild, type BuildGraph, pagesIn, scriptsOf, walkBuild } from './browser-graph.js';
 import { SOURCE_CONDITION } from './package-exports.js';
 
-/* Two build plugins load a native binary not every machine has, and neither changes what is read of a configuration here. */
+/* This build plugin loads a native binary not every machine has, and changes nothing that is read of a configuration here. */
 vi.mock('@tailwindcss/vite', () => ({ default: () => ({ name: 'stand-in-for-tailwind' }) }));
-vi.mock('vite-plugin-top-level-await', () => ({ default: () => ({ name: 'stand-in-for-top-level-await' }) }));
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
@@ -202,12 +201,7 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
   it("THE APPLICATION'S PAGE IS WALKED THROUGH EVERY WORKER IT STARTS AND INTO THE VAULT BUILDER", () => {
     /* RED WHEN: workers stop being followed, so the refusals above answer for the page alone. */
     const g = byName('web');
-    expect(g.entries).toEqual([
-      'apps/web/src/main.ts',
-      'packages/web-shared/src/vault-worker-entry.ts',
-      /* The vault worker starts one of its own for each proof of a private deposit. */
-      'packages/web-shared/src/vault-proof-worker-entry.ts'
-    ]);
+    expect(g.entries).toEqual(['apps/web/src/main.ts', 'packages/web-shared/src/vault-worker-entry.ts']);
     expect(g.files).toEqual(
       expect.arrayContaining([
         'packages/web-shared/src/vault-builder.ts',
@@ -222,15 +216,12 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
     );
   });
 
-  it('THE ONLY DYNAMIC NODE IMPORTS ARE THE TWO BEHIND THE DISK-BACKED KEY SOURCE', () => {
-    /* RED WHEN: a dynamic import of a Node built-in enters the web app or the wallet besides these two, which sit inside
-     * `fileKeyMaterialSource`, called by nothing a browser loads; or these two move. */
-    for (const name of ['web', 'wallet']) {
-      expect(byName(name).dynamicNode.map((n) => `${n.file} ${n.specifier}`)).toEqual([
-        'packages/core/src/midnight/wasm-proving.ts node:fs/promises',
-        'packages/core/src/midnight/wasm-proving.ts node:path'
-      ]);
-    }
+  it('NEITHER APPLICATION REACHES A DYNAMIC IMPORT OF A NODE BUILT-IN', () => {
+    const dynamicIn = (name: string) => byName(name).dynamicNode.map((n) => `${n.file} ${n.specifier}`);
+    /* RED WHEN: the page reaches a prover again, or a dynamic import of a Node built-in by any other way. */
+    expect(dynamicIn('web')).toEqual([]);
+    /* RED WHEN: the keys a test reads off the disk enter the wallet, or anything else only Node has. */
+    expect(dynamicIn('wallet')).toEqual([]);
   });
 
   it('THE LIST OF BUILDS IS EVERY VITE CONFIG, AND EACH LISTS EVERY PAGE IN ITS ROOT', () => {

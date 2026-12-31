@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  holdsAnyOther,
-  otherTokenLines,
-  otherTokensFromStored,
-  otherTokensToStored,
-  shortColour,
-  smallestUnits,
-  splitShielded
-} from './shielded-tokens.js';
+
+import { holdsAnyOther, otherTokenLines, shortColour, smallestUnits, splitShielded } from './shielded-tokens.js';
 
 /* Colours invented for the test: hex of the length the chain uses, named by
  * nothing. The wallet has no registry, so no real colour is needed here. */
@@ -45,9 +38,7 @@ describe('the whole private balance map, not one key of it', () => {
     expect(otherTokenLines({ [TOKEN_B]: 1n, [TOKEN_A]: 2n }).map(([c]) => c)).toEqual([TOKEN_A, TOKEN_B]);
   });
 
-  it('absent is not none: an unrecorded map holds nothing we know of, and is not a zero', () => {
-    /* RED WHEN an absent map is taken to hold money. */
-    expect(holdsAnyOther(undefined)).toBe(false);
+  it('is held when any amount is above nothing', () => {
     /* RED WHEN a held token is not seen, or a zero is. */
     expect(holdsAnyOther({ [TOKEN_A]: 1n })).toBe(true);
     expect(holdsAnyOther({ [TOKEN_A]: 0n })).toBe(false);
@@ -59,30 +50,5 @@ describe('the whole private balance map, not one key of it', () => {
     expect(shortColour('abc')).toBe('abc');
     /* Read as digits, so the check holds in every locale's grouping. */
     expect(smallestUnits(5_000_000n).replace(/\D/gu, '')).toBe('5000000');
-  });
-});
-
-describe('the other tokens in a saved checkpoint', () => {
-  it('round-trip, amounts exact beyond what a JavaScript number holds', () => {
-    const others = { [TOKEN_A]: 18_446_744_073_709_551_615n, [TOKEN_B]: 1n };
-    const stored = otherTokensToStored(others);
-    /* RED WHEN an amount is written as a number rather than exact text. */
-    expect(stored[TOKEN_A]).toBe('18446744073709551615');
-    /* RED WHEN reading back loses a token or a digit. */
-    expect(otherTokensFromStored(JSON.parse(JSON.stringify(stored)))).toEqual(others);
-  });
-
-  it('an older checkpoint with no map reads as NOT RECORDED, never as an empty map', () => {
-    /* RED WHEN absence is turned into {} — "holds no other token". */
-    expect(otherTokensFromStored(undefined)).toBeUndefined();
-    /* And an empty map that WAS recorded stays a recorded empty map. */
-    expect(otherTokensFromStored({})).toEqual({});
-  });
-
-  it('a damaged map is refused rather than half-read', () => {
-    /* RED WHEN any of these is accepted as a map of amounts. */
-    for (const bad of [null, [], 'x', { [TOKEN_A]: 5 }, { [TOKEN_A]: '5.5' }, { 'not-hex': '1' }]) {
-      expect(() => otherTokensFromStored(bad), JSON.stringify(bad)).toThrow();
-    }
   });
 });

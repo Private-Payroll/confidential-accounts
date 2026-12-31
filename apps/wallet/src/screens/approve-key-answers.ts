@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useText } from 'vaults-ui';
 
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
 import { giveKeyring, giveUnlockKey } from './approve-answer-keys.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
