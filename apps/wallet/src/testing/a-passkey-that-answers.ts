@@ -113,11 +113,13 @@ export async function provedFor<Why extends AskWhy>(
   stillOpen = (): boolean => true
 ): Promise<Proved<Why>> {
   const inAPage = 'window' in globalThis;
-  if (!inAPage)
+  if (!inAPage) {
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { location: { hostname: HOST, origin: HOST } }
     });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { referrer: '' } });
+  }
   try {
     const { provedAgain } = await import('../session/proved.js');
     const { passkey } = await aPasskeyThatAnswers();
@@ -126,6 +128,6 @@ export async function provedFor<Why extends AskWhy>(
     if (asked === null) throw new Error('the passkey was not used');
     return asked.proved;
   } finally {
-    if (!inAPage) Reflect.deleteProperty(globalThis, 'window');
+    if (!inAPage) for (const name of ['window', 'document']) Reflect.deleteProperty(globalThis, name);
   }
 }

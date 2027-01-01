@@ -1,4 +1,5 @@
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
+import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntentName } from 'midnight-identity/profile/request';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type * as PrivateRegistryModule from '../chain/private-registry-on-chain.js';
 import { REGISTRY_STATE, registryWorld } from '../chain/registry-entries.test-support.js';
+import CONVERSION from '../locales/conversion/en.json' with { type: 'json' };
 import EN from '../locales/en.json' with { type: 'json' };
 import { aKeyringReading, aStepContext, intent, nothingElse } from './a-company-reach.test-support.js';
 import { HEAD_REFUSALS } from './company-reach-head.js';
@@ -105,8 +107,15 @@ const refusedWith = async (name: ActIntentName, kind?: string, pinned = true): P
 /* Every ask run here: one per action, and one per kind of proposal for the actions that run a proposal by its kind. */
 const BY_KIND = new Set<string>(['approve-proposal', 'withdraw-proposal']);
 const isAnAction = (name: string): name is ActIntentName => Object.hasOwn(ACTIONS, name);
+/* An action whose ask has no place to name a company belongs to none: it moves the person's own tokens, and has no label to pin. */
+const namesACompany = (name: ActIntentName): boolean =>
+  Object.values<string>(ACT_INTENTS[name].fields).includes('company');
+const OF_NO_COMPANY = Object.keys(ACTIONS)
+  .filter(isAnAction)
+  .filter((name) => !namesACompany(name));
 const reaching = Object.keys(ACTIONS)
   .filter(isAnAction)
+  .filter(namesACompany)
   .filter((name) => !OUTSIDE_THE_HEAD.has(name))
   .flatMap((name): { readonly name: ActIntentName; readonly kind?: string }[] =>
     BY_KIND.has(name) ? Object.keys(KINDS_IN_THE_WALLET).map((kind) => ({ name, kind })) : [{ name }]
@@ -156,5 +165,35 @@ describe('another account under a pinned label', () => {
       .filter((key) => typeof words[key] !== 'string');
     /* RED WHEN: a refusal the head can raise for an action shows the person a bare key. */
     expect(unsaid).toEqual([]);
+  });
+
+  it('is never what stops an action of no company, which is handed nothing to reach one with', async () => {
+    expect(OF_NO_COMPANY.length).toBeGreaterThan(0);
+    const reached: string[] = [];
+    const stops: string[] = [];
+    for (const name of OF_NO_COMPANY) {
+      /* Every way to a company from a step, each noted as it is read. */
+      const ways: readonly PropertyKey[] = ['viewFor', 'keyring', 'person', 'invitations', 'movesWhoHolds'];
+      const ctx = new Proxy(ctxFor(name), {
+        get: (of, member) => {
+          if (ways.includes(member)) reached.push(`${name}: ${String(member)}`);
+          return Reflect.get(of, member);
+        }
+      });
+      for (const step of ACTIONS[name].steps(ctx.intent)) {
+        const stopped: unknown = await Promise.resolve(step.run(ctx)).then(
+          () => null,
+          (cause: unknown) => cause
+        );
+        if (stopped instanceof StepRefused) stops.push(stopped.words.key);
+      }
+    }
+    /* RED WHEN: an action whose ask names no company reaches for one, so its refusals would have to be raised, and said. */
+    expect(reached).toEqual([]);
+    const isOfTheHead = (key: string) => HEAD_REFUSALS.some((refusal) => key.endsWith(`.why.${refusal}`));
+    expect(stops).not.toEqual([]);
+    expect(stops.filter(isOfTheHead)).toEqual([]);
+    /* RED WHEN: words are written for a refusal that nobody can meet. */
+    expect(Object.keys(CONVERSION).filter(isOfTheHead)).toEqual([]);
   });
 });

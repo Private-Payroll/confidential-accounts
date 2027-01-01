@@ -57,6 +57,11 @@ describe('a wallet that did not answer, ran out, or could not read', () => {
   it('tells a request the wallet would not take as that', () => {
     expect(refusalOf(closed({ of: 'unreadable' }))).toBe(ACT_REFUSAL.unreadable);
   });
+
+  /* RED WHEN: a request the wallet does not let this page make is told as one that did not finish. */
+  it('tells a request this page may not make as one the wallet would not take', () => {
+    expect(refusalOf(closed({ of: 'not-allowed' }))).toBe(ACT_REFUSAL.unreadable);
+  });
 });
 
 describe('a read that ran out of time', () => {

@@ -605,6 +605,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     'packages/**',
     'apps/wallet/**',
     'apps/web/**',
+    'apps/converter/**',
     'scripts/compile-contract.sh',
     'scripts/compile-contracts.sh',
     'scripts/compile-vault.sh',
@@ -1118,7 +1119,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       'THE CHEAP ONE: the keys are built AFTER the tests that read them',
       real.replace(
-        / {6}- name: build the proving and verifier keys\n {8}run: npm run compact\n((?: {6}#[^\n]*\n| {6}- name: (?:build the vault|fetch Midnight|fetch the network|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
+        / {6}- name: build the proving and verifier keys\n {8}run: npm run compact\n((?: {6}#[^\n]*\n| {6}- name: (?:build the vault|fetch Midnight|fetch the network|copy the (?:company account|converter))[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
         '$1$2      - name: build the proving and verifier keys\n        run: npm run compact\n'
       ),
       /runs the suite after/
@@ -1134,7 +1135,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       "the vault's keys are built AFTER the tests that read them",
       real.replace(
-        /( {6}- name: build the vault's proving and verifier keys\n {8}run: npm run compact:vault -- --full\n)((?: {6}#[^\n]*\n| {6}- name: (?:fetch (?:Midnight|the network)|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
+        /( {6}- name: build the vault's proving and verifier keys\n {8}run: npm run compact:vault -- --full\n)((?: {6}#[^\n]*\n| {6}- name: (?:fetch (?:Midnight|the network)|copy the (?:company account|converter))[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
         '$2$3$1'
       ),
       /reads the vault's keys and is run by no step after they are built/
@@ -1177,8 +1178,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       "the account's keys are copied into the wallet AFTER the tests that prove with them",
       real.replace(
-        /( {6}- name: copy the company account's and the vault's keys into the wallet\n {8}run: npm run vendor-keys:account\n)( {6}- run: npm run test:run -- [^\n]*\n(?: {8}env:\n(?: {10}[^\n]*\n)*)?)/,
-        '$2$1'
+        /( {6}- name: copy the company account's and the vault's keys into the wallet\n {8}run: npm run vendor-keys:account\n)( {6}- name: copy the converter[^\n]*\n {8}run: [^\n]*\n)( {6}- run: npm run test:run -- [^\n]*\n(?: {8}env:\n(?: {10}[^\n]*\n)*)?)/,
+        '$2$3$1'
       ),
       /proves with the account's keys in the wallet and is run by no step after they are copied there/
     );

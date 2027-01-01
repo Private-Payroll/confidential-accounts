@@ -32,6 +32,7 @@ export type { CallRoute, IntentFieldKind, IntentShape, OutcomeKind } from './act
 export { entersOnly, listsRoute, routeOf, writesIn } from './act-intent-shape.js';
 
 import type { IntentShape } from './act-intent-shape.js';
+import { CONVERTER_INTENTS } from './act-intents-converter.js';
 import { SEAT_INTENTS } from './act-intents-seats.js';
 import { SETTINGS_INTENTS } from './act-intents-settings.js';
 import { HELD_BY_A_SERVICE_OUTCOME, UPKEEP_OUTCOME, VAULTS_CHANGED_OUTCOME } from './act-outcomes.js';
@@ -583,7 +584,8 @@ export const ACT_INTENTS = Object.freeze({
     outcome: Object.freeze({ state: 'code' as const, ...UPKEEP_OUTCOME })
   }),
   ...SETTINGS_INTENTS,
-  ...SEAT_INTENTS
+  ...SEAT_INTENTS,
+  ...CONVERTER_INTENTS
 }) satisfies Readonly<Record<string, IntentShape>>;
 
 export type ActIntentName = keyof typeof ACT_INTENTS & string;

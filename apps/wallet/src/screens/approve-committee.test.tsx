@@ -21,7 +21,7 @@ import type { CommitteeRequest } from 'midnight-identity/profile/request';
 import type { CommitteeAsk } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { approveBeforeThePasskey, type Consent, forgetApprovalBeforeThePasskey } from '../framing.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
@@ -43,6 +43,7 @@ const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 /* The company's label, the account that carries it, and one of its vaults. */
 const CO = standIn<CompanyLabel>('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
 const ACCOUNT = standIn<AccountAddress>('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');

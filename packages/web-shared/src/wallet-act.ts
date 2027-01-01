@@ -10,14 +10,7 @@ import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
 import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 
 import { serviceNotReached } from './hand-over.js';
-import {
-  askWallet,
-  type Openable,
-  openWalletDialog,
-  UNREADABLE_SAYS,
-  WalletClosed,
-  type WalletDialog
-} from './wallet-sign-in.js';
+import { askWallet, type Openable, openWalletDialog, WalletClosed, type WalletDialog } from './wallet-sign-in.js';
 
 /* An action the wallet runs whole, over the page's calls to the service. Its own file, with its readers from `act-channel`, so the page's
  * first download omits it (`apps/web/src/first-download.test.ts` holds that size). */
@@ -29,6 +22,8 @@ const MOST_ACT_MINUTES = 30;
 const ACT_PURPOSE =
   'To run this action from your wallet: it shows what it will do, then builds each transaction itself and ' +
   'sends it.';
+
+const ANSWER_NOT_READ_SAYS = "this page could not read your wallet's answer, so it does not know what became of this.";
 
 /** Counted for a window that ended without saying what it sent: it may have sent something, so it is never taken as nothing. */
 const SENT_UNKNOWN = 1;
@@ -322,7 +317,7 @@ export async function actInTheWallet(
     if (ended === null) {
       log("the wallet's answer could not be read");
       const started = at as StepAt | null;
-      if (started === null) throw new WalletClosed({ of: 'unreadable' }, UNREADABLE_SAYS);
+      if (started === null) throw new WalletClosed({ of: 'answer-not-read' }, ANSWER_NOT_READ_SAYS);
       return Object.freeze({
         of: 'stopped' as const,
         step: started.step,

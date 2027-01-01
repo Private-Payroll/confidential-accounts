@@ -14,15 +14,14 @@ import { SERVED_TO_THE_WALLET } from './this-builds-account-keys.js';
 
 /* Asked for here and not at the top, where a library not built yet stops the configuration with no word on why. */
 const { NETWORK } = await import('midnight-identity/network').catch(sharedPackageNotBuilt);
-const { embedderFrom, framingHeadersFor } = await import('midnight-identity/profile/origin').catch(
-  sharedPackageNotBuilt
-);
+const { listedApps } = await import('midnight-identity/profile/apps').catch(sharedPackageNotBuilt);
+const { framingHeadersFor } = await import('midnight-identity/profile/origin').catch(sharedPackageNotBuilt);
 
 const { WALLET_PORT } = await import('vaults-core/core/service-address.js').catch(sharedPackageNotBuilt);
 
-/* `frame-ancestors` works only as a response header; made from the origin the wallet reads for itself, so the page that
- * may frame it and the page it answers inside cannot disagree. An origin it would not trust stops the server here. */
-const FRAMING_HEADERS = framingHeadersFor(embedderFrom(process.env['VITE_APP_ORIGIN']));
+/* `frame-ancestors` works only as a response header; made from the list the wallet reads for itself, so the pages that may
+ * frame it and the pages it answers inside cannot disagree. An origin it would not trust stops the server here. */
+const FRAMING_HEADERS = framingHeadersFor(listedApps().map(({ origin }) => origin));
 
 /** The packages the wallet loads that carry WebAssembly: both ledgers its SDK reads, the on-chain runtime, and the provers
  * of the contracts' own circuits (zkir-v3) and the network's (zkir-v2). */
@@ -37,8 +36,8 @@ export const WASM_PACKAGES = [
 /** The most bytes the wallet's first download may be, its stylesheets counted. Lower it when the download falls. */
 export const FIRST_DOWNLOAD_BUDGET = 4_210_000;
 
-/** What workers load and never the page, the library's wallets, the ledger before this one and the provers; and what reads and
- * draws QR codes, which load with the camera and with the first code shown. */
+/** What workers load and never the page, the library's wallets, the ledger before this one and the provers; what reads and draws
+ * QR codes, which load with the camera and with the first code shown; and the converter's library, with the first conversion. */
 const KEPT_OUT = [
   ...['facade', 'dust-wallet', 'shielded', 'unshielded-wallet', 'runtime', 'capabilities', 'prover-client'].map(
     (part) => `@midnightntwrk/wallet-sdk-${part}`
@@ -48,7 +47,8 @@ const KEPT_OUT = [
   '@midnightntwrk/zkir-v2',
   '@midnightntwrk/zkir-v3',
   'jsqr',
-  'qrcode'
+  'qrcode',
+  'native-token-converter'
 ] as const;
 
 export default defineConfig(({ mode }) => ({

@@ -23,9 +23,9 @@ const MANIFEST = `${ZK_MANIFEST_DIR}/${ZK_MANIFEST_FILE_NAME}`;
 
 /**
  * Every file of this build's contracts the wallet serves, by contract and by its path in that contract's folder: the
- * circuits it proves whole, and the verifier key alone of each vault circuit it only deploys.
+ * circuits it proves whole, the token converter's among them, and the verifier key alone of each vault circuit it only deploys.
  */
-export const contractFilesServed = ({ account, vaultProved, vaultDeployed, registry }) => [
+export const contractFilesServed = ({ account, vaultProved, vaultDeployed, registry, converter = [] }) => [
   ...filesOf('account', account, PROVED),
   ...filesOf('vault', vaultProved, PROVED),
   ...filesOf(
@@ -33,7 +33,8 @@ export const contractFilesServed = ({ account, vaultProved, vaultDeployed, regis
     vaultDeployed.filter((c) => !vaultProved.includes(c)),
     VERIFIER_ALONE
   ),
-  ...filesOf('registry', registry, PROVED)
+  ...filesOf('registry', registry, PROVED),
+  ...filesOf('converter', converter, PROVED)
 ];
 
 /** Where each of those files is served, with each contract's manifest, under the wallet's keys folder. */
@@ -45,9 +46,19 @@ export const servedPathsOf = (files) => [
  * Copies one contract's files from its compile, each read and checked by Midnight.js against the manifest this build
  * pins. A file that is not that compile's is refused by name and not written; a compile that is not this build's gives none.
  * @param compiled the folder the contract's compile wrote, from the repository's root
+ * @param builtBy the command that brings the right compile, for whoever has another
  * @returns how many files were refused
  */
-export async function vendorContractKeys({ contract, compiled, files, pinned, repoRoot, keysDir, log = console.log }) {
+export async function vendorContractKeys({
+  contract,
+  compiled,
+  files,
+  pinned,
+  repoRoot,
+  keysDir,
+  builtBy = '`npm run compact` and `npm run compact:vault -- --full` build it.',
+  log = console.log
+}) {
   const from = path.join(repoRoot, compiled);
   const write = (file, bytes) => {
     const target = path.join(keysDir, contract, file);
@@ -63,7 +74,7 @@ export async function vendorContractKeys({ contract, compiled, files, pinned, re
   } catch (e) {
     refuse(MANIFEST, e);
     log(`     ${compiled} is not the compile this build was made with, so none of its keys were copied.`);
-    log('     `npm run compact` and `npm run compact:vault -- --full` build it.');
+    log(`     ${builtBy}`);
     return 1;
   }
   const built = new NodeZkConfigProvider(from, { verify: 'require', expectedManifestHash: pinned });

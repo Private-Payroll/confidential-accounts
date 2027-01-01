@@ -58,6 +58,7 @@ async function asked(origin: string, kind: 'addresses-and-balances' | 'sign-in',
     removeEventListener: () => undefined
   };
   const now = () => at;
+  vi.stubEnv('VITE_APP_ORIGIN', origin);
   render(
     <BalanceEnginesContext.Provider value={engines}>
       <Approve identity={identity} secret={SECRET} view={view} now={now} embedder={origin} />

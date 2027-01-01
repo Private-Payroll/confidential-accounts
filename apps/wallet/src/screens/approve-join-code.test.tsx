@@ -17,7 +17,7 @@ import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { receivingAddressesOf } from '../accounts/derived.js';
 import type { Consent } from '../framing.js';
@@ -39,6 +39,7 @@ const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 const CO = companyLabelFrom(`co_${'d5'.repeat(32)}`);
 const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 /* The chain, as this wallet reads it: the account carries the company's label. */

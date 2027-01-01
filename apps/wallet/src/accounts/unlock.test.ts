@@ -38,7 +38,7 @@ import {
   unlockKeyFor
 } from 'midnight-identity/profile/unlock';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { WALLET_ACCOUNTS } from './subwallets.js';
 
@@ -51,6 +51,7 @@ const UNLOCK = fileURLToPath(new URL('../../../../packages/identity/src/profile/
 const NOW = 1_755_000_000_000;
 const A = 'https://payroll-a.example';
 const B = 'https://payroll-b.example';
+vi.stubEnv('VITE_APP_ORIGIN', A);
 
 /** Two companies by their labels, and the account the first one's label sits on. */
 const ACCOUNT_A = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Channel, ChannelState, ChannelWindow } from './channel.js';
 import {
@@ -16,6 +16,7 @@ import {
 const NOW = 1_755_000_000_000;
 const EMBEDDER = 'https://app.payroll-a.example';
 const STRANGER = 'https://evil.example';
+vi.stubEnv('VITE_APP_ORIGIN', EMBEDDER);
 
 const signIn = (): Record<string, unknown> => ({
   schema: 'midnight-identity/disclosure-request/v1',

@@ -9,11 +9,11 @@ const MANIFEST = 'compiler/contract-manifest.json';
 
 /** One contract's files, each checked on every read against the manifest this build pins, never one served without it.
  * One the browser kept and that is refused is dropped and read from the host, once. */
-class ContractKeys extends FetchZkConfigProvider<string> {
+class ContractKeys<K extends string> extends FetchZkConfigProvider<K> {
   readonly #kept: KeysKept;
   readonly #at: string;
 
-  constructor(at: string, contract: ReleasedContract, pinned: string) {
+  constructor(at: string, contract: string, pinned: string) {
     const kept = new KeysKept(contract, pinned);
     super(at, { verify: 'require', expectedManifestHash: pinned, fetchFunc: kept.read });
     this.#kept = kept;
@@ -35,13 +35,13 @@ class ContractKeys extends FetchZkConfigProvider<string> {
     }
   }
 
-  override getProverKey(circuit: string) {
+  override getProverKey(circuit: K) {
     return this.#read(`keys/${encodeURIComponent(circuit)}.prover`, () => super.getProverKey(circuit));
   }
-  override getVerifierKey(circuit: string) {
+  override getVerifierKey(circuit: K) {
     return this.#read(`keys/${encodeURIComponent(circuit)}.verifier`, () => super.getVerifierKey(circuit));
   }
-  override getZKIR(circuit: string) {
+  override getZKIR(circuit: K) {
     return this.#read(`zkir/${encodeURIComponent(circuit)}.bzkir`, () => super.getZKIR(circuit));
   }
   override getArtifactRuntimeVersion() {
@@ -49,11 +49,18 @@ class ContractKeys extends FetchZkConfigProvider<string> {
   }
 }
 
+/** The files of the contract served from the folder `name`, each checked against the manifest whose hash is `pinned`. */
+export const checkedKeysAt = <K extends string = string>(
+  at: string,
+  name: string,
+  pinned: string
+): ZKConfigProvider<K> => new ContractKeys(`${at}/${name}`, name, pinned);
+
 const contractKeysAt = (at: string, contract: ReleasedContract): ZKConfigProvider<string> => {
   const pinned = newestManifestOf(contract);
   if (pinned === undefined)
     throw new Error(`this build pins no manifest for the ${contract}'s keys, so none of them can be checked or used.`);
-  return new ContractKeys(`${at}/${contract}`, contract, pinned);
+  return checkedKeysAt(at, contract, pinned);
 };
 
 /** The three contracts' files, each contract's from its own folder under the wallet's keys. */

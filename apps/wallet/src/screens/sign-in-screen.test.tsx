@@ -6,7 +6,7 @@ import { EMAIL, GIVEN_NAME, REGISTRY } from 'midnight-identity/profile/attribute
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { verify } from 'midnight-identity/profile/disclosure';
 import { emptyProfile, grantTo, selfAssert } from 'midnight-identity/profile/model';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NETWORK } from '../config.js';
 import { disclosureIn, messageFrom } from '../testing/a-message.js';
@@ -77,6 +77,7 @@ const open = (data: unknown = signIn(), origin = ORIGIN) => {
       /* torn down by cleanup */
     }
   };
+  vi.stubEnv('VITE_APP_ORIGIN', origin);
   render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={origin} />);
   for (const h of handlers) {
     h(messageFrom(opener, origin, data));

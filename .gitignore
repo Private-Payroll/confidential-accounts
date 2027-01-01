@@ -87,6 +87,7 @@ logs/
 /packages/identity/.vite-cache/
 /apps/wallet/dist/
 /apps/wallet/public/keys/
+/apps/converter/public/keys/
 
 # The stable test wallet's seed. A test fixture, nobody's money - but a seed is
 # a seed, and no seed is ever committed.

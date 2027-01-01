@@ -1,0 +1,28 @@
+/* The page's stylesheet: the kit's, and this page's own files as a source of class names, its tests left out. */
+@import 'vaults-ui/styles.css';
+@import 'vaults-ui/trace.css';
+
+@source "./";
+@source not "./**/*.test.*";
+@source not "./**/*.test-support.*";
+
+/* On a phone every control is at least 44 px high, the small ones too. */
+@media (max-width: 40rem), (pointer: coarse) {
+  button,
+  input,
+  [role='tab'],
+  [data-slot='button'],
+  a[data-touch] {
+    min-height: 2.75rem;
+  }
+
+  button[data-size^='icon'],
+  [data-slot='button'][data-size^='icon'] {
+    min-width: 2.75rem;
+  }
+
+  a[data-touch] {
+    display: inline-flex;
+    align-items: center;
+  }
+}

@@ -19,7 +19,7 @@ import { parseAsk } from 'midnight-identity/profile/request';
 import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import type { ComponentProps } from 'react';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { liveLeafReader } from '../chain/seat-leaf.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
@@ -39,6 +39,7 @@ const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
 const OTHER = companyLabelFrom('co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e');
 const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');

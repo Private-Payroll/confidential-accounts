@@ -1,9 +1,5 @@
 /** Asks the signed-in person's own wallet to sign their records key for the seat they hold and to say who holds the
  * company's account now, every answer checked against this page's own expectations; no key crosses. */
-import {
-  type AddressesAndBalancesShown,
-  readAddressesAndBalancesAnswer
-} from 'midnight-identity/profile/addresses-and-balances';
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
 import {
   type AccountHoldersRead,
@@ -247,62 +243,4 @@ export async function askWalletWhoHolds(
     ...(read.roles === undefined ? {} : { roles: read.roles }),
     indexer: read.indexer
   };
-}
-
-/* ------------------------------------------------------------------ the private address and the balances, after one press */
-
-const ADDRESSES_AND_BALANCES_WINDOW_MS = 10 * 60_000;
-const ADDRESSES_AND_BALANCES_PURPOSE =
-  'So this page can show you where your wallet receives privately and what it holds: your wallet shows you exactly what ' +
-  'it will hand over, and hands it over only if you press. Nothing is signed.';
-
-/** The wallet's answer was not believed: `code` says why (`not-an-answer`, `origin-mismatch`, `nonce-mismatch`). */
-export class WalletDidNotShowAddressesAndBalances extends Error {
-  constructor(
-    readonly code: string,
-    message: string
-  ) {
-    super(message);
-    this.name = 'WalletDidNotShowAddressesAndBalances';
-  }
-}
-
-interface AddressesAndBalancesAsked {
-  readonly atOrigin: string;
-  readonly name: string;
-  readonly rdns: string;
-  readonly now?: () => number;
-  readonly nonce?: string;
-}
-
-/** Where the person's wallet receives privately and what it holds, handed over only on their press each time; a side
- * it could not read is null, never zero, and an answer carrying the public address is not believed.
- * @throws `WalletClosed` on a refusal, a decline or no answer; `WalletDidNotShowAddressesAndBalances` when not believed. */
-export async function askWalletForAddressesAndBalances(
-  view: Openable,
-  walletOrigin: string,
-  ask: AddressesAndBalancesAsked,
-  dialog?: WalletDialog
-): Promise<{ readonly shown: AddressesAndBalancesShown; readonly at: number }> {
-  const now = ask.now ?? (() => Date.now());
-  const nonce = ask.nonce ?? toHex(randomBytes(16));
-  const answer = await askWallet(
-    view,
-    walletOrigin,
-    Object.freeze({
-      schema: REQUEST_SCHEMA,
-      kind: 'addresses-and-balances' as const,
-      requester: Object.freeze({ name: ask.name, rdns: ask.rdns }),
-      purpose: ADDRESSES_AND_BALANCES_PURPOSE,
-      nonce,
-      expiresAt: now() + ADDRESSES_AND_BALANCES_WINDOW_MS
-    }),
-    dialog
-  );
-  const read = readAddressesAndBalancesAnswer(answer, { atOrigin: ask.atOrigin, expectingNonce: nonce });
-  if (!read.ok) {
-    const refused = read as Extract<typeof read, { ok: false }>;
-    throw new WalletDidNotShowAddressesAndBalances(refused.code, refused.says);
-  }
-  return { shown: read.shown, at: read.at };
 }

@@ -204,7 +204,9 @@ export default defineConfig(
       // Plain choices of how a page looks, read while it is drawn.
       'apps/wallet/src/shell/prefs.ts',
       'apps/web/src/preferences.ts',
-      'apps/web/src/adapters/kept-{folds,skips}.ts'
+      'apps/web/src/adapters/kept-{folds,skips}.ts',
+      // The converter's page keeps its payments at an address of its own, where there is no wallet and nothing to forget.
+      'apps/converter/src/kept.ts'
     ],
     rules: {
       'no-restricted-globals': ['error', ...STORES_OF_THE_BROWSER, 'caches'],

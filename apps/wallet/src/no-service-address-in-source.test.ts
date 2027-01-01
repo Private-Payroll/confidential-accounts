@@ -17,7 +17,9 @@ const NOT_SHIPPED = /(\.test\.tsx?|\.test-support\.tsx?|\.fixtures\.ts|\.d\.ts)$
 /** Every address the shipping source may write, by file, with what it is. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   /* An address under a name that never resolves, so a rehearsal reaches nothing. */
-  'apps/wallet/src/chain/rehearsal.ts': ['https://rehearsal.invalid/graphql', 'wss://rehearsal.invalid/graphql/ws']
+  'apps/wallet/src/chain/rehearsal.ts': ['https://rehearsal.invalid/graphql', 'wss://rehearsal.invalid/graphql/ws'],
+  /* Where a person without Lace may get it: a link they press, and the page asks it nothing. */
+  'apps/converter/src/screens/chooser.tsx': ['https://www.lace.io']
 };
 
 /** Every address written as a string in `source`, comments left out. */

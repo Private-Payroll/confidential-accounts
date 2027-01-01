@@ -65,7 +65,7 @@ export function ConfirmWhatWasRead({
         buttons={
           <>
             <Button size="lg" type="button" variant="outline" onClick={() => answer(false)} data-act-stop>
-              {t('act.stop')}
+              {t(asks === 'send' ? 'act.confirm.send-no' : 'act.stop')}
             </Button>
             <Button size="lg" type="button" onClick={() => answer(true)} disabled={!consent.ok} data-act-confirm-button>
               {t(`act.confirm.${of}button`)}

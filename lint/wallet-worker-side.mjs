@@ -1,6 +1,7 @@
 // The files the wallet's workers run and no screen loads: they, and what takes a value from them, load the wallet SDK's wallets.
 
-export const WALLET_WORKER_SIDE = [
+const CHAIN = [
+  'a-finished-call-checked',
   'account-builder',
   'account-builder-worker',
   'balance',
@@ -31,5 +32,13 @@ export const WALLET_WORKER_SIDE = [
   'vault-builder',
   'vault-builder-worker',
   'wallet-worker',
-  'wallet-worker-entry'
-].map((name) => `apps/wallet/src/chain/${name}.ts`);
+  'wallet-worker-entry',
+  'what-leaves-this-wallet'
+];
+
+const CONVERTER = ['conversion-paid', 'only-this-conversion', 'pays-a-conversion', 'providers'];
+
+export const WALLET_WORKER_SIDE = [
+  ...CHAIN.map((name) => `apps/wallet/src/chain/${name}.ts`),
+  ...CONVERTER.map((name) => `apps/wallet/src/actions/converter/${name}.ts`)
+];

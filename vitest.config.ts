@@ -25,6 +25,8 @@ const SUITE = [
   // The web application and its component kit, so their first test is collected.
   'apps/web/**/*.test.{ts,tsx}',
   'packages/ui/**/*.test.{ts,tsx}',
+  // The token converter's page.
+  'apps/converter/**/*.test.{ts,tsx}',
   // The browser code both web applications share.
   'packages/web-shared/src/**/*.test.{ts,tsx}',
   // The rules and chain code the service and both web applications share.
@@ -59,6 +61,7 @@ export const projectOf = (rel: string): string => {
     if (/^every-(screen|first-opening)-reads-once/.test(name)) return 'web-screens-reads-seats';
     return 'web-screens';
   }
+  if (rel.startsWith('apps/converter/')) return 'converter-page';
   if (rel.startsWith('src/server/')) {
     if (/^(a-(seat|person|company-seats)|two-devices)/.test(name)) return 'service-seating';
     if (/^a-signer/.test(name)) return 'service-signers';

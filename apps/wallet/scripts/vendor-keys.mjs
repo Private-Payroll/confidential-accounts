@@ -8,6 +8,13 @@ import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
 
 import { contractFilesServed, servedPathsOf, vendorContractKeys } from './vendor-contract-keys.mjs';
 import {
+  CONVERTER,
+  CONVERTER_CIRCUITS,
+  converterFiles,
+  converterSource,
+  vendorConverterKeys
+} from './vendor-converter-keys.mjs';
+import {
   everyOtherCircuit,
   networkFilesServed,
   sizesToVendor,
@@ -36,21 +43,24 @@ const leftBehind = ({ keysDir, graveyard, folders, expected, prune, command, ref
 /** Every file of this build's contracts the wallet serves. */
 async function contractFiles() {
   const circuits = await fromTheRepository('apps/wallet/src/chain/account-circuits.ts');
-  return contractFilesServed({
+  const own = contractFilesServed({
     account: circuits.ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
     vaultProved: circuits.VAULT_CIRCUITS_THE_WALLET_PROVES,
     vaultDeployed: circuits.VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
     registry: circuits.REGISTRY_CIRCUITS_THE_WALLET_PROVES
   });
+  return [...own, ...converterFiles()];
 }
+
+/** The folders of the wallet's keys that a run with --account fills. */
+const CONTRACT_FOLDERS = [...Object.keys(CONTRACT_TABLE), CONVERTER];
 
 /** This build's contract keys, copied from each compile. @returns what was refused, and that with the old files */
 async function contractKeys({ keysDir, graveyard }) {
   const { newestManifestOf } = await fromTheRepository('packages/identity/src/wallet/released-versions.ts');
   const files = await contractFiles();
-  const contracts = Object.keys(CONTRACT_TABLE);
   let refused = 0;
-  for (const contract of contracts) {
+  for (const contract of Object.keys(CONTRACT_TABLE)) {
     refused += await vendorContractKeys({
       contract,
       compiled: CONTRACT_TABLE[contract].compiled,
@@ -60,10 +70,11 @@ async function contractKeys({ keysDir, graveyard }) {
       keysDir
     });
   }
+  refused += await vendorConverterKeys({ keysDir });
   const all = leftBehind({
     keysDir,
     graveyard,
-    folders: contracts,
+    folders: CONTRACT_FOLDERS,
     expected: servedPathsOf(files),
     prune: false,
     command: 'npm run vendor-keys:account',
@@ -72,11 +83,23 @@ async function contractKeys({ keysDir, graveyard }) {
   return { refused, all };
 }
 
+/** The converter's circuits, whose sizes say which parameters its proofs need. */
+const converterCircuits = () => {
+  const converter = converterSource();
+  if (converter === null) return [];
+  return CONVERTER_CIRCUITS.map((circuit) => ({
+    label: `${circuit} (${CONVERTER})`,
+    ir: path.join(REPO_ROOT, converter.compiled, 'zkir', `${circuit}.bzkir`),
+    kind: 'contract'
+  }));
+};
+
 /** The parameter sizes to vendor: read off this build's compiled circuits and the ledger's, or the sizes --k asks for. */
 async function parameterSizes(kArg, keysDir = KEYS_DIR) {
   const { everyCompiledCircuit, parametersNeeded } = await fromTheRepository('src/server/proving-parameters-needed.ts');
   const compiled = (contract) => path.join(REPO_ROOT, CONTRACT_TABLE[contract].compiled);
-  const listed = everyCompiledCircuit({ compiled: compiled('vault'), account: compiled('account') });
+  const own = everyCompiledCircuit({ compiled: compiled('vault'), account: compiled('account') });
+  const listed = [...own, ...converterCircuits()];
   const { needs, unread } = await parametersNeeded(everyOtherCircuit({ listed, repoRoot: REPO_ROOT, keysDir }));
   for (const why of unread) console.log(`  !! REFUSED the size of ${why}; no parameter is fetched for it.`);
   const { sizes, refusal } = sizesToVendor({
@@ -115,7 +138,7 @@ async function setAside(account, { keysDir, graveyard, sizesOf }) {
     console.log('  Nothing was moved, fetched or copied.');
     return 1;
   }
-  const folders = account ? Object.keys(CONTRACT_TABLE) : ['zswap', 'dust'];
+  const folders = account ? CONTRACT_FOLDERS : ['zswap', 'dust'];
   const command = account ? 'npm run vendor-keys:account' : 'npm run vendor-keys';
   leftBehind({ keysDir, graveyard, folders, expected, prune: true, command, refused: 0 });
   console.log('  Nothing was fetched or copied.');

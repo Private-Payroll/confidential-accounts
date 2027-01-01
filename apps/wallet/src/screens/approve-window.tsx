@@ -1,5 +1,5 @@
 /** The window for an ask that reaches a locked wallet. */
-import type { Channel, Framing } from 'midnight-identity/profile/channel';
+import type { Channel, Framing, Refusal } from 'midnight-identity/profile/channel';
 import {
   type AccountAddress,
   type CompanyLabel,
@@ -13,9 +13,10 @@ import { Button, Section, useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { openWallet } from '../accounts/wallets-held.js';
-import { useShown } from '../actions/act-said-in-its-window.js';
+import { AskHeadline, InItsOwnWords, useShown } from '../actions/act-said-in-its-window.js';
+import type { Words } from '../actions/definition.js';
 import { actionFor } from '../actions/registry.js';
-import { HeadlineWithItsSite } from '../actions/window-lines.js';
+import { say } from '../actions/window-lines.js';
 import { AskBar } from '../components/ask-bar.js';
 import { useBeforeMoney } from '../components/before-money.js';
 import { ErrorNote, StatusNote } from '../components/ui.js';
@@ -24,7 +25,7 @@ import { rememberPick } from '../lib/signed-in-here.js';
 import { type Session, useSession } from '../session.js';
 import { ConsentRefused } from './approve-consent-refused.js';
 import { NoPasskeySaid, NoPasskeyToAnswer } from './approve-no-passkey.js';
-import { isPayingAsk } from './approve-slot.js';
+import { picksItsAccount } from './approve-slot.js';
 import { headlineFor, Warnings, WhatItDoes } from './approve-window-says.js';
 import { useWalletThatOpens, WhichWalletOpens } from './approve-window-wallets.js';
 import { AskOver } from './ask-over.js';
@@ -112,6 +113,7 @@ function AskDetails({ request }: { readonly request: Ask }): ReactNode {
 /** Approve and Decline, with what stands in the way of Approve and what the passkey said. */
 function ApproveActions({
   request,
+  approving,
   choosesAfter,
   goOn,
   canApprove,
@@ -124,6 +126,8 @@ function ApproveActions({
   refused
 }: {
   readonly request: Ask;
+  /** What stands beside Approve. */
+  readonly approving: Words;
   readonly choosesAfter: boolean;
   /** The words of the press where it goes on without a way back. */
   readonly goOn: string | null;
@@ -141,7 +145,7 @@ function ApproveActions({
     <>
       {!choosesAfter && (
         <p className="m-0 text-sm text-muted-foreground" data-passkey-is-the-approval>
-          {t('ask.approve-with-passkey')}
+          {say(t, approving)}
         </p>
       )}
       <AskBar
@@ -238,7 +242,7 @@ export function ApproveWindow({
     if (!canApprove) return;
     approveBeforeThePasskey(request);
     /* Kept for this ask and checked once open: the account picked here, or that the opened wallet offers this site one. */
-    if (isPayingAsk(request)) keepPayingPick(request, which.payingPick());
+    if (picksItsAccount(request)) keepPayingPick(request, which.payingPick());
     setTried(true);
     /* A wallet picked from the list for an ask that is not a sign-in is kept for this page, so the list is not
      * offered again; a sign-in keeps the wallet that answers it when it is answered. */
@@ -250,37 +254,45 @@ export function ApproveWindow({
     if (opens !== walletId && switchTo(opens).name !== 'locked') return;
     void unlock({ onlyTheOpenWallet: true, onlyThatWallet: true });
   };
-  const decline = (): void => {
+  const decline = (why: Refusal = 'declined'): void => {
     forgetApprovalBeforeThePasskey();
     forgetPayingPick();
-    channel?.refuse('declined');
+    channel?.refuse(why);
     setDeclined(true);
   };
 
-  const headline = headlineFor(request, action, t);
+  const own = shown.of === 'read' ? shown.own : null;
+  if (own?.refused) return <InItsOwnWords own={own} said={own.refused} onClose={() => decline('not-allowed')} />;
 
   return (
-    <>
-      <h1 data-ask-window={request.kind} data-headline>
-        <HeadlineWithItsSite site={origin}>{headline}</HeadlineWithItsSite>
-      </h1>
+    <InItsOwnWords own={own}>
+      <AskHeadline kind={request.kind} common={headlineFor(request, action, t)} site={origin} own={own} />
       {hasPasskey ? onChain && before.notice : <NoPasskeySaid wallet={nameOf(opens)} />}
       <WhatItDoes request={request} action={action} shown={shown} />
       <Warnings request={request} />
       {company !== null && <CompanySection request={request} company={company} check={check} />}
 
-      <WhichWalletOpens request={request} which={which} busy={busy} looking={looking} />
+      {(action?.own === undefined || own !== null) && (
+        <WhichWalletOpens
+          request={request}
+          which={which}
+          paysFrom={own?.paysFrom ?? null}
+          busy={busy}
+          looking={looking}
+        />
+      )}
 
       <AskDetails request={request} />
 
       {hasPasskey ? (
         <ApproveActions
           request={request}
+          approving={own?.approving ?? { key: 'ask.approve-with-passkey' }}
           choosesAfter={choosesAfter}
           goOn={onChain ? before.goOn : null}
           canApprove={canApprove}
           approve={approve}
-          decline={decline}
+          decline={() => decline()}
           consent={consent}
           busy={busy}
           error={error}
@@ -291,9 +303,9 @@ export function ApproveWindow({
         <NoPasskeyToAnswer
           turnToIt={() => openWallet(opens)}
           chooseAnother={wallets.length > 1 && !offerList ? () => setChoosesAnother(true) : null}
-          decline={decline}
+          decline={() => decline()}
         />
       )}
-    </>
+    </InItsOwnWords>
   );
 }

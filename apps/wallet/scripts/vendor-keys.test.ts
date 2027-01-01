@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import {
 } from '../src/chain/account-circuits.js';
 import { contractKeys, contractKeySources } from '../src/chain/contract-keys.js';
 import { contractFilesServed, servedPathsOf, vendorContractKeys } from './vendor-contract-keys.mjs';
+import { CONVERTER_CIRCUITS, converterFiles, converterSource, vendorConverterKeys } from './vendor-converter-keys.mjs';
 import { missingKeys, missingKeysSaid, vendorKeys } from './vendor-keys.mjs';
 import { againWith } from './vendor-keys-again.mjs';
 import {
@@ -94,11 +95,14 @@ describe('the keys land in the folder the wallet serves', () => {
         account: ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
         vaultProved: VAULT_CIRCUITS_THE_WALLET_PROVES,
         vaultDeployed: VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
-        registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES
+        registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
+        converter: CONVERTER_CIRCUITS
       })
     );
     const whole = (contract: string, c: string) =>
       [`keys/${c}.prover`, `keys/${c}.verifier`, `zkir/${c}.bzkir`].map((f) => `${contract}/${f}`);
+    // RED WHEN: a token made private cannot be turned back, for want of a key to prove it with
+    expect(CONVERTER_CIRCUITS).toEqual(['wrap', 'redeem']);
     // RED WHEN: a payment finds no key to prove one of its circuits with, a merge of the vault's notes among them
     expect(VAULT_CIRCUITS_THE_WALLET_PROVES).toContain('mergeNotes');
     const wanted = [
@@ -106,7 +110,8 @@ describe('the keys land in the folder the wallet serves', () => {
       ...VAULT_CIRCUITS_THE_WALLET_PROVES.flatMap((c) => whole('vault', c)),
       ...VAULT_CIRCUITS_THE_WALLET_DEPLOYS.map((c) => `vault/keys/${c}.verifier`),
       ...REGISTRY_CIRCUITS_THE_WALLET_PROVES.flatMap((c) => whole('registry', c)),
-      ...Object.keys(COMPILED).map((c) => `${c}/compiler/contract-manifest.json`)
+      ...CONVERTER_CIRCUITS.flatMap((c) => whole('converter', c)),
+      ...[...Object.keys(COMPILED), 'converter'].map((c) => `${c}/compiler/contract-manifest.json`)
     ];
     // RED WHEN: a prover the wallet never uses, 180 MB for the largest, is copied and served
     expect([...served].sort()).toEqual([...new Set(wanted)].sort());
@@ -183,6 +188,44 @@ describe("a contract's keys are copied from this build's compile alone", () => {
     expect(await run('account', pinned)).toBe(1);
     expect(filesIn(keysDir)).toEqual([]);
     expect(said.lines.join('\n')).toMatch(/contracts\/managed-vault is not the compile this build was made with/u);
+  });
+});
+
+describe("the token converter's keys are copied from its package", () => {
+  const run = (source = converterSource()) => {
+    const keysDir = mkdtempSync(join(tmpdir(), 'vendor-converter-'));
+    const said = quiet();
+    return { keysDir, said, refused: vendorConverterKeys({ keysDir, source, log: said.log }) };
+  };
+
+  it('each file whole, where its own provider looks', async () => {
+    const { keysDir, refused } = run();
+    expect(await refused).toBe(0);
+    // RED WHEN: the wallet serves the converter's files where its own provider does not look, or none of them
+    expect(filesIn(keysDir)).toEqual([...servedPathsOf(converterFiles())].sort());
+    const from = join(REPO_ROOT, converterSource()?.compiled ?? '');
+    for (const { file } of converterFiles())
+      expect(sha(readFileSync(join(keysDir, 'converter', file))), file).toBe(sha(readFileSync(join(from, file))));
+    rmSync(keysDir, { recursive: true });
+  });
+
+  it('and none from a package that is not the release its library pins', async () => {
+    const its = converterSource();
+    if (its === null) throw new Error('this network has no converter');
+    const { keysDir, said, refused } = run({ ...its, pinned: 'c'.repeat(64) });
+    // RED WHEN: keys of another converter are served, and every conversion fails after its proof
+    expect(await refused).toBe(1);
+    expect(filesIn(keysDir)).toEqual([]);
+    expect(said.lines.join('\n')).toContain('installs it');
+  });
+
+  it('nowhere on a network that has no converter', async () => {
+    const network = 'a-network-without-one';
+    // RED WHEN: a wallet for such a network cannot be given any key at all
+    expect(converterSource(network)).toBeNull();
+    const keysDir = mkdtempSync(join(tmpdir(), 'vendor-converter-'));
+    expect(await vendorConverterKeys({ keysDir, network, log: quiet().log })).toBe(0);
+    expect(filesIn(keysDir)).toEqual([]);
   });
 });
 
@@ -376,7 +419,8 @@ describe('PRUNE sets the old files aside and does nothing else', () => {
         account: ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
         vaultProved: VAULT_CIRCUITS_THE_WALLET_PROVES,
         vaultDeployed: VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
-        registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES
+        registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
+        converter: CONVERTER_CIRCUITS
       })
     );
   }

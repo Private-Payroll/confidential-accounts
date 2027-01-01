@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
+
 import { REGISTRY } from './attributes.js';
-import { PROGRESS_SCHEMA, RequestError, asked, parseAsk, parseRequest } from './request.js';
-import { READY_PING, listen } from './channel.js';
-import type { ChannelState, ChannelWindow } from './channel.js';
+import type { ActEnded, ChannelState, ChannelWindow } from './channel.js';
+import { ACT_ENDED_SCHEMA, listen, READY_PING } from './channel.js';
+import { asked, parseAsk, parseRequest, PROGRESS_SCHEMA, RequestError } from './request.js';
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
+
+/** The refusal `work` ends in, which a test expects of it. */
+const refusalOf = (work: () => unknown): RequestError => {
+  try {
+    work();
+  } catch (e) {
+    if (e instanceof RequestError) return e;
+    throw e;
+  }
+  throw new Error('should have refused');
+};
 
 const wire = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   schema: 'midnight-identity/disclosure-request/v1',
@@ -21,32 +34,24 @@ const wire = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...over
 });
 
-describe('§5.3 — THE ORIGIN IS OBSERVED, NEVER CLAIMED', () => {
+describe('THE ORIGIN IS OBSERVED, NEVER CLAIMED', () => {
   it('the parsed request carries the origin the PARSER was handed', () => {
     const request = parseRequest(wire(), ORIGIN, NOW);
     expect(request.requester.origin).toBe(ORIGIN);
   });
 
   it('A REQUEST THAT NAMES ITS OWN ORIGIN IS REFUSED BY NAME, NOT IGNORED', () => {
-    /* Ignoring it would leave an honest sender believing it was honoured, and
-     * would leave a dishonest one free to try again. */
+    /* Ignoring it would leave an honest sender believing it was honoured, and a dishonest one free to try again. */
     for (const payload of [
       wire({ requester: { name: 'A', rdns: 'a', origin: 'https://someone-else.example' } }),
       wire({ origin: 'https://someone-else.example' })
     ]) {
-      try {
-        parseRequest(payload, ORIGIN, NOW);
-        throw new Error('should have refused');
-      } catch (e) {
-        expect(e).toBeInstanceOf(RequestError);
-        expect((e as RequestError).code).toBe('claims-its-own-origin');
-      }
+      expect(refusalOf(() => parseRequest(payload, ORIGIN, NOW)).code).toBe('claims-its-own-origin');
     }
   });
 
   it('even an origin that AGREES with the observed one is refused', () => {
-    /* The field is not checked, it is absent. A field that is sometimes read
-     * is a field that can be made to be read. */
+    /* The field is not checked, it is absent: one that is sometimes read can be made to be read. */
     expect(() => parseRequest(wire({ requester: { name: 'A', rdns: 'a', origin: ORIGIN } }), ORIGIN, NOW)).toThrow(
       RequestError
     );
@@ -61,18 +66,13 @@ describe('§5.3 — THE ORIGIN IS OBSERVED, NEVER CLAIMED', () => {
 
 describe('the request is parsed, never guessed', () => {
   it('a different schema is refused with both names in the sentence', () => {
-    try {
-      parseRequest(wire({ schema: 'something/else' }), ORIGIN, NOW);
-      throw new Error('should have refused');
-    } catch (e) {
-      expect((e as RequestError).code).toBe('wrong-schema');
-      expect((e as Error).message).toContain('something/else');
-    }
+    const refused = refusalOf(() => parseRequest(wire({ schema: 'something/else' }), ORIGIN, NOW));
+    expect(refused.code).toBe('wrong-schema');
+    expect(refused.message).toContain('something/else');
   });
 
   it('a want that does not say whether it is required is refused, never defaulted', () => {
-    /* Required and optional are shown differently and the difference is not
-     * the wallet's to guess. */
+    /* Required and optional are shown differently, and the difference is not the wallet's to guess. */
     expect(() => parseRequest(wire({ wants: [{ attribute: 'given-name' }] }), ORIGIN, NOW)).toThrow(RequestError);
   });
 
@@ -100,7 +100,7 @@ describe('the request is parsed, never guessed', () => {
   });
 });
 
-describe('§3.4 — the requester cannot define an attribute', () => {
+describe('the requester cannot define an attribute', () => {
   it('an unknown name is SHOWN as unknown and never becomes an attribute', () => {
     const request = parseRequest(
       wire({
@@ -118,25 +118,8 @@ describe('§3.4 — the requester cannot define an attribute', () => {
     expect(REGISTRY.knows('national-insurance-number')).toBe(false);
   });
 
-  /**
-   * **THIS CHANGED FROM `not read` TO `refused`, AND THE REASON IS THE
-   * REASON THE ORIGIN IS REFUSED.**
-   *
-   * When this was written the only extra field a requester could put on a want
-   * was a RULE, and a rule genuinely could not do anything: the registry is
-   * ours, so the worst case was a requester believing it had been honoured.
-   * **A VALUE is not like that.** The first derived attribute is a receiving
-   * address, and a want carrying one would be a payer naming where a payee is
-   * paid. Dropping the field silently is what leaves an honest requester
-   * believing it counted and a dishonest one free to try — the same family, and
-   * the same sentence `origin` is already refused in.
-   *
-   * So the shape is refused rather than the names being enumerated: a list of
-   * forbidden keys is a list somebody extends after the fact, and the field
-   * after `address` would not be on it. The rule this test used to pin —
-   * **that our definition is untouched** — is asserted below and is stronger
-   * for the request never having been served at all.
-   */
+  /* Refused, not dropped: a want carrying a value would be a payer naming where a payee is paid, and dropping it in silence
+   * leaves an honest page believing it counted. The shape is refused, so no list of forbidden names has to be kept. */
   it('A REQUEST THAT NAMES AN ADDRESS IS NOT SERVED THAT ADDRESS', () => {
     /* The one that costs money: a payer proposing the payee's own address. */
     expect(() =>
@@ -167,8 +150,7 @@ describe('§3.4 — the requester cannot define an attribute', () => {
       )
     ).toThrow(/telling somebody where their own money goes/u);
 
-    /* A sign-in and an unlock have no `wants` to hide one in, and the refusal
-     * is read before the kind is, so it covers all three. */
+    /* A sign-in has no `wants` to hide one in: the refusal is read before the kind is, so it covers every kind. */
     expect(() =>
       parseAsk(
         wire({
@@ -180,33 +162,11 @@ describe('§3.4 — the requester cannot define an attribute', () => {
       )
     ).toThrow(RequestError);
 
-    /* THE CODES ARE THEIR OWN, because a refusal that named the wrong place
-     * would tell a requester something untrue about its own message. */
-    try {
-      parseRequest(
-        wire({
-          wants: [{ attribute: 'given-name', required: true, address: 'anything' }]
-        }),
-        ORIGIN,
-        NOW
-      );
-      expect.unreachable('a want carrying an address is refused');
-    } catch (e) {
-      expect((e as RequestError).code).toBe('a-want-proposes-a-value');
-    }
-    try {
-      parseRequest(
-        wire({
-          wants: [{ attribute: 'given-name', required: true }],
-          address: 'anything'
-        }),
-        ORIGIN,
-        NOW
-      );
-      expect.unreachable('a request carrying an address is refused');
-    } catch (e) {
-      expect((e as RequestError).code).toBe('proposes-an-address');
-    }
+    /* Each has a code of its own: one that named the wrong place would tell a page something untrue of its message. */
+    const inAWant = wire({ wants: [{ attribute: 'given-name', required: true, address: 'anything' }] });
+    expect(refusalOf(() => parseRequest(inAWant, ORIGIN, NOW)).code).toBe('a-want-proposes-a-value');
+    const onTheRequest = wire({ wants: [{ attribute: 'given-name', required: true }], address: 'anything' });
+    expect(refusalOf(() => parseRequest(onTheRequest, ORIGIN, NOW)).code).toBe('proposes-an-address');
   });
 
   it('a rule sent alongside a name is refused, and our definition is untouched', () => {
@@ -227,8 +187,7 @@ describe('§3.4 — the requester cannot define an attribute', () => {
         NOW
       )
     ).toThrow(/is asked for with a 'validate' beside it/u);
-    /* §3.4 — the registry is ours, and nothing that arrived over a wire has
-     * touched it. Stronger than before: the request was never served at all. */
+    /* The registry is this wallet's, and nothing that arrives in a request changes it. */
     expect(REGISTRY.definitionOf('given-name')!.validate).toEqual({
       of: 'text',
       minLength: 1,
@@ -249,11 +208,12 @@ describe('§3.4 — the requester cannot define an attribute', () => {
 });
 
 describe('the channel observes the origin and answers only there', () => {
-  const channelFor = (opener: { postMessage: ReturnType<typeof vi.fn> }) => {
+  const anOpener = () => ({ postMessage: vi.fn<(message: unknown, target: string) => void>() });
+  const channelFor = (opener: ReturnType<typeof anOpener>) => {
     const handlers: ((event: MessageEvent) => void)[] = [];
     const states: ChannelState[] = [];
     const view: ChannelWindow = {
-      opener: opener as unknown as ChannelWindow['opener'],
+      opener,
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
@@ -267,54 +227,62 @@ describe('the channel observes the origin and answers only there', () => {
       (s) => states.push(s),
       ORIGIN
     );
-    const deliver = (event: Partial<MessageEvent>): void => {
-      for (const h of handlers) h(event as MessageEvent);
+    const deliver = (data: unknown, source: unknown = opener): void => {
+      const arrived = Object.defineProperty(new MessageEvent('message', { origin: ORIGIN, data }), 'source', {
+        value: source
+      });
+      for (const h of handlers) h(arrived);
     };
     return { channel, states, deliver };
   };
 
   it('pings the opener at the page origin only, with a constant and no data at all', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     channelFor(opener);
     /* RED WHEN: the ready ping goes to `*` instead of the one page origin the wallet answers. */
     expect(opener.postMessage).toHaveBeenCalledWith({ schema: READY_PING }, ORIGIN);
-    expect(Object.keys(opener.postMessage.mock.calls[0]![0] as object)).toEqual(['schema']);
+    expect(opener.postMessage.mock.calls[0]?.[0]).toStrictEqual({ schema: READY_PING });
   });
 
   it('takes the origin off the EVENT and hands it to the parser', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     const { states, deliver } = channelFor(opener);
-    deliver({ source: opener as never, origin: ORIGIN, data: wire() });
+    deliver(wire());
     const last = states[states.length - 1]!;
     expect(last.of).toBe('request');
     expect(last.of === 'request' && last.request.requester.origin).toBe(ORIGIN);
   });
 
   it('ignores a message from anything that is not the page that opened this tab', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     const { states, deliver } = channelFor(opener);
-    deliver({ source: { postMessage: vi.fn() } as never, origin: ORIGIN, data: wire() });
+    deliver(wire(), anOpener());
     expect(states.map((s) => s.of)).toEqual(['waiting']);
   });
 
   it('ANSWERS ONLY THE ORIGIN IT OBSERVED', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     const { channel, deliver } = channelFor(opener);
-    deliver({ source: opener as never, origin: ORIGIN, data: wire() });
-    channel.answer({ payload: { origin: ORIGIN } } as never);
+    deliver(wire());
+    const answer: ActEnded = {
+      schema: ACT_ENDED_SCHEMA,
+      nonce: 'n1',
+      intent: 'any',
+      ended: 'done',
+      step: 1,
+      steps: 1,
+      unconfirmed: 0
+    };
+    expect(channel.answer(answer)).toBe(true);
     const last = opener.postMessage.mock.calls[opener.postMessage.mock.calls.length - 1]!;
     expect(last[1]).toBe(ORIGIN);
   });
 
-  it('ONE REQUEST — a second, while the first is on screen, is ignored', () => {
-    const opener = { postMessage: vi.fn() };
+  it('ONE REQUEST - a second, while the first is on screen, is ignored', () => {
+    const opener = anOpener();
     const { states, deliver } = channelFor(opener);
-    deliver({ source: opener as never, origin: ORIGIN, data: wire() });
-    deliver({
-      source: opener as never,
-      origin: ORIGIN,
-      data: wire({ purpose: 'Actually we want everything.' })
-    });
+    deliver(wire());
+    deliver(wire({ purpose: 'Actually we want everything.' }));
     const requests = states.filter((s) => s.of === 'request');
     expect(requests).toHaveLength(1);
     expect(requests[0]!.of === 'request' && requests[0]!.request.purpose).toBe(
@@ -323,9 +291,9 @@ describe('the channel observes the origin and answers only there', () => {
   });
 
   it('a refusal says only that it was refused', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     const { channel, deliver } = channelFor(opener);
-    deliver({ source: opener as never, origin: ORIGIN, data: wire() });
+    deliver(wire());
     channel.refuse('declined');
     const last = opener.postMessage.mock.calls[opener.postMessage.mock.calls.length - 1]!;
     expect(last[0]).toEqual({
@@ -336,19 +304,10 @@ describe('the channel observes the origin and answers only there', () => {
   });
 
   it('AND A REFUSED REQUEST IS ANSWERED AT THE OBSERVED ORIGIN, NOT THE CLAIMED ONE', () => {
-    /*
-     * The survivor this closes. Every other test here sends a payload with no
-     * origin in it, so *the browser's origin* and *the payload's origin* were
-     * the same string and a channel reading the wrong one looked identical.
-     * This is the only case where they differ.
-     */
-    const opener = { postMessage: vi.fn() };
+    /* The one case where the origin the browser saw and the one the page claims differ. */
+    const opener = anOpener();
     const { channel, deliver } = channelFor(opener);
-    deliver({
-      source: opener as never,
-      origin: ORIGIN,
-      data: wire({ requester: { name: 'A', rdns: 'a', origin: 'https://elsewhere.example' } })
-    });
+    deliver(wire({ requester: { name: 'A', rdns: 'a', origin: 'https://elsewhere.example' } }));
     channel.refuse('declined');
     const last = opener.postMessage.mock.calls[opener.postMessage.mock.calls.length - 1]!;
     expect(last[1]).toBe(ORIGIN);
@@ -356,13 +315,9 @@ describe('the channel observes the origin and answers only there', () => {
   });
 
   it('a bad request becomes a `refused` state carrying the named reason', () => {
-    const opener = { postMessage: vi.fn() };
+    const opener = anOpener();
     const { states, deliver } = channelFor(opener);
-    deliver({
-      source: opener as never,
-      origin: ORIGIN,
-      data: wire({ requester: { name: 'A', rdns: 'a', origin: 'https://elsewhere.example' } })
-    });
+    deliver(wire({ requester: { name: 'A', rdns: 'a', origin: 'https://elsewhere.example' } }));
     const last = states[states.length - 1]!;
     expect(last.of).toBe('refused');
     expect(last.of === 'refused' && last.error.code).toBe('claims-its-own-origin');

@@ -28,6 +28,9 @@ export const LOCALHOST_FLAG = 'VITE_ALLOW_LOCALHOST_ORIGIN';
 /** Whether this build was started by a development script. */
 export const localhostOriginsAllowed = (): boolean => developmentBuild(LOCALHOST_FLAG);
 
+/** What a host name or an address may be spelled with. The browser's parser lets a `*` through, which a header reads as every host. */
+const HOST = /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])$/u;
+
 /** The origin as its own parser sees it, or null when the text is not exactly one origin and nothing else. */
 function asOrigin(value: unknown): URL | null {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_ORIGIN) return null;
@@ -38,7 +41,7 @@ function asOrigin(value: unknown): URL | null {
     return null;
   }
   /* The whole exactness test: the browser's own spelling of scheme, host and port is all that arrived. */
-  if (url.origin !== value) return null;
+  if (url.origin !== value || !HOST.test(url.hostname)) return null;
   /* Already failed by the line above; said so that no reader has to work it out. */
   if (url.username !== '' || url.password !== '') return null;
   return url;
@@ -152,18 +155,23 @@ export function relyingPartyIdFor(ownHost: string, embedder: string | null): str
   return sharedSite(ownHost, new URL(embedder).hostname);
 }
 
+/** The pages that may frame a surface: one, several, or none. */
+export type Embedders = string | readonly string[] | null;
+
 /** Who may frame the wallet, as the browser enforces it. It works only as a response header, so whatever serves a build must
  * send it with every document. */
-export function frameAncestorsFor(embedder: string | null): string {
-  return `frame-ancestors ${embedder ?? "'none'"}`;
+export function frameAncestorsFor(embedders: Embedders): string {
+  const named = [embedders ?? []].flat();
+  return `frame-ancestors ${named.length === 0 ? "'none'" : named.join(' ')}`;
 }
 
 /** The headers every document of a surface is served with. `X-Frame-Options` is for browsers without `frame-ancestors`, and
  * is left off beside an embedder, which it cannot name. */
-export function framingHeadersFor(embedder: string | null): Readonly<Record<string, string>> {
+export function framingHeadersFor(embedders: Embedders): Readonly<Record<string, string>> {
   /* Asks for a thread of the surface's own, so a busy wallet does not hold the page around it. A browser may decline. */
   const ownThread = { 'Origin-Agent-Cluster': '?1' };
-  return embedder === null
-    ? { 'Content-Security-Policy': frameAncestorsFor(null), 'X-Frame-Options': 'DENY', ...ownThread }
-    : { 'Content-Security-Policy': frameAncestorsFor(embedder), ...ownThread };
+  const policy = { 'Content-Security-Policy': frameAncestorsFor(embedders) };
+  return embedders === null || embedders.length === 0
+    ? { ...policy, 'X-Frame-Options': 'DENY', ...ownThread }
+    : { ...policy, ...ownThread };
 }

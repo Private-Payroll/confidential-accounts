@@ -84,6 +84,7 @@ const count = (pattern: RegExp) =>
 
 /** What the broad read above finds that is not a walk over a contract state's balance, each with why. */
 const NOT_A_CONTRACT_BALANCE: Record<string, { count: number; why: string }> = {
+  'apps/converter/src/wallets/lace.ts': { count: 1, why: 'the DUST that Lace says it holds, not a contract state' },
   'apps/wallet/src/actions/private-deposit.ts': {
     count: 2,
     why: "the wallet's own balance doors that open its wallet, not a contract state"

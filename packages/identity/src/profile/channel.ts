@@ -1,6 +1,7 @@
 import { countFrom1, readActCall, readActKeep } from './act-channel.js';
 import type { AddressesAndBalances } from './addresses-and-balances.js';
 import { isRecord } from './answer-reads.js';
+import { refuseUnlessAllowed } from './apps.js';
 import type { CommitteeRequestSignature, CommitteeSignatures } from './committee-sign.js';
 import type { CreationSignature } from './creation-sign.js';
 import type { DisclosureResponse } from './disclosure.js';
@@ -234,15 +235,22 @@ export type Answer =
   | AddressesAndBalances
   | ActEnded;
 
-/** Why a request was refused without anybody being asked: `declined` (a person said no), `expired` (its deadline had passed) or `unreadable` (it could not be read);
- * never said as a decline. */
-export type Refusal = 'declined' | 'expired' | 'unreadable';
+/** Why a request ended with no answer: a person `declined`, its deadline had passed (`expired`), it could not be read
+ * (`unreadable`), or this wallet does not do that for the page that asked (`not-allowed`). Only the first is a person's no. */
+export type Refusal = 'declined' | 'expired' | 'unreadable' | 'not-allowed';
+
+/** What the page is told of a request refused as it arrived. */
+const refusedOnArrival = (e: unknown): Refusal => {
+  const code = e instanceof RequestError ? e.code : null;
+  if (code === 'not-for-this-app') return 'not-allowed';
+  return code === 'expired' ? 'expired' : 'unreadable';
+};
 
 /** One terminal message per request: `answer` and `refuse` end the conversation, the first to reach the asker is the only one, and every later call sends nothing and answers `false`. */
 export interface Channel {
-  /** Send the answer back — to the OBSERVED origin, and nowhere else. */
+  /** Send the answer back to the observed origin, and nowhere else. */
   answer(answer: Answer): boolean;
-  /** Tell the requester no, and which of three kinds of no, without saying anything else. */
+  /** Tell the requester no, and which kind of no, without saying anything else. */
   refuse(reason: Refusal): boolean;
   /** Whether the one terminal message has gone. */
   over(): boolean;
@@ -296,7 +304,7 @@ export function listen(
   view: ChannelWindow,
   now: () => number,
   onState: (state: ChannelState) => void,
-  /** The one page origin this wallet answers, framed or in a window of its own; `null` (the default) means no page, so nobody is answered and a window of its own shows `NoPageToAnswer`. */
+  /** The one page origin this wallet answers, framed or in a window of its own, and only what `refuseUnlessAllowed` lets its app ask; `null` (the default) means no page, so nobody is answered and a window of its own shows `NoPageToAnswer`. */
   embedder: string | null = null
 ): ActingChannel {
   let settled = false;
@@ -408,12 +416,10 @@ export function listen(
     let request: Ask;
     try {
       request = parseAsk(event.data, event.origin, now());
+      refuseUnlessAllowed(request, body);
     } catch (e) {
-      /* A request this wallet will not show is still answered at once, since the asker is known: `expired` if it arrived too late, else `unreadable`. */
-      end({
-        schema: REFUSED_SCHEMA,
-        reason: e instanceof RequestError && e.code === 'expired' ? 'expired' : 'unreadable'
-      });
+      /* A request this wallet will not show is still answered at once, since the asker is known. */
+      end({ schema: REFUSED_SCHEMA, reason: refusedOnArrival(e) });
       if (!(e instanceof RequestError)) throw e;
       onState({ of: 'refused', error: e });
       return;

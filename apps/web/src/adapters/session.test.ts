@@ -212,14 +212,14 @@ describe('signing in', () => {
     }
   });
 
-  /* RED WHEN: a request the account would not take is told as signing in not finishing. */
-  it('says a request the account would not take as that', async () => {
+  /* RED WHEN: a request the account would not take, or does not let this site make, is told as signing in not finishing. */
+  it.each(['unreadable', 'not-allowed'])('says a request the account refused as %s as that', async (reason) => {
     const m = await load();
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
     const signing = m.signIn({ name: 'n', purpose: 'p' });
     await settle();
     fromTheAccount({ schema: READY });
-    fromTheAccount({ schema: 'midnight-identity/disclosure-refused/v1', reason: 'unreadable' });
+    fromTheAccount({ schema: 'midnight-identity/disclosure-refused/v1', reason });
     expect(await signing).toMatchObject({ of: m.OF.refused, why: m.REFUSAL.unreadable });
   });
 

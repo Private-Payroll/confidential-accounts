@@ -7,11 +7,11 @@ import type {
 import { type AssetId, type AssetRegistry, assets } from 'vaults-core/core/assets.js';
 import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { type PrivateAmount, privateAmount, type PublicAmount, publicAmount } from 'vaults-ui';
-import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
 import {
   askWalletForAddressesAndBalances,
   WalletDidNotShowAddressesAndBalances
-} from 'vaults-web-shared/wallet-records-key.js';
+} from 'vaults-web-shared/wallet-balances.js';
+import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
 import { openWalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
 
 import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';

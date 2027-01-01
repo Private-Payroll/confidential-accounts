@@ -24,7 +24,9 @@ const NOT_READING: Readonly<Record<string, string>> = {
   recovery: 'it runs without the service on purpose and asks the page for no call to it',
   'drop-role-change': 'it only withdraws a role change that was not filed and sends nothing through any service',
   'reader-keys':
-    'it signs and sends nothing, so no hand-over is built that the choice could redirect; it lists no manifest entries read'
+    'it signs and sends nothing, so no hand-over is built that the choice could redirect; it lists no manifest entries read',
+  wrap: "it turns a token in the person's own account, and asks no service for anything",
+  unwrap: "it turns a token in the person's own account, and asks no service for anything"
 };
 
 describe("an act that does not list the reads of the company's choice of service is named with its reason", () => {

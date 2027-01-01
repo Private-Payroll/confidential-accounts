@@ -133,8 +133,8 @@ export const mayLandOnAStop = (
 };
 
 /** What a question is about: what a step read, a fee from DUST after a hand-over, how an earlier deposit ended, or whether
- * a payment its service did not prove is proved on this device. */
-export type Asks = 'read' | 'fee' | 'earlier' | 'prove-here';
+ * a payment its service did not prove is proved on this device; `send` is a fee asked for with all that it sends. */
+export type Asks = 'read' | 'fee' | 'send' | 'earlier' | 'prove-here';
 
 export interface RunOf {
   readonly definition: ActionDefinition;

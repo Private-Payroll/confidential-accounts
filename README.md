@@ -95,6 +95,7 @@ are held to, and it is the shortest route to what each one actually means.
 | Identity and multi-tenancy | Built. A wallet signs in. There is no sign-in password                    |
 | Key custody                | Built. `packages/identity` derives and holds keys; see its `SECURITY.md`  |
 | Web and wallet application | Built. `apps/web` and `apps/wallet`                                       |
+| Token converter page       | Built. `apps/converter`, for test networks                                |
 | Contracts                  | The account, the vault and the registry. Their circuits are tested        |
 | Ledger and proofs          | The product runs against a chain. The simulation is for tests             |
 | Network                    | Built for Midnight preprod, a test network. Do not use it with real money |
@@ -129,6 +130,7 @@ packages/ui/        the web applications' components
 src/                the service. Express, with auth and membership gates on every route
 apps/web/           the web application. React, its source under src/
 apps/wallet/        the wallet application. React, its source under src/
+apps/converter/     the token converter's page, which makes a public token private and back. React, its source under src/
 scripts/            the build, the checks, and the tools that measure them
 lint/               the linter and formatter, with an install of their own
 .github/            the checks that run on every push

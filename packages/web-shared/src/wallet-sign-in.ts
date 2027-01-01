@@ -29,12 +29,16 @@ export type WalletRefusal =
   | { readonly of: 'expired'; readonly while?: 'open' }
   /** The wallet refused what this page sent before the person could approve it, so nobody declined anything. */
   | { readonly of: 'unreadable' }
+  /** The wallet does not do this for this page, so nobody was asked and asking again changes nothing. */
+  | { readonly of: 'not-allowed' }
   | { readonly of: 'no-wallet-tab' }
   /** The wallet is at work on an ask already said yes to, so this one was not put to it. */
   | { readonly of: 'busy' }
   /** The window opened and is not there any more, unlike one that never opened or one that is there and silent. */
   | { readonly of: 'window-gone' }
   | { readonly of: 'gave-up' }
+  /** An answer came that this page cannot read, so what became of the ask is not known. */
+  | { readonly of: 'answer-not-read' }
   /** Another ask took its window before the person said yes to it. */
   | { readonly of: 'replaced' }
   | { readonly of: 'silent' };
@@ -229,6 +233,14 @@ export const UNREADABLE_SAYS =
   'your wallet would not take this request: it could not read it. ' +
   'Nothing was signed and nothing has been sent. Reload this page and try again.';
 
+/** What the page says of an ask the wallet ended with a refusal. */
+const REFUSED_SAYS = {
+  unreadable: UNREADABLE_SAYS,
+  'not-allowed': 'your wallet does not do this for this page. Nothing was signed and nothing has been sent.',
+  expired: 'the request had expired by the time it reached your wallet. Try again.',
+  declined: 'you did not approve it in your wallet, so nothing was signed or released, and nothing has changed here.'
+} as const;
+
 // Silence, with nothing heard since the ask was sent.
 const NOTHING_CAME_BACK_SAYS = 'your wallet was opened but nothing came back. Nothing has been signed.';
 
@@ -392,21 +404,11 @@ export function askWallet<Answer = unknown>(
         return;
       }
 
-      if (body.schema === 'midnight-identity/disclosure-refused/v1' && body.reason === 'unreadable') {
-        stop(new WalletClosed({ of: 'unreadable' }, UNREADABLE_SAYS));
-        return;
-      }
-
       if (body.schema === 'midnight-identity/disclosure-refused/v1') {
-        const reason = body.reason === 'expired' ? 'expired' : 'declined';
-        stop(
-          new WalletClosed(
-            { of: reason },
-            reason === 'expired'
-              ? 'the request had expired by the time it reached your wallet. Try again.'
-              : 'you did not approve it in your wallet, so nothing was signed or released, and nothing has changed here.'
-          )
-        );
+        /* A reason a newer wallet gives, which this page does not know, still ends the ask. */
+        const reason = body.reason;
+        const of = reason === 'unreadable' || reason === 'not-allowed' || reason === 'expired' ? reason : 'declined';
+        stop(new WalletClosed({ of }, REFUSED_SAYS[of]));
         return;
       }
 

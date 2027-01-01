@@ -224,7 +224,7 @@
   "act.refused.gaveUp": "You stopped waiting for your account. Nothing was done.",
   "act.refused.silent": "Your account did not answer and handed this page nothing, so nothing was sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.ranOut": "The request ran out of time while your account was open, and your account handed this page nothing, so nothing was sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
-  "act.refused.unreadable": "Your account would not take this request: it could not read it, or would not pay for what it read. Nothing was signed or sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
+  "act.refused.unreadable": "Your account would not take this request. Nothing was signed or sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.readRanOut": "Something this page needed to read did not answer in time, so this page stopped waiting for it. Nothing more was sent. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.feeNotPaid": "The fee for this step could not be paid just now. Nothing was lost. You can try the step again.",
   "act.refused.noKeysHere": "This company is not set up for your account on this device. Open it on the device where you created or joined it.",

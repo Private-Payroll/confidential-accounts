@@ -150,6 +150,11 @@ export function startWalletWorker(
         if (paid === null) throw new Error('no paid call was handed over');
         return paid;
       }),
+    /* Loaded when it is first asked for, since few who open the wallet convert anything. */
+    conversion: async (what, by) => {
+      const { conversionPaid } = await import('../actions/converter/conversion-paid.js');
+      return conversionPaid(what, by);
+    },
     'night-into-dust': nightTurned
   };
 

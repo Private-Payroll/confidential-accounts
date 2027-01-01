@@ -2,6 +2,12 @@
 import type { MoneyKeys } from 'midnight-identity/keys/derivation';
 import type { SavedStateKey } from 'midnight-identity/store';
 
+import type {
+  AskedOfTheRow,
+  ConversionAnswer,
+  ConversionAsk,
+  RowAnswer
+} from '../actions/converter/conversion-asked.js';
 import type { CrossedError } from './errors-across.js';
 import type { NightTurned } from './night-into-dust.js';
 import type { AskedAbout, Ended, TakenElsewhere } from './own-wallet.js';
@@ -111,6 +117,12 @@ export interface WalletAsks {
     readonly news: never;
     readonly answer: Ended;
   };
+  /** A public token turned into a private one or back, from its kept request to its landing; or a look at one sent before. */
+  readonly conversion: {
+    readonly ask: ConversionAsk;
+    readonly news: never;
+    readonly answer: ConversionAnswer;
+  };
   /** Every NIGHT coin of an account that makes no DUST yet, registered to make it. */
   readonly 'night-into-dust': {
     readonly ask: { readonly account: number };
@@ -128,6 +140,8 @@ export interface WalletQuestions {
   readonly leave: { readonly asks: ToLeave | null; readonly answer: string | null };
   /** Whether the person pays this much DUST, in SPECKs, for the fee. */
   readonly fee: { readonly asks: bigint; readonly answer: boolean };
+  /** What is kept of the conversion under way, which is written before the wallet is asked to pay. */
+  readonly 'conversion-row': { readonly asks: AskedOfTheRow; readonly answer: RowAnswer };
   /** Finished bytes somebody else is asked to submit. */
   readonly submit: { readonly asks: string; readonly answer: TakenElsewhere };
   /** Finished bytes the screen's side now holds; answered false once it did not use them. */

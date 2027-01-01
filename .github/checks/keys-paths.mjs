@@ -16,6 +16,7 @@ export const KEYS_PATHS = Object.freeze([
   'packages/**',
   'apps/wallet/**',
   'apps/web/**',
+  'apps/converter/**',
   // the scripts that compile the contracts, build and check the keys and fetch the parameters
   'scripts/compile-contract.sh',
   'scripts/compile-contracts.sh',

@@ -153,6 +153,20 @@ async function sendsItOver(old: Device, fresh: Device, from: WalletStore | null 
   types(fresh, LAST, await sends(old, from));
   expect(await fresh.findByText('The wallet has come over.')).toBeTruthy();
 }
+/** One conversion of one token, each time another payment of it. */
+const aConversion = (txId: string, ended: string | null = null, landsBy = Date.now() + 60_000) => ({
+  payment: txId,
+  account: 0,
+  request: { networkId: 'preprod', converter: 'c', kind: 'wrap', token: 't', amount: '60', to: 'us', nonce: txId },
+  txIds: [txId],
+  landsBy,
+  ended
+});
+const rowOfConversion = (value: ReturnType<typeof aConversion>) => ({
+  kind: WalletKinds.conversions,
+  sub: ['preprod', 'wrap', 't'],
+  value
+});
 /** A payment whose end is not known. */
 const aSend = (key: string, ttlAt = Date.now() + 60_000) =>
   recordOf(
@@ -507,6 +521,44 @@ describe('the wallet on the new device', () => {
       'midnight-wallet-cache'
     ]);
     expect([localStorage.length, sessionStorage.length, document.cookie, window.name]).toEqual([0, 0, '', '']);
+  });
+
+  it('brings a conversion that was tried and has not ended, so that the new device does not make it again', async () => {
+    const open = aConversion('aa');
+    const { id, old, fresh, now } = await both([rowOfConversion(open)]);
+    toTheNumbers(old, fresh);
+    /* RED WHEN: the old device does not say that conversions go with the wallet. */
+    expect(page(old)).toContain('the payments and conversions you have on their way');
+    await sendsItOver(old, fresh);
+    fireEvent.click(fresh.getByText(MAKE));
+    await reachesPhase(now, 'unlocked');
+    await walletStore().openRoot(id);
+    /* RED WHEN: a conversion that may still land is not known of here, and is made a second time. */
+    const [kept] = await walletStore()
+      .of(id)
+      .read([{ kind: WalletKinds.conversions, under: [] }]);
+    expect(kept).toMatchObject([{ whole: true, value: open }]);
+    expect(document.body.textContent).toContain('1 conversion had not ended.');
+    expect(document.body.textContent).not.toContain('may be on its way.');
+  });
+
+  it('says when a conversion was sent after the codes were made', async () => {
+    const secret = newSecret();
+    const earlier = aConversion('aa');
+    const { tab, its } = await theirBrowserAndTabs(secret, [rowOfConversion(earlier)]);
+    const elsewhere = tab({ kinds: PAYROLL_KINDS, cacheStores: Object.values(PAYROLL_CACHES) });
+    await elsewhere.openRoot(walletIdOf(secret));
+    theirs.store = its;
+    const { old, fresh } = bothDevices(secret);
+    toTheNumbers(old, fresh);
+    fireEvent.click(old.getByText(SEND));
+    await old.findByTestId('offer-sealed');
+    const TOLD = 'A payment left this device after the codes were made.';
+    expect(page(old)).not.toContain(TOLD);
+    const row = rowOfConversion(aConversion('bb'));
+    await elsewhere.of(walletIdOf(secret)).change([row], () => ({ put: [row], answer: undefined }));
+    /* RED WHEN: a conversion that no device but this one knows of is made again on the new one, and nobody was told. */
+    await waitFor(() => expect(page(old)).toContain(TOLD));
   });
 
   it('names a payment that came in a shape this version cannot read among what did not come', async () => {

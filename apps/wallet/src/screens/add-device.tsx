@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, useText } from 'vaults-ui';
 
+import { triesIn } from '../accounts/conversions-that-came.js';
 import { useDrawn } from '../accounts/drawn.js';
 import { followSendsBeingMade, isMakingOne } from '../chain/sends-being-made.js';
 import { ScanInput } from '../components/code-reader.js';
@@ -226,9 +227,10 @@ function Digits({
 }
 
 /** Whether a payment was written down since the wallet was sealed, by this tab or by another. */
-function useLeftSince(walletId: string, { sendsSeen }: SealedToGo): boolean {
+function useLeftSince(walletId: string, { sendsSeen, triesSeen }: SealedToGo): boolean {
   const sends = useDrawn(walletId, 'sends') ?? [];
-  return sends.some((row) => !sendsSeen.has(nameOfSend(row)));
+  const conversions = useDrawn(walletId, 'conversions') ?? [];
+  return sends.some((row) => !sendsSeen.has(nameOfSend(row))) || triesIn(conversions).some((id) => !triesSeen.has(id));
 }
 
 /** A payment that the new device cannot know of. @param children what can still be done about it. */

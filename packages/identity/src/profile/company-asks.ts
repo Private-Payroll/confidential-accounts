@@ -117,19 +117,23 @@ export function joinCodeAskOf(body: Record<string, unknown>, asking: Asking): Jo
   return Object.freeze({ ...asking, kind: 'join-code' as const, company, account, person, parts });
 }
 
-/** Every field an addresses-and-balances ask may carry: the ones every ask carries, and nothing of its own. */
+/** Every field an addresses-and-balances ask may carry: the ones every ask carries, and whether the address is left out. */
 const ADDRESSES_AND_BALANCES_FIELDS: ReadonlySet<string> = new Set([
   'schema',
   'kind',
   'requester',
   'purpose',
   'nonce',
-  'expiresAt'
+  'expiresAt',
+  'withoutAddress'
 ]);
 
-/** An addresses-and-balances ask, read whole: nothing of its own, so anything more is refused by name. */
+/** An addresses-and-balances ask, read whole: anything more than it may carry is refused by name, and `withoutAddress` with
+ * any word but true. */
 export function addressesAndBalancesAskOf(body: Record<string, unknown>, asking: Asking): AddressesAndBalancesRequest {
-  const extra = Object.keys(body).filter((k) => !ADDRESSES_AND_BALANCES_FIELDS.has(k));
+  const extra = Object.keys(body).filter(
+    (k) => !ADDRESSES_AND_BALANCES_FIELDS.has(k) || (k === 'withoutAddress' && body[k] !== true)
+  );
   if (extra.length > 0) {
     throw new RequestError(
       'more-than-addresses-and-balances',
@@ -138,7 +142,11 @@ export function addressesAndBalancesAskOf(body: Record<string, unknown>, asking:
         'more is refused rather than ignored. Nothing has been shown to them.'
     );
   }
-  return Object.freeze({ ...asking, kind: 'addresses-and-balances' as const });
+  return Object.freeze({
+    ...asking,
+    kind: 'addresses-and-balances' as const,
+    ...('withoutAddress' in body && { withoutAddress: true as const })
+  });
 }
 
 /** Every field a holders ask may carry: the ones every ask carries, then its own four. */

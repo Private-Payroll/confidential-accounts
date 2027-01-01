@@ -21,6 +21,7 @@ const ENDED = {
 } as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
+vi.stubEnv('VITE_APP_ORIGIN', PAGE);
 
 const opened = () => {
   const posted: unknown[] = [];

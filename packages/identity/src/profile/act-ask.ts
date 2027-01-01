@@ -19,6 +19,9 @@ const carriesAControl = (text: string): boolean => {
   return false;
 };
 
+/** The fields that carry a company's keys and records. */
+export const COMPANY_FIELDS = ['person', 'keyring', 'served'] as const;
+
 /** Everything an `act` ask may carry. Anything else is refused, never ignored. */
 const ACT_FIELDS: ReadonlySet<string> = new Set([
   'schema',
@@ -29,16 +32,14 @@ const ACT_FIELDS: ReadonlySet<string> = new Set([
   'expiresAt',
   'progress',
   'intent',
-  'person',
-  'keyring',
-  'served'
+  ...COMPANY_FIELDS
 ]);
 
 /** An amount on the wire: a whole number of a token's smallest unit, written in decimal, with no sign and no leading
  * zero. */
 const AMOUNT = /^(?:0|[1-9][0-9]{0,38})$/u;
 
-/** A field a page may still name on any action and the wallet reads nothing from: where an action's calls go is the
+/** A field a page may still name on an action with calls and the wallet reads nothing from: where an action's calls go is the
  * company's own setting, never the page's or the person's at the moment of signing. */
 export const HAND_OVER_FIELD = 'path';
 
@@ -71,8 +72,11 @@ function intentFieldOf(
         throw notOne('an amount: a whole number written in decimal');
       return value;
     case 'token':
-      if (typeof value !== 'string' || !SEAT.test(value))
-        throw notOne('a private token: sixty-four lower-case hex characters');
+    case 'payment':
+      if (typeof value !== 'string' || !SEAT.test(value)) throw notOne('sixty-four lower-case hex characters');
+      return value;
+    case 'yes-or-no':
+      if (value !== 'yes' && value !== 'no') throw notOne("'yes' or 'no'");
       return value;
     case 'record':
       if (typeof value !== 'string' || !RECORD_ID.test(value))
@@ -123,7 +127,9 @@ export function actAskOf(body: Record<string, unknown>, asking: Asking): ActRequ
   }
   const shape: IntentShape = ACT_INTENTS[name];
   const wanted = Object.keys(shape.fields);
-  const given = Object.keys(named).filter((k) => k !== 'name' && k !== HAND_OVER_FIELD);
+  /* An action that has no call at all has no way for one to go. */
+  const isWayTaken = shape.calls?.length !== 0;
+  const given = Object.keys(named).filter((k) => k !== 'name' && !(k === HAND_OVER_FIELD && isWayTaken));
   const unasked = given.filter((k) => !Object.prototype.hasOwnProperty.call(shape.fields, k));
   if (unasked.length > 0) {
     throw new RequestError(

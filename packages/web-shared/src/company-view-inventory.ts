@@ -121,6 +121,8 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
   { kind: 'wallet action', name: 'reader-keys', file: 'apps/wallet/src/actions/reader-keys.ts', reads: 'reader' },
   { kind: 'wallet action', name: 'change-role', file: 'apps/wallet/src/actions/change-role.ts', reads: 'company' },
   { kind: 'wallet action', name: 'drop-role-change', file: 'apps/wallet/src/actions/change-role.ts', reads: 'none' },
+  { kind: 'wallet action', name: 'wrap', file: 'apps/wallet/src/actions/converter/convert.ts', reads: 'none' },
+  { kind: 'wallet action', name: 'unwrap', file: 'apps/wallet/src/actions/converter/convert.ts', reads: 'none' },
   {
     kind: 'wallet action',
     name: 'repair-company-key',

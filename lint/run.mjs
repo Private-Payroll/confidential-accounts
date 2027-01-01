@@ -19,6 +19,7 @@ export const GROUPS = [
   ['the wallet', (f) => f.startsWith('apps/wallet/') || TYPED_BY_WALLET_CONFIG.includes(f)],
   ['scripts and contracts', (f) => /^(scripts|contracts)\//.test(f) || /^vitest\.\w+\.ts$/.test(f)],
   ['the web app', (f) => f.startsWith('apps/web/')],
+  ['the converter page', (f) => f.startsWith('apps/converter/')],
   ['the shared web code', (f) => f.startsWith('packages/web-shared/')],
   ['the identity library', (f) => f.startsWith('packages/identity/')],
   ['the interface kit', (f) => f.startsWith('packages/ui/')],

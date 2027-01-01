@@ -4,6 +4,7 @@ import { fromBase64Url, sealKeys } from 'midnight-identity';
 import { bundleOf, type FoundRow, walletIdOf, WalletKinds } from 'midnight-identity/store';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
+import { triesIn } from '../accounts/conversions-that-came.js';
 import { codesFor, MOST_CODES } from '../lib/code-run.js';
 import type { Proved } from './proved.js';
 
@@ -14,6 +15,8 @@ export interface SealedToGo {
   readonly isWithoutDetails: boolean;
   /** The names of the payments that were on record as it was sealed: any other left later, and did not go. */
   readonly sendsSeen: ReadonlySet<string>;
+  /** The ids of the tries of conversions that were on record before it was sealed: any other was made later, and did not go. */
+  readonly triesSeen: ReadonlySet<string>;
 }
 
 /** The name of a payment's record, as `sendsSeen` has it. */
@@ -32,12 +35,15 @@ export async function walletSealedFor(
   proved.use('add-device', id);
   const store = walletStore();
   const sealedWith = async (without?: typeof WalletKinds.profile): Promise<SealedToGo> => {
+    // Read before the records are: a try made in between is told of as one that left later, and never the other way round.
+    const [conversions = []] = await store.of(id).read([{ kind: WalletKinds.conversions, under: [] }]);
     const { bytes, seen } = await bundleOf(store, id, 'pairing', without === undefined ? {} : { without });
     const sends = seen.filter(({ kind }) => kind === WalletKinds.sends.name);
     return {
       sealed: sealKeys(offer, secret, bytes, Date.now()).sealed,
       isWithoutDetails: without !== undefined,
-      sendsSeen: new Set(sends.map(nameOfSend))
+      sendsSeen: new Set(sends.map(nameOfSend)),
+      triesSeen: new Set(triesIn(conversions))
     };
   };
   const whole = await sealedWith();

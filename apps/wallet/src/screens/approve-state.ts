@@ -27,7 +27,7 @@ import { checkedChannel } from '../keyring/nothing-secret-crosses.js';
 import { profileChanged, type ProfileKept, useProfileHere } from '../lib/profile-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import { rowsFor } from './approve-rows.js';
-import { isPayingAsk } from './approve-slot.js';
+import { picksItsAccount } from './approve-slot.js';
 import { accountCarriesTheLabel, useCompanyCheck } from './company-on-chain.js';
 import { thisWindow } from './this-window.js';
 
@@ -181,7 +181,7 @@ export function useWhatIsAsked(a: ApproveInputs & ApproveState) {
    * is applied.
    */
   useEffect(() => {
-    if (choseWallet || request === null || profile === null || isPayingAsk(request)) return;
+    if (choseWallet || request === null || profile === null || picksItsAccount(request)) return;
     setSubwallet(chooseSlot(profile, request.requester.origin).account);
   }, [choseWallet, request, profile, setSubwallet]);
 

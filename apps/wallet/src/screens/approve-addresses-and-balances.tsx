@@ -4,11 +4,12 @@ import {
   addressesAndBalancesAnswerFor,
   AddressesAndBalancesRefused,
   type AddressesAndBalancesShown,
+  type BalancesShown,
   type HeldAmount,
   type Visibility
 } from 'midnight-identity/profile/addresses-and-balances';
 import type { Channel } from 'midnight-identity/profile/channel';
-import { type Profile, recordAddressShown } from 'midnight-identity/profile/model';
+import { recordAddressShown } from 'midnight-identity/profile/model';
 import type { AddressesAndBalancesRequest } from 'midnight-identity/profile/request';
 import type { ReactNode } from 'react';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -26,6 +27,8 @@ import { useAnswerAtOnce } from '../framing.js';
 import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
 import { hrefOf } from '../routes.js';
 import { type Giving, handOver, lineKept } from './approve-written-first.js';
+
+type Shown = BalancesShown & Partial<Pick<AddressesAndBalancesShown, 'addresses'>>;
 
 /** What one side of the wallet is doing while the screen reads it. */
 type Side =
@@ -107,13 +110,13 @@ function useBothSides(identity: Identity, account: number, now: () => number): S
   return read.account === account ? read.sides : READING;
 }
 
-/** What the press hands over, once both sides have settled; null while either is still being read. */
-export const shownFrom = (owned: OwnedAddress, sides: Sides): AddressesAndBalancesShown | null => {
+/** What the press hands over, once both sides have settled; null while either is still being read. No `owned`, no address. */
+export const shownFrom = (owned: OwnedAddress | null, sides: Sides): Shown | null => {
   if (sides.private.of === 'reading' || sides.public.of === 'reading') return null;
   const asOf = (side: Side): number | null => (side.of === 'read' ? side.asOf : null);
   const amounts = (side: Side): readonly HeldAmount[] => (side.of === 'read' ? side.amounts : []);
   return {
-    addresses: { private: owned.address.bech32 },
+    ...(owned === null ? {} : { addresses: { private: owned.address.bech32 } }),
     balances: [...amounts(sides.private), ...amounts(sides.public)],
     read: { private: asOf(sides.private), public: asOf(sides.public) }
   };
@@ -141,7 +144,7 @@ function SideShown({
   readonly visibility: Visibility;
   readonly address: string | null;
   readonly side: Side;
-  readonly shown: AddressesAndBalancesShown | null;
+  readonly shown: Shown | null;
 }): ReactNode {
   const t = useText();
   const title = visibility === 'private' ? 'Private' : 'Public';
@@ -197,10 +200,20 @@ function SideShown({
 type Stage =
   | { of: 'ready' }
   | { of: 'refused'; says: string }
-  | { of: 'sent'; at: number; shown: AddressesAndBalancesShown; written: boolean };
+  | { of: 'sent'; at: number; shown: Shown; account: string; written: boolean };
+
+/** Which account the balances are of, where no address beside them says so. */
+function WhoseBalances({ account }: { readonly account: string }): ReactNode {
+  const t = useText();
+  return (
+    <p className="m-0 text-sm" data-balances-of>
+      {t('ask.balances.of', { account })}
+    </p>
+  );
+}
 
 /** One side as it was handed over, for the screen that says what went. */
-const sideSent = (shown: AddressesAndBalancesShown, visibility: Visibility): Side => {
+const sideSent = (shown: Shown, visibility: Visibility): Side => {
   const asOf = shown.read[visibility];
   return asOf === null
     ? { of: 'not-read' }
@@ -212,15 +225,18 @@ function Sent({
   origin,
   at,
   shown,
+  account,
   written
 }: {
   readonly origin: string;
   readonly at: number;
-  readonly shown: AddressesAndBalancesShown;
+  readonly shown: Shown;
+  readonly account: string;
   /** Whether the wallet's history says so too. */
   readonly written: boolean;
 }): ReactNode {
   const t = useText();
+  const address = shown.addresses?.private ?? null;
   /* Focus follows the press to what it did, so a keyboard or screen-reader user is told. */
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
@@ -228,20 +244,18 @@ function Sent({
   }, []);
   return (
     <>
-      <h1
-        ref={heading}
-        tabIndex={-1}
-        data-shown-heading
-      >{`You showed ${origin} your wallet’s private address and balances`}</h1>
+      <h1 ref={heading} tabIndex={-1} data-shown-heading>
+        {address === null
+          ? t('ask.balances.sent-title', { origin })
+          : `You showed ${origin} your wallet’s private address and balances`}
+      </h1>
       <p className="lede" data-shown>
-        {`On ${moment(at)} this wallet showed the page the private address and balances below. Nothing was signed and nothing was paid.`}
+        {address === null
+          ? t('ask.balances.sent', { when: moment(at) })
+          : `On ${moment(at)} this wallet showed the page the private address and balances below. Nothing was signed and nothing was paid.`}
       </p>
-      <SideShown
-        visibility="private"
-        address={shown.addresses.private}
-        side={sideSent(shown, 'private')}
-        shown={shown}
-      />
+      {address === null && <WhoseBalances account={account} />}
+      <SideShown visibility="private" address={address} side={sideSent(shown, 'private')} shown={shown} />
       <SideShown visibility="public" address={null} side={sideSent(shown, 'public')} shown={shown} />
       {!written && (
         <StatusAlert tone="warning" title={t('ask.addresses.not-written-title')}>
@@ -257,8 +271,41 @@ function Sent({
   );
 }
 
+/** All that the press hands over, with the private address only where the page asked for it. */
+function WhatThePageSees({
+  account,
+  address,
+  sides,
+  shown
+}: {
+  readonly account: string;
+  readonly address: string | null;
+  readonly sides: Sides;
+  readonly shown: Shown | null;
+}): ReactNode {
+  const t = useText();
+  return (
+    <Section
+      list={false}
+      box={false}
+      aria-label="What the page will see"
+      title="What the page will see"
+      description="Exactly this, and only after you press. The page can keep it."
+    >
+      {address === null && <WhoseBalances account={account} />}
+      <SideShown visibility="private" address={address} side={sides.private} shown={shown} />
+      <SideShown visibility="public" address={null} side={sides.public} shown={shown} />
+      <p className="m-0 text-sm text-muted-foreground" data-nothing-signed>
+        {address === null
+          ? t('ask.balances.lede')
+          : 'Nothing is signed, and nothing can be paid with this. The page cannot see your private balance unless you press Show them. This answer does not hand the page your public address, but anyone can read public amounts on the network, so an exact public amount can point to it.'}
+      </p>
+    </Section>
+  );
+}
+
 /**
- * Asks before a page is shown one wallet's private address and what it holds, each time it asks. The public address is
+ * Asks before a page is shown what one wallet holds, with its private address where the page asked for it. The public address is
  * never handed over: with it a page could follow every public payment to and from it.
  */
 export function ApproveAddressesAndBalances({
@@ -294,7 +341,9 @@ export function ApproveAddressesAndBalances({
 }): ReactNode {
   const [stage, setStage] = useState<Stage>({ of: 'ready' });
   const sides = useBothSides(identity, owned.account, now);
-  const shown = shownFrom(owned, sides);
+  const t = useText();
+  const isAddressLeftOut = request.withoutAddress === true;
+  const shown = shownFrom(isAddressLeftOut ? null : owned, sides);
   /* The press hands over `shown` - the value this render listed - and nothing else. */
   const show = useCallback((): void => {
     if (!consent.ok || stage.of !== 'ready' || channel === null || shown === null) return;
@@ -314,25 +363,33 @@ export function ApproveAddressesAndBalances({
       return;
     }
     const { origin, name, rdns } = request.requester;
-    const line = (held: Profile): Profile =>
-      recordAddressShown(held, { origin, name, rdns }, owned.account, shown.addresses.private, at);
+    const address = shown.addresses?.private;
     giving.answerOnce(async () => {
-      const written = channel.over() || (await lineKept(giving, line));
+      /* Nothing is written down of an answer without an address: what is kept is which sites have one. */
+      const written =
+        address === undefined ||
+        channel.over() ||
+        (await lineKept(giving, (held) =>
+          recordAddressShown(held, { origin, name, rdns }, owned.account, address, at)
+        ));
       const setSentAt = (): void => {
         onBusy?.(true);
-        setStage({ of: 'sent', at, shown, written });
+        setStage({ of: 'sent', at, shown, account: owned.owner, written });
       };
       handOver({ setSentAt, setChannelState: giving.setChannelState }, channel, answer, at);
     });
   }, [consent, stage, channel, shown, now, request, owned, giving, onBusy]);
   useAnswerAtOnce(answerAtOnce, consent.ok && stage.of === 'ready' && channel !== null && shown !== null, show);
 
-  if (stage.of === 'sent')
-    return <Sent origin={request.requester.origin} at={stage.at} shown={stage.shown} written={stage.written} />;
+  if (stage.of === 'sent') return <Sent origin={request.requester.origin} {...stage} />;
 
   return (
     <>
-      <h1 data-headline>{`Show ${request.requester.origin} your wallet’s private address and balances`}</h1>
+      <h1 data-headline>
+        {isAddressLeftOut
+          ? t('ask.balances.headline', { origin: request.requester.origin })
+          : `Show ${request.requester.origin} your wallet’s private address and balances`}
+      </h1>
       {stage.of === 'refused' && (
         <StatusAlert tone="danger" title="Nothing was shown to the page">
           <p className="m-0" data-addresses-refused>
@@ -341,21 +398,12 @@ export function ApproveAddressesAndBalances({
         </StatusAlert>
       )}
       {whichWallet}
-      <Section
-        list={false}
-        box={false}
-        aria-label="What the page will see"
-        title="What the page will see"
-        description="Exactly this, and only after you press. The page can keep it."
-      >
-        <SideShown visibility="private" address={owned.address.bech32} side={sides.private} shown={shown} />
-        <SideShown visibility="public" address={null} side={sides.public} shown={shown} />
-        <p className="m-0 text-sm text-muted-foreground" data-nothing-signed>
-          Nothing is signed, and nothing can be paid with this. The page cannot see your private balance unless you
-          press Show them. This answer does not hand the page your public address, but anyone can read public amounts on
-          the network, so an exact public amount can point to it.
-        </p>
-      </Section>
+      <WhatThePageSees
+        account={owned.owner}
+        address={isAddressLeftOut ? null : owned.address.bech32}
+        sides={sides}
+        shown={shown}
+      />
       {whoIsAsking}
       <div className="flex flex-wrap gap-2">
         <Button
