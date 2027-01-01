@@ -154,6 +154,13 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
   },
   {
     kind: 'screen',
+    name: 'account-and-devices',
+    file: 'apps/web/src/screens/account-and-devices.tsx',
+    reads: 'none',
+    pages: ['settingsAccount', 'payAccount']
+  },
+  {
+    kind: 'screen',
     name: 'appearance',
     file: 'apps/web/src/screens/appearance.tsx',
     reads: 'none',

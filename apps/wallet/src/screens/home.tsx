@@ -9,7 +9,6 @@ import { ownedAddressFor } from '../accounts/owned-address.js';
 import { piecesOf } from '../accounts/pieces.js';
 import { displayNameOf } from '../accounts/subwallets.js';
 import { nameAccount } from '../accounts/wallet-names.js';
-import { beganAs } from '../accounts/wallets-held.js';
 import { InboxCard } from '../components/inbox-card.js';
 import { StatusAlert } from '../components/status.js';
 import { NoWayBackNotice } from '../components/ways-back.js';
@@ -18,7 +17,7 @@ import { hrefOf } from '../routes.js';
 import { useWallets } from '../shell/wallets.js';
 import { HeroCard } from './home-hero.js';
 import { PendingSendsCard } from './home-payments.js';
-import { PairedUnknownCard, SecuredCard, SetUp, ThisDeviceCard } from './home-securing.js';
+import { SecuredCard, SetUp, ThisDeviceCard } from './home-securing.js';
 import { QuickActions } from './home-shortcuts.js';
 import { AllWalletsCard, RecentActivity } from './home-wallet-cards.js';
 
@@ -43,7 +42,6 @@ export function Home({ identity, secret }: { readonly identity: Identity; readon
   const owned = useMemo(() => ownedAddressFor(identity, account, names, NETWORK), [identity, account, names]);
   const ways = useWaysBack(walletId);
   const back = canComeBack(ways);
-  const arrived = back === 'not-known' ? beganAs(walletId, 'paired') : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -87,7 +85,6 @@ export function Home({ identity, secret }: { readonly identity: Identity; readon
       <RecentActivity />
 
       {ways.pieces !== null && enoughLeft(ways.pieces) && <SecuredCard setup={ways.pieces} />}
-      {arrived !== null && <PairedUnknownCard at={arrived.at} />}
 
       <ThisDeviceCard secret={secret} />
 

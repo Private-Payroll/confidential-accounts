@@ -1,41 +1,22 @@
-import { useCallback, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+/** The screen for a page asking this wallet for a code to join a company with, which the person gives to whoever adds them. */
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { JoinCodeRequest } from 'midnight-identity/profile/request';
-import type { Channel } from 'midnight-identity/profile/channel';
-import { JoinCodeRefused, joinCodeAnswerFor, whyNoJoinCode } from 'midnight-identity/profile/join-code';
-import { payeeCodeFingerprint, readerCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { Button, Section } from 'vaults-ui';
+import { payeeCodeFingerprint, readerCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
+import { whyNoJoinCode } from 'midnight-identity/profile/join-code';
+import type { JoinCodeRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { Button, Section, useText } from 'vaults-ui';
+
 import { StatusAlert } from '../components/status.js';
 import { CopyButton } from '../components/ui.js';
-import { hrefOf } from '../routes.js';
-import { useAnswerAtOnce } from '../framing.js';
 import type { Consent } from '../framing.js';
-import { CompanyOnChain, accountCarriesTheLabel, liveLabelReader, useCompanyCheck } from './company-on-chain.js';
+import { useAnswerAtOnce } from '../framing.js';
+import { day, timeOfDay } from '../lib/day.js';
+import { hrefOf } from '../routes.js';
+import type { JoinCodeMaking } from './approve-join-code-press.js';
+import { useMakingTheCode } from './approve-join-code-press.js';
 import type { LabelReader } from './company-on-chain.js';
-
-/**
- * THE SCREEN FOR A PAGE ASKING THIS WALLET TO MAKE A CODE FOR JOINING A
- * COMPANY.
- *
- * The person gives the code to somebody already in the company, who pastes it
- * to add them: as a signer, with the public halves of the seat keys their own
- * device has just made and, added by the page, what the seat's leaf is made
- * from (its salt and blinding, which tie the seat to this wallet), as a payee, with the address they are paid at and the
- * payslip key this wallet gives for that company, or as a reader, with the key
- * this wallet derives for reading that company's records. This screen shows the
- * company, the sign-in the code names and the fingerprint of what it carries,
- * and signs all of it with this wallet's key for that company at the press. It
- * signs only an address this wallet receives at, only its own payslip key and
- * only its own reader key.
- *
- * **THE FINGERPRINT IS WHAT THE PERSON READS OUT.** Whoever adds them works the
- * same fingerprint out from the code they were given; if somebody swapped the
- * code on the way, the two differ, and they must not go on.
- */
-
-type Stage = { of: 'ready' } | { of: 'refused'; says: string } | { of: 'sent'; at: number };
+import { accountCarriesTheLabel, CompanyOnChain, liveLabelReader, useCompanyCheck } from './company-on-chain.js';
 
 /** The fingerprint of the code the press would make, or '' when this wallet has no reader key to put in it. */
 const fingerprintOf = (identity: Identity, request: JoinCodeRequest, ownReaderKey: string | null): string => {
@@ -48,33 +29,10 @@ const fingerprintOf = (identity: Identity, request: JoinCodeRequest, ownReaderKe
     : readerCodeFingerprint({ committeeKey, person: request.person, parts: { readerKey: ownReaderKey } });
 };
 
-export function ApproveJoinCode({
-  request,
-  identity,
-  channel,
-  consent,
-  whoIsAsking,
-  onDecline,
-  receives,
-  ownPayslipKey,
-  ownReaderKey = null,
-  fingerprintClass,
-  now = Date.now,
-  readLabel = liveLabelReader,
-  answerAtOnce = false
-}: {
-  readonly request: JoinCodeRequest;
-  readonly identity: Identity;
-  readonly channel: Channel | null;
+export interface JoinCodeScreen extends Omit<JoinCodeMaking, 'now'> {
   readonly consent: Consent;
   readonly whoIsAsking: ReactNode;
   readonly onDecline: () => void;
-  /** Every address this wallet receives at. */
-  readonly receives: readonly string[];
-  /** The payslip public key this wallet gives for the company the code names; null when the code is not a payee's. */
-  readonly ownPayslipKey: string | null;
-  /** The reader key this wallet derives for the company the code names; null when the code is not a reader's. */
-  readonly ownReaderKey?: string | null;
   /** How the wallet sets every fingerprint a person compares: the largest thing in its section. */
   readonly fingerprintClass: string;
   readonly now?: () => number;
@@ -82,54 +40,38 @@ export function ApproveJoinCode({
   readonly readLabel?: LabelReader;
   /** True when the person approved this ask before the passkey: it is then answered without a press once the checks its button waits for agree. */
   readonly answerAtOnce?: boolean;
-}): ReactNode {
-  const [stage, setStage] = useState<Stage>({ of: 'ready' });
-  /* The account the page names, read off the chain: the company's fingerprint is shown from it, and nothing is signed
-   * until it carries the label the code is for. */
+}
+
+export function ApproveJoinCode({
+  consent,
+  whoIsAsking,
+  onDecline,
+  fingerprintClass,
+  now = Date.now,
+  readLabel = liveLabelReader,
+  answerAtOnce = false,
+  ...parts
+}: JoinCodeScreen): ReactNode {
+  const { request, identity, channel, receives, ownPayslipKey, ownReaderKey } = parts;
+  /* The company's fingerprint is shown from its account on the chain, and nothing is signed until that carries the code's label. */
   const check = useCompanyCheck(request.company, request.account, readLabel);
   const onChain = accountCarriesTheLabel(check, request.company);
-  /* The fingerprint the person reads out, shown before the press. */
-  const fingerprint = useMemo(() => fingerprintOf(identity, request, ownReaderKey), [identity, request, ownReaderKey]);
+  const fingerprint = fingerprintOf(identity, request, ownReaderKey);
   /* Why this wallet will not sign it: the same sentence the press refuses with. */
-  const notOurs = whyNoJoinCode(request, receives, ownPayslipKey, ownReaderKey);
-
-  const sign = useCallback((): void => {
-    /* What this wallet will not sign is refused by `joinCodeAnswerFor` as well as by the button. */
-    if (!consent.ok || stage.of !== 'ready' || channel === null || !onChain) return;
-    try {
-      const at = now();
-      channel.answer(joinCodeAnswerFor(identity, request, receives, ownPayslipKey, ownReaderKey));
-      setStage({ of: 'sent', at });
-    } catch (e) {
-      setStage({ of: 'refused', says: e instanceof JoinCodeRefused ? e.message : 'No code has been made.' });
-    }
-  }, [consent, stage, channel, onChain, now, identity, request, receives, ownPayslipKey, ownReaderKey]);
-  useAnswerAtOnce(
-    answerAtOnce,
-    consent.ok && stage.of === 'ready' && channel !== null && notOurs === null && onChain,
-    sign
-  );
+  const addresses = receives.map(({ address }) => address);
+  const notOurs = whyNoJoinCode(request, addresses, ownPayslipKey, ownReaderKey);
+  const { stage, make } = useMakingTheCode({ ...parts, now }, consent.ok && onChain);
+  const ready = consent.ok && stage.of === 'ready' && channel !== null && notOurs === null && onChain;
+  useAnswerAtOnce(answerAtOnce, ready, make);
 
   const fingerprintBox = <FingerprintBox fingerprint={fingerprint} fingerprintClass={fingerprintClass} />;
-
-  if (stage.of === 'sent') {
-    return (
-      <>
-        <h1 data-signed-heading>{`You made a code to join a company, for ${request.requester.origin}`}</h1>
-        <p className="lede" data-signed>
-          {`On ${new Date(stage.at).toLocaleString()} this wallet signed your code, and the page that asked now has it. Give it to the person adding you, and read them this fingerprint.`}
-        </p>
-        {fingerprintBox}
-        <p style={{ marginTop: '1.5rem' }}>
-          <a href={hrefOf('home')}>&larr; Your wallet</a>
-        </p>
-      </>
-    );
-  }
+  const origin = request.requester.origin;
+  if (stage.of === 'sent')
+    return <CodeMade origin={origin} at={stage.at} written={stage.written} fingerprintBox={fingerprintBox} />;
 
   return (
     <>
-      <h1 data-headline>{`Make a code to join a company, for ${request.requester.origin}`}</h1>
+      <h1 data-headline>{`Make a code to join a company, for ${origin}`}</h1>
       {stage.of === 'refused' && (
         <StatusAlert tone="danger" title="This wallet will not make this code">
           <p className="m-0" data-join-code-refused>
@@ -160,10 +102,10 @@ export function ApproveJoinCode({
           size="lg"
           type="button"
           variant="default"
-          onClick={sign}
+          onClick={make}
           data-approve
           data-make-join-code
-          disabled={!consent.ok || stage.of !== 'ready' || channel === null || notOurs !== null || !onChain}
+          disabled={!ready}
         >
           Make my code
         </Button>
@@ -171,6 +113,40 @@ export function ApproveJoinCode({
           Do not make it
         </Button>
       </div>
+    </>
+  );
+}
+
+/** After the press: the fingerprint to read out, and that the address given was not written down where it was not. */
+function CodeMade({
+  origin,
+  at,
+  written,
+  fingerprintBox
+}: {
+  readonly origin: string;
+  readonly at: number;
+  readonly written: boolean;
+  readonly fingerprintBox: ReactNode;
+}): ReactNode {
+  const say = useText();
+  return (
+    <>
+      <h1 data-signed-heading>{`You made a code to join a company, for ${origin}`}</h1>
+      <p className="lede" data-signed>
+        {`On ${day(at)}, ${timeOfDay(at)} this wallet signed your code, and the page that asked now has it. Give it to the person adding you, and read them this fingerprint.`}
+      </p>
+      {!written && (
+        <StatusAlert tone="warning" title={say('ask.addresses.not-written-title')}>
+          <p className="m-0" data-not-written-down>
+            {say('ask.addresses.not-written')}
+          </p>
+        </StatusAlert>
+      )}
+      {fingerprintBox}
+      <p style={{ marginTop: '1.5rem' }}>
+        <a href={hrefOf('home')}>&larr; Your wallet</a>
+      </p>
     </>
   );
 }

@@ -76,13 +76,13 @@ describe('each stored state renders its own screen', () => {
   });
 
   it.each([
-    ['#/add-device', 'Move a wallet onto this machine.'],
+    ['#/add-device', 'Add your wallet to this device.'],
     ['#/recover', 'Get your wallet back.']
   ])('a damaged wallet does not stand in the way of %s', async (hash, title) => {
     await rowEdited(browser, await aWalletHere(), { root: 'nonsense' });
     window.location.hash = hash;
     opened();
-    expect(screen.getByText(title)).toBeTruthy();
+    expect(await screen.findByText(title)).toBeTruthy();
     expect(screen.queryByText(GONE_FOR_GOOD)).toBeNull();
   });
 });
@@ -93,6 +93,17 @@ it('getting a wallet back does not open over one that is open', async () => {
   window.location.hash = '#/recover';
   expect(await screen.findByText('Every wallet')).toBeTruthy();
   expect(screen.queryByText('Get your wallet back.')).toBeNull();
+});
+
+it('the page that brings a wallet here does not open over one that is open', async () => {
+  await anOpenSession({ screens: <App /> });
+  await act(async () => {
+    window.location.hash = '#/add-device';
+    await new Promise((settled) => setTimeout(settled, 200));
+  });
+  /* RED WHEN: whoever unlocks instead of bringing a wallet here is asked to send theirs to another device. */
+  expect(await screen.findByText('Every wallet')).toBeTruthy();
+  expect(screen.queryByText('Add another device.')).toBeNull();
 });
 
 it('a change of screen moves the focus to the new one, and the first screen takes none', async () => {

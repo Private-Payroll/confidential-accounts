@@ -1,9 +1,10 @@
 /** Where a wallet's pieces are, for the screens where the wallet itself may not open. It says nothing of being safe. */
+import type { PlacedPiece, PlacedSet, SecuredSetup } from 'midnight-identity/store';
 import { pieceIsLost, piecesLeft } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useText } from 'vaults-ui';
+import { saveFile } from 'vaults-web-shared/save-file.js';
 
-import type { PlacedPiece, PlacedSet, SecuredSetup } from '../accounts/pieces.js';
 import { defaultNameOf } from '../accounts/subwallets.js';
 import { day } from '../lib/day.js';
 import { RowItem, RowItems } from './rows.js';
@@ -39,22 +40,14 @@ export const planWords = (say: Say, set: PlacedSet): string => {
 };
 
 /** The list as text, for a copy that outlives this browser. */
-const mapAsText = (say: Say, setup: SecuredSetup, names: Readonly<Record<string, string>>): string => {
+const mapAsText = (say: Say, setup: SecuredSetup): string => {
   const line = (piece: PlacedPiece): string =>
     `  - ${piece.label} (${piece.holder})${pieceIsLost(piece) ? `, ${markWords(say, piece)}` : ''}`;
-  const named = namedWallets(names);
   return [
     `${say('map.title')}. ${planWords(say, setup)}`,
     ...(setup.partial ? [`  ${say('way-back.partial')}`] : []),
     ...setup.pieces.map(line),
-    ...setup.superseded.flatMap((old) => [planWords(say, old), ...old.pieces.map(line)]),
-    ...(named.length === 0
-      ? []
-      : [
-          `${say('map.names')}, ${day(Date.now())}. ${say('map.names-why')}`,
-          ...named.map((entry) => `  - ${defaultNameOf(entry.account)}: “${entry.name}”`),
-          say('map.snapshot')
-        ])
+    ...setup.superseded.flatMap((old) => [planWords(say, old), ...old.pieces.map(line)])
   ].join('\n');
 };
 
@@ -97,15 +90,17 @@ export function PieceRows({
 
 export function PieceMap({
   setup,
-  names = {}
+  names = {},
+  children
 }: {
   readonly setup: SecuredSetup;
+  /** What may be done with the list. */
+  readonly children?: ReactNode;
   /** The accounts' names, for the sheet that is printed: they live nowhere else. */
   readonly names?: Readonly<Record<string, string>>;
 }): ReactNode {
   const say = useText();
   const older = setup.superseded.flatMap((old) => old.pieces.map((p) => p.label)).join('; ');
-  const text = mapAsText(say, setup, names);
   return (
     <section className="card" aria-label={say('map.title')}>
       <h2>{say('map.title')}</h2>
@@ -138,46 +133,54 @@ export function PieceMap({
           </RowItems>
         </div>
       )}
-      <div style={{ marginTop: '0.75rem' }}>
-        <CopyButton text={text} label={say('map.copy')} />{' '}
-        <button
-          type="button"
-          onClick={() => {
-            const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${FILE_NAME}.txt`;
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          {say('map.download')}
-        </button>
-      </div>
+      {children}
     </section>
   );
 }
 
-/** The sets put away: cutting a fresh one adds a way in and never removes one. */
-export function OldSets({ older }: { readonly older: SecuredSetup['superseded'] }): ReactNode {
+/** Takes the list out of this browser, for a wallet that no longer opens and so cannot seal its records in a file. */
+export function TakeTheMap({ setup }: { readonly setup: SecuredSetup }): ReactNode {
+  const say = useText();
+  const text = mapAsText(say, setup);
+  return (
+    <div style={{ marginTop: '0.75rem' }}>
+      <CopyButton text={text} label={say('map.copy')} />{' '}
+      <button type="button" onClick={() => saveFile(`${FILE_NAME}.txt`, text)}>
+        {say('map.download')}
+      </button>
+    </div>
+  );
+}
+
+/** The sets put away: cutting a fresh one adds a way in and never removes one. @param found says that a lost piece turned up. */
+export function OldSets({
+  older,
+  found
+}: {
+  readonly older: SecuredSetup['superseded'];
+  readonly found?: (piece: PlacedPiece, set: PlacedSet) => ReactNode;
+}): ReactNode {
   const say = useText();
   if (older.length === 0) return null;
   return (
     <StatusAlert tone="warning" role={null} className="mt-4" title={say('way-back.older', { count: older.length })}>
       <p className="m-0">{say('way-back.older-why')}</p>
-      {older.map((old) => (
-        <p
-          className="mt-2 mb-0 text-xs text-muted-foreground"
-          key={`${old.supersededAt} ${old.setId ?? old.rebuiltAt}`}
-        >
-          {say('way-back.older-set', {
-            day: day(old.supersededAt),
-            need: old.threshold,
-            all: old.pieces.length,
-            places: old.pieces.map((piece) => piece.label).join('; ')
-          })}
-        </p>
-      ))}
+      {older.map((old) => {
+        const lost = found === undefined ? [] : old.pieces.filter((piece) => pieceIsLost(piece));
+        return (
+          <div key={`${old.supersededAt} ${old.setId ?? old.rebuiltAt}`}>
+            <p className="mt-2 mb-0 text-xs text-muted-foreground">
+              {say('way-back.older-set', {
+                day: day(old.supersededAt),
+                need: old.threshold,
+                all: old.pieces.length,
+                places: old.pieces.map((piece) => piece.label).join('; ')
+              })}
+            </p>
+            {lost.length > 0 && <PieceRows pieces={lost} action={(piece) => found?.(piece, old)} />}
+          </div>
+        );
+      })}
     </StatusAlert>
   );
 }

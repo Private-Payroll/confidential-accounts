@@ -324,7 +324,7 @@ describe('the sheet: names ride with the map, and printing it prints it alone', 
     expect(printSpy).toHaveBeenCalledTimes(1);
     printSpy.mockRestore();
     /* No piece bytes anywhere near the sheet. */
-    expect(document.body.textContent).not.toMatch(/[A-Za-z0-9_-]{40,}/);
+    expect(/[A-Za-z0-9_-]{40,}/.test(document.body.textContent ?? '')).toBe(false);
   });
 
   it('a STRANGER’s names never reach the sheet, on paper', async () => {

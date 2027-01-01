@@ -1,6 +1,7 @@
 /** The wallet's one store: the wallets of this browser and their records, read and changed here and nowhere else. */
 import type { Secret } from '../keys/derivation.js';
 import type { Passkey } from '../passkey/verify.js';
+import { isFields } from '../value-checks.js';
 import { type CacheOfOne, openWalletCache, type WalletCache } from './cache.js';
 import {
   type Lost,
@@ -12,13 +13,15 @@ import {
   withinLimit
 } from './database.js';
 import { type Kind, WalletKinds } from './kinds.js';
-import { land, type Landing, meetAll, type ReadyToLand, refuseAnotherRoot, type StillHeld } from './landing.js';
+import { land, type Landing, type ReadyToLand, refuseAnotherRoot, type StillHeld } from './landing.js';
 import {
   allOf,
   BY_UNTIL,
   dropRows,
   findRows,
   type FoundRow,
+  meetAll,
+  type Met,
   type Named,
   OF_THE_BROWSER,
   OF_THE_PAGE,
@@ -35,7 +38,6 @@ import type { RecordsKey } from './seal-row.js';
 import { forgot, forgottenIn, openWalletChannel } from './wallet-channel.js';
 import {
   heldStill,
-  isFields,
   isNewer,
   listed,
   type ListedWallet,
@@ -169,6 +171,11 @@ export class WalletStore {
 
   readonly standing = (): Standing => this.#standing;
 
+  /** Every kind of record that this page declares. */
+  get kinds(): readonly Kind[] {
+    return [...this.#kinds.values()];
+  }
+
   /** The wallets of this browser, oldest first. */
   readonly wallets = (): readonly ListedWallet[] => this.#listed;
 
@@ -271,6 +278,16 @@ export class WalletStore {
       );
     }
     return id;
+  }
+
+  /**
+   * Takes rows from elsewhere into an open wallet, all or none, and tells how each met what is here, by its kind's own rule.
+   *
+   * @throws StorageError with nothing changed.
+   */
+  async takeRows(id: string, rows: readonly RowToKeep[]): Promise<readonly Met[]> {
+    this.#refuseUnknown(rows);
+    return this.#noticing(id, () => this.#putBack(id, rows));
   }
 
   /**
@@ -655,14 +672,12 @@ export class WalletStore {
     for (const [id, still] of back) if (still !== null) this.#putBack(id, still.rows).catch(this.#report);
   }
 
-  /** Another tab kept a wallet again that this one had found gone: what only this one holds of it goes back too. */
-  #putBack(id: string, rows: readonly RowToKeep[]): Promise<void> {
+  /** Puts rows that this tab holds of a wallet beside what its store has: those it had found gone, or brought from elsewhere. */
+  #putBack(id: string, rows: readonly RowToKeep[]): Promise<readonly Met[]> {
     const owner = this.#owner(id);
-    return this.#changing<void>(this.#drawnOf(id), (step, finished) => {
+    return this.#changing<readonly Met[]>(this.#drawnOf(id), (step, finished) => {
       this.#whenHere(step, id, () => {
-        meetAll(step, owner, rows, () => {
-          finished();
-        });
+        meetAll(step, owner, rows, finished);
       });
     });
   }

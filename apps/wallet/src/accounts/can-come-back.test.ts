@@ -61,9 +61,10 @@ describe('it is not said to come back', () => {
     expect(answer(id)).toBe('no');
   });
 
-  it('because a passkey is copied to a cloud, or because another device sent it, which leaves it not known', async () => {
+  it('because a passkey is copied to a cloud, or because another device sent it', async () => {
     expect(answer(await here('recovered'))).toBe('no');
-    expect(answer(await here('paired'))).toBe('not-known');
+    /* RED WHEN: a wallet that came with no way back is said to have one somewhere, and its person does nothing. */
+    expect(answer(await here('paired'))).toBe('no');
   });
 });
 

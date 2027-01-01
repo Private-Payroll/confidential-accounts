@@ -1,4 +1,4 @@
-// The five minutes that open keys stay without use, told by the clock: a timer sleeps with the machine.
+// The five minutes that open keys stay without use, told by the clock: a timer sleeps with the device.
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 

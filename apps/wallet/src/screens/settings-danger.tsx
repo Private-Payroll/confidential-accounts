@@ -94,7 +94,7 @@ export function NoWayBackNote({ walletId }: { readonly walletId: string }): Reac
     );
   return (
     <p className="m-0 max-w-prose text-sm text-foreground">
-      <strong>{say(back === 'no' ? 'forget.no-way-back' : 'forget.not-known')}</strong> {say('forget.lost-for-good')}{' '}
+      <strong>{say('forget.no-way-back')}</strong> {say('forget.lost-for-good')}{' '}
       <a className="text-primary underline-offset-4 hover:underline" href={wordsHref(walletId)}>
         {say('forget.words-first')}
       </a>

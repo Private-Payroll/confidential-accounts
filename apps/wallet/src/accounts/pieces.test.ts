@@ -163,6 +163,25 @@ describe('a piece that is lost', () => {
     expect(piecesOf(id)).toMatchObject({ setId: older?.setId, superseded: [{ setId: fresh.setId }] });
   });
 
+  it('of a set that was put away is found again, and the set takes its place back where the newer one has too few', async () => {
+    const { id, secret } = await aSecuredWallet();
+    const older = piecesOf(id);
+    for (const piece of older?.pieces.slice(0, 2) ?? []) await markPiece(id, piece, true);
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS.slice(0, 2), 2), VERIFICATION);
+    for (const piece of piecesOf(id)?.pieces ?? []) await markPiece(id, piece, true);
+    const [away] = piecesOf(id)?.superseded ?? [];
+    const [lost] = away?.pieces ?? [];
+    if (away === undefined || lost === undefined) throw new Error('no set was put away');
+    expect(enoughLeft(piecesOf(id))).toBe(false);
+    await markPiece(id, lost, false, away);
+    /* RED WHEN: a wallet whose lost card turned up is still said to have no way back. */
+    expect(piecesOf(id)).toMatchObject({
+      setId: older?.setId,
+      pieces: [{ mark: { lost: false } }, { mark: { lost: true } }, {}]
+    });
+    expect(enoughLeft(piecesOf(id))).toBe(true);
+  });
+
   it('is marked also in a plan kept without the names of its pieces', async () => {
     const { id, row } = await aSecuredWallet();
     const kept = piecesOf(id);

@@ -12,7 +12,7 @@ import type { Arriving } from '../session/recovering.js';
 export function ArrivingHere({ arriving }: { readonly arriving: Arriving }): ReactNode {
   const say = useText();
   const { finishArriving, stopArriving, wallets, busy, error, phase, lock } = useSession();
-  const { how, isHere, notMade } = arriving;
+  const { how, isHere, name, notMade } = arriving;
   const [walletName, setWalletName] = useState('');
   const here = useFocusHere<HTMLHeadingElement>();
   if (phase.name === 'unlocked')
@@ -53,7 +53,7 @@ export function ArrivingHere({ arriving }: { readonly arriving: Arriving }): Rea
           <WalletNameField
             atStart
             label={say('arriving.name')}
-            hint={say('arriving.name-why')}
+            hint={`${name === null ? '' : `${say('arriving.name-came', { name })} `}${say('arriving.name-why')}`}
             value={walletName}
             onChange={setWalletName}
           />

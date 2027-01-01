@@ -3,14 +3,14 @@ import type { RecoverySession } from 'midnight-identity';
 import type { Passkey } from 'midnight-identity';
 import { fromBase64Url, offerPiece, PasskeyError, startRecovery, withdrawPiece } from 'midnight-identity';
 import { identityFromSecret } from 'midnight-identity';
-import { StorageError, walletIdOf } from 'midnight-identity/store';
+import { StorageError, walletIdOf, WalletKinds } from 'midnight-identity/store';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
-import { namedAs, walletNameOf } from '../accounts/wallet-names.js';
+import { namedAs, namesGiven, walletNameOf } from '../accounts/wallet-names.js';
 import { heldWallets, openWallet } from '../accounts/wallets-held.js';
 import { describeFailure } from '../lib/failure-text.js';
-import type { ArrivingRoot, HowItCame } from './arriving.js';
+import type { ArrivingRoot, CameWithIt, HowItCame } from './arriving.js';
 import type { Hand } from './hand.js';
 import { ceremony } from './hand.js';
 import { useIdleClock } from './idle-clock.js';
@@ -79,6 +79,8 @@ export interface Arriving {
   readonly how: Exclude<HowItCame, 'made'>;
   /** Whether this browser holds the same wallet already. */
   readonly isHere: boolean;
+  /** The name that came with it, which it has here unless the person types another. */
+  readonly name: string | null;
   /** Why its passkey was asked for and not made, else null. */
   readonly notMade: 'cancelled' | 'failed' | null;
 }
@@ -89,7 +91,13 @@ export interface CameBack {
   readonly walletId: string;
   /** Whether this browser held it already, with its records. */
   readonly wasHere: boolean;
+  /** What another device sent with it; undefined where none did. */
+  readonly cameWithIt?: CameWithIt;
 }
+
+/** The name among the records that came with a root, or null. */
+const nameThatCame = ({ records }: ArrivingRoot): string | null =>
+  namesGiven(records.find(({ kind }) => kind === WalletKinds.names)?.value).wallet;
 
 /** Whether a wallet's root is in this page: a lock alone lets go of one, once its kept copy is seen to open. */
 const holdsARoot = (phase: Phase): boolean => 'secret' in phase;
@@ -167,7 +175,7 @@ export function useArriving(hand: Hand, phase: Phase) {
               ? made.current.passkey
               : await makePasskey(challenges, coming, {
                   walletId,
-                  walletName: asked === '' ? walletNameOf(walletId) : asked,
+                  walletName: asked === '' ? (walletNameOf(walletId) ?? nameThatCame(coming)) : asked,
                   what: how === 'device' ? 'paired' : 'recovered'
                 });
           // Dropped while the prompt was up: nobody is there to be given an open wallet.
@@ -188,7 +196,9 @@ export function useArriving(hand: Hand, phase: Phase) {
           // Held, or it could be dropped and said not to be kept while it is being written.
           await whileWorking(land());
           turnTo(null);
-          setCameBack({ how, walletId, wasHere: seen.includes(walletId) });
+          const wasHere = seen.includes(walletId);
+          const { cameWithIt } = coming;
+          setCameBack({ how, walletId, wasHere, ...(cameWithIt === undefined ? {} : { cameWithIt }) });
           setPhase({ name: 'unlocked', identity: identityFromSecret(secret), secret });
         },
         (cause) => {
@@ -202,7 +212,12 @@ export function useArriving(hand: Hand, phase: Phase) {
   const arriving: Arriving | null =
     root === null
       ? null
-      : { how: root.how, isHere: heldWallets().some(({ id }) => id === walletIdOf(root.secret)), notMade };
+      : {
+          how: root.how,
+          isHere: heldWallets().some(({ id }) => id === walletIdOf(root.secret)),
+          name: nameThatCame(root),
+          notMade
+        };
   const doneComingBack = useCallback(() => {
     setCameBack(null);
   }, []);

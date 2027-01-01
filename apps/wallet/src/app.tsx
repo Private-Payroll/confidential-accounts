@@ -1,17 +1,17 @@
 /** Which screen the wallet draws for what this browser holds and the address. */
 import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { lazy, Suspense, useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 
 import { forgetInbox, openInbox } from './accounts/inbox-live.js';
 import { BalanceEnginesContext } from './chain/balance-context.js';
 import { LockingSoon } from './components/locking-soon.js';
+import { onDemand } from './components/page-on-demand.js';
 import { Shell } from './components/ui.js';
 import { FRAMING } from './framing.js';
 import { ORIGIN } from './page-origin.js';
 import { useRoute } from './router.js';
 import type { Route } from './routes.js';
-import { OfferDevice } from './screens/add-device.js';
 import { Approve } from './screens/approve.js';
 import { ApproveEntry } from './screens/approve-entry.js';
 import { Broken } from './screens/broken.js';
@@ -22,11 +22,9 @@ import { Locking } from './screens/locking.js';
 import { NotBuilt } from './screens/notbuilt.js';
 import { NotFound } from './screens/notfound.js';
 import { ProfileScreen } from './screens/profile.js';
-import { ReceiveDevice } from './screens/receive-device.js';
 import { Recover } from './screens/recover.js';
 import { Secure } from './screens/secure.js';
 import { Send } from './screens/send.js';
-import { Settings } from './screens/settings.js';
 import { StoreClosed, StoreOpening } from './screens/store-not-open.js';
 import { Unlock } from './screens/unlock.js';
 import { Unsupported } from './screens/unsupported.js';
@@ -41,7 +39,12 @@ import type { CameBack } from './session/recovering.js';
 import { goOnLooking, lookFor, restFromLooking } from './shell/money-walk.js';
 
 /** The gallery of parts is no place of a person's, so it loads only where its address is typed. */
-const Kit = lazy(() => import('./screens/kit.js').then((gallery) => ({ default: gallery.Kit })));
+const Kit = onDemand(() => import('./screens/kit.js').then((page) => page.Kit));
+/* None is a first screen, so each loads when it is asked for and the wallet opens the sooner. */
+const OfferDevice = onDemand(() => import('./screens/add-device.js').then((page) => page.OfferDevice));
+const ReceiveDevice = onDemand(() => import('./screens/receive-device.js').then((page) => page.ReceiveDevice));
+const Settings = onDemand(() => import('./screens/settings.js').then((page) => page.Settings));
+const SavedRecords = onDemand(() => import('./screens/saved-records.js').then((page) => page.SavedRecords));
 
 /** The phases an approval passes through: being read, nothing to make yet, locked, open, and why it cannot go on. */
 const FRAMED_PHASES: ReadonlySet<string> = new Set([
@@ -131,9 +134,7 @@ function insteadOfARoute(phase: Phase, { name }: Route): ReactNode | null {
   if (name === 'kit')
     return (
       <Shell widePage>
-        <Suspense>
-          <Kit />
-        </Suspense>
+        <Kit />
       </Shell>
     );
   if (phase.name === 'unsupported')
@@ -206,8 +207,10 @@ function drawnFor({ identity, secret }: Unlocked, route: Route): ReactNode {
       return <Send identity={identity} secret={secret} />;
     case 'secure':
       return <Secure secret={secret} />;
-    case 'add-device':
+    case 'offer-device':
       return <OfferDevice secret={secret} />;
+    case 'saved-records':
+      return <SavedRecords secret={secret} />;
     case 'profile':
       return (
         <Stacked>
@@ -231,7 +234,8 @@ function overAnOpenWallet(phase: Unlocked, route: Route): ReactNode {
   const drawn = drawnFor(phase, route);
   switch (route.name) {
     case 'secure':
-    case 'add-device':
+    case 'offer-device':
+    case 'saved-records':
       // The wallet it is about is named, and cannot be pressed: a switch half way would act on another.
       return (
         <Shell narrow flow={{ identity, secret }}>

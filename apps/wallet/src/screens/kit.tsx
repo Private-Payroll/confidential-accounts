@@ -15,7 +15,7 @@ import {
 
 /**
  * Every component, variant and state on one page. It reads no wallet, no store and no network: every value is
- * written here but the name of the network this wallet is built for, so it opens on any machine.
+ * written here but the name of the network this wallet is built for, so it opens on any device.
  */
 export function Kit(): ReactNode {
   const { choice, theme, setChoice } = useTheme();
@@ -48,7 +48,7 @@ export function Kit(): ReactNode {
         ))}
         <span className="ml-auto text-xs text-muted-foreground">
           showing: {theme}
-          {choice === 'system' && ' (from this machine)'}
+          {choice === 'system' && ' (from this device)'}
           {' · '}
           print always forces light
         </span>

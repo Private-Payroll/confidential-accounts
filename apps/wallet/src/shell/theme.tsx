@@ -93,7 +93,7 @@ const glyphNameFor = (theme: Theme, choice: ThemeChoice, chosen: string): string
   choice === 'system' ? glyphNameOf(theme) : chosen;
 
 /** The machine comes last: it is the default, and at the top it would read as the recommended choice. */
-const SYSTEM_ENTRY = { value: 'system', label: 'Follow this machine', glyph: 'themeSystem' } as const;
+const SYSTEM_ENTRY = { value: 'system', label: 'Follow this device', glyph: 'themeSystem' } as const;
 
 interface Entry {
   readonly value: ThemeChoice;
@@ -129,7 +129,7 @@ export function ThemePicker({
   /* Named for what it IS and what it DOES, because the trigger's glyph shows
    * the resolved theme and a screen reader gets neither for free. */
   const label =
-    choice === 'system' ? `Theme: following this machine (${theme}) - change` : `Theme: ${current.label} - change`;
+    choice === 'system' ? `Theme: following this device (${theme}) - change` : `Theme: ${current.label} - change`;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

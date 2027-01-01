@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { describe, expect, it } from 'vitest';
+
+import { identityFromSecret, newSecret, secretFromWords, wordsFromSecret } from '../keys/derivation.js';
+import type { Placement } from './pieces.js';
+import { combinePieces, splitSecret } from './pieces.js';
+import type { RecoverySession } from './session.js';
 import {
   advance,
   cancelRecovery,
@@ -9,10 +14,6 @@ import {
   startRecovery,
   withdrawPiece
 } from './session.js';
-import type { RecoverySession } from './session.js';
-import { combinePieces, splitSecret } from './pieces.js';
-import type { Placement } from './pieces.js';
-import { identityFromSecret, newSecret, secretFromWords, wordsFromSecret } from '../keys/derivation.js';
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -22,7 +23,7 @@ const THREE: readonly Placement[] = [
   { label: 'My other laptop', holder: 'device:laptop-2' }
 ];
 
-const T0 = 1_700_000_000_000;
+const START = 1_700_000_000_000;
 const secret = secretFromWords(TEST_MNEMONIC);
 const pieces = async () => (await splitSecret(secret, THREE, 2)).pieces;
 
@@ -31,179 +32,140 @@ const offer = (p: { placement: Placement; bytes: Uint8Array }) => ({ holder: p.p
 describe('a recovery that finishes', () => {
   it('walks gathering → ready → completed, and gives back the account', async () => {
     const [google, paper] = await pieces();
-    let session: RecoverySession = startRecovery({ id: 'r1', threshold: 2, now: T0 });
+    let session: RecoverySession = startRecovery({ id: 'r1', threshold: 2, now: START });
     expect(progress(session)).toEqual({ have: 0, need: 2, state: 'gathering' });
 
-    session = offerPiece(session, offer(google!), T0 + 1_000);
+    session = offerPiece(session, offer(google!), START + 1_000);
     expect(session.state).toBe('gathering');
 
-    session = offerPiece(session, offer(paper!), T0 + 2_000);
+    session = offerPiece(session, offer(paper!), START + 2_000);
     expect(session.state).toBe('ready');
 
-    const { secret: back, session: done } = await completeRecovery(session, T0 + 3_000);
-    expect(hex(back)).toBe(hex(secret));
+    const { secret: back, session: done } = await completeRecovery(session, START + 3_000);
+    expect(hex(back) === hex(secret)).toBe(true);
     expect(done.state).toBe('completed');
 
-    /*
-     * AND IT KEEPS NONE OF THE PIECES. A completed session is what a
-     * host stores, and it has no reason to hold enough of somebody's account to
-     * rebuild it for ever afterwards.
-     */
-    expect(done.gathered).toHaveLength(0);
+    /* A host stores a completed session, so it keeps none of the pieces that could rebuild the account. */
+    expect(done.gathered.length).toBe(0);
     expect(done.usedCount).toBe(2);
 
     /* The thing that actually matters. */
-    expect(wordsFromSecret(back).join(' ')).toBe(TEST_MNEMONIC);
-    expect(identityFromSecret(back).money.zswap).toEqual(identityFromSecret(secret).money.zswap);
+    expect(wordsFromSecret(back).join(' ') === TEST_MNEMONIC).toBe(true);
+    expect(hex(identityFromSecret(back).money.zswap) === hex(identityFromSecret(secret).money.zswap)).toBe(true);
   });
 
   it('can be picked up on another device, because it is a value and not a call', async () => {
-    /*
-     * §7.11's whole point. The session is a plain frozen object, so a host can
-     * store it, send it, and carry on somewhere else — which is what people
-     * actually do: start on a laptop, finish where the pieces are.
-     */
+    /* A recovery is a plain frozen object: a host can store it and carry on on another device. */
     const [google, , laptop] = await pieces();
-    const started = offerPiece(startRecovery({ id: 'r2', threshold: 2, now: T0 }), offer(google!), T0);
+    const started = offerPiece(startRecovery({ id: 'r2', threshold: 2, now: START }), offer(google!), START);
 
-    const carried: RecoverySession = JSON.parse(
-      JSON.stringify({
-        ...started,
-        gathered: started.gathered.map((p) => ({ holder: p.holder, bytes: Array.from(p.bytes) }))
-      })
-    ) as never;
-    const restored: RecoverySession = {
-      ...carried,
-      gathered: carried.gathered.map((p) => ({
-        holder: p.holder,
-        bytes: Uint8Array.from(p.bytes as unknown as number[])
-      }))
-    };
+    const sent = JSON.stringify({
+      ...started,
+      gathered: started.gathered.map((p) => ({ holder: p.holder, bytes: Array.from(p.bytes) }))
+    });
+    const restored: RecoverySession = JSON.parse(sent, (key, value: unknown) =>
+      key === 'bytes' && Array.isArray(value) ? Uint8Array.from(value, Number) : value
+    );
 
-    const finished = offerPiece(restored, offer(laptop!), T0 + 60_000);
+    const finished = offerPiece(restored, offer(laptop!), START + 60_000);
     expect(finished.state).toBe('ready');
-    expect(hex((await completeRecovery(finished, T0 + 60_001)).secret)).toBe(hex(secret));
+    expect(hex((await completeRecovery(finished, START + 60_001)).secret) === hex(secret)).toBe(true);
   });
 });
 
 describe('what a recovery refuses', () => {
   it('will not finish before the threshold is met', async () => {
     const [google] = await pieces();
-    const session = offerPiece(startRecovery({ id: 'r3', threshold: 2, now: T0 }), offer(google!), T0);
-    await expect(completeRecovery(session, T0 + 1)).rejects.toMatchObject({
+    const session = offerPiece(startRecovery({ id: 'r3', threshold: 2, now: START }), offer(google!), START);
+    await expect(completeRecovery(session, START + 1).then(() => 'completed')).rejects.toMatchObject({
       code: 'not-enough-pieces'
     });
   });
 
   it('COUNTS TWO PIECES FROM ONE HOLDER ONCE', async () => {
-    /*
-     * Somebody who opens a Google account can fetch everything in it. Counting
-     * both would let one compromised account reach a threshold of two on its
-     * own — the same failure the "no two pieces behind one holder" rule
-     * prevents at set-up, arriving through the other door.
-     *
-     * A second offer from the same holder REPLACES the first, so a re-fetch
-     * after a dropped connection is not an error.
-     */
+    /* One compromised account must not reach the threshold, so two pieces from one holder count once.
+     * A second offer replaces the first, so a re-fetch after a dropped connection is no error. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'r4', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, { holder: 'GOOGLE:Person@Example.com', bytes: google!.bytes }, T0);
-    expect(session.gathered).toHaveLength(1);
+    let session = startRecovery({ id: 'r4', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, { holder: 'GOOGLE:Person@Example.com', bytes: google!.bytes }, START);
+    expect(session.gathered.length).toBe(1);
     expect(session.state).toBe('gathering');
 
-    session = offerPiece(session, offer(paper!), T0);
+    session = offerPiece(session, offer(paper!), START);
     expect(session.state).toBe('ready');
   });
 
   it('refuses a threshold of one at the door', () => {
-    expect(() => startRecovery({ id: 'r5', threshold: 1, now: T0 })).toThrow(/not a threshold/u);
+    expect(() => startRecovery({ id: 'r5', threshold: 1, now: START })).toThrow(/not a threshold/u);
   });
 
   it('refuses a piece that does not say where it came from', async () => {
     const [google] = await pieces();
-    const session = startRecovery({ id: 'r6', threshold: 2, now: T0 });
-    expect(() => offerPiece(session, { holder: '  ', bytes: google!.bytes }, T0)).toThrow();
+    const session = startRecovery({ id: 'r6', threshold: 2, now: START });
+    expect(() => offerPiece(session, { holder: '  ', bytes: google!.bytes }, START)).toThrow();
   });
 
   it('drops back to gathering when a piece is taken out', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'r7', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    let session = startRecovery({ id: 'r7', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
     expect(session.state).toBe('ready');
 
-    session = withdrawPiece(session, 'paper', T0 + 10);
+    session = withdrawPiece(session, 'paper', START + 10);
     expect(session.state).toBe('gathering');
     expect(session.readyAt).toBeNull();
-    await expect(completeRecovery(session, T0 + 20)).rejects.toThrow();
+    await expect(completeRecovery(session, START + 20).then(() => 'completed')).rejects.toThrow();
   });
 });
 
 describe('what a finished recovery leaves behind', () => {
   it('A CANCELLED RECOVERY KEEPS NO PIECES EITHER', async () => {
-    /*
-     * The first version emptied a COMPLETED session and left the cancelled one
-     * carrying everything. Cancellation is the veto — the path taken when a
-     * recovery is believed to be a theft — so the artefact left behind by a
-     * REFUSED takeover was the one still holding enough pieces to rebuild the
-     * account that was nearly taken. The good outcome forgot and the bad one
-     * remembered.
-     */
+    /* RED WHEN: a cancelled recovery, the path for a suspected theft, keeps pieces that rebuild the account. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'x1', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    let session = startRecovery({ id: 'x1', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
 
     const stopped = cancelRecovery(session, 'that was not me');
-    expect(stopped.gathered).toHaveLength(0);
+    expect(stopped.gathered.length).toBe(0);
     expect(stopped.usedCount).toBe(2);
     /* And there is nothing left in it to rebuild anything from. */
-    await expect(combinePieces(stopped.gathered.map((p) => p.bytes))).rejects.toThrow();
+    await expect(combinePieces(stopped.gathered.map((p) => p.bytes)).then(() => 'combined')).rejects.toThrow();
   });
 
   it('still reports how far it got, after the pieces are gone', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'x2', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
-    const { session: done } = await completeRecovery(session, T0);
+    let session = startRecovery({ id: 'x2', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
+    const { session: done } = await completeRecovery(session, START);
     expect(progress(done)).toEqual({ have: 2, need: 2, state: 'completed' });
   });
 
   it("REFUSES A BLOB THE LIBRARY CANNOT READ AT THE DOOR, in the library's words", async () => {
-    /*
-     * The door used to peek at one byte: anything whose first two bytes looked
-     * right was accepted for its threshold. Now the same header read the
-     * rebuild does runs at the door, so the refusal happens when the piece is
-     * offered — not after somebody has gathered everything else.
-     */
-    const session = startRecovery({ id: 'c81a', threshold: 2, now: T0 });
-    expect(() => offerPiece(session, { holder: 'the safe', bytes: new Uint8Array(10) }, T0)).toThrow(
+    /* RED WHEN: a piece the rebuild cannot read is counted, and refused only after all were gathered. */
+    const session = startRecovery({ id: 'c81a', threshold: 2, now: START });
+    expect(() => offerPiece(session, { holder: 'the safe', bytes: new Uint8Array(10) }, START)).toThrow(
       /a recovery piece is more than/u
     );
     const wrongFormat = new Uint8Array(20);
     wrongFormat[0] = 2;
-    expect(() => offerPiece(session, { holder: 'the safe', bytes: wrongFormat }, T0)).toThrow(/format 2/u);
+    expect(() => offerPiece(session, { holder: 'the safe', bytes: wrongFormat }, START)).toThrow(/format 2/u);
   });
 
   it('REFUSES A PIECE THAT DISAGREES ABOUT THE THRESHOLD, and names it', async () => {
-    /*
-     * The reproduction: one good piece of a 2-of-3 set plus a blob
-     * claiming a different threshold read "2 of 9 pieces" with no error, in
-     * front of a `combinePieces` whose refusals were all correct and all too
-     * late. The number on the screen is the AGREED one; a piece naming a
-     * different one is refused by name. (Crafted from a REAL piece so only the
-     * threshold byte disagrees — the account check catches the fingerprint first otherwise.)
-     */
+    /* RED WHEN: a piece naming another threshold changes the count shown; it is crafted from a real piece
+     * so only the threshold byte differs, else the account check would refuse it first. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'c81b', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
+    let session = startRecovery({ id: 'c81b', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
     expect(session.threshold).toBe(2);
 
     const altered = Uint8Array.from(paper!.bytes);
     altered[1] = 9;
-    expect(() => offerPiece(session, { holder: 'the safe', bytes: altered }, T0)).toThrow(
+    expect(() => offerPiece(session, { holder: 'the safe', bytes: altered }, START)).toThrow(
       /says 9 pieces are needed, and the piece already in says 2/u
     );
     /* And nothing moved: the count still describes the pieces that are in. */
@@ -212,49 +174,35 @@ describe('what a finished recovery leaves behind', () => {
   });
 
   it('REFUSES A PIECE FROM A DIFFERENT ACCOUNT AT THE DOOR, and says so', async () => {
-    /*
-     * The door reads the whole header now, not a third of it. A piece whose
-     * fingerprint names another secret can never combine with the pieces
-     * already in — counting it toward "enough" moves the failure to the
-     * last press instead of removing it.
-     */
+    /* RED WHEN: a piece from another account is counted toward enough, though it can never combine. */
     const [google] = await pieces();
     const foreign = await splitSecret(newSecret(), THREE, 2);
-    let session = startRecovery({ id: 'c83a', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    expect(() => offerPiece(session, { holder: 'the safe', bytes: foreign.pieces[1]!.bytes }, T0)).toThrow(
+    let session = startRecovery({ id: 'c83a', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    expect(() => offerPiece(session, { holder: 'the safe', bytes: foreign.pieces[1]!.bytes }, START)).toThrow(
       /from a DIFFERENT ACCOUNT/u
     );
-    expect(session.gathered).toHaveLength(1);
+    expect(session.gathered.length).toBe(1);
     expect(session.state).toBe('gathering');
   });
 
   it('REFUSES A PIECE FROM A DIFFERENT CUT of the same account, and says which', async () => {
-    /*
-     * The rules preserve superseded sets and name their holders, so old and new
-     * cards coexist in the same drawer BY DESIGN, for exactly the person who
-     * is recovering. Same fingerprint, same threshold, different set id: the
-     * two sentences are different and the header can tell them apart.
-     */
+    /* RED WHEN: pieces of an old and a new cut of one account are counted together.
+     * Old and new cards are kept side by side, so the refusal says which of the two differs. */
     const [google] = await pieces();
     const recut = await splitSecret(secret, THREE, 2);
-    let session = startRecovery({ id: 'c83b', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    expect(() => offerPiece(session, { holder: 'the safe', bytes: recut.pieces[1]!.bytes }, T0)).toThrow(
+    let session = startRecovery({ id: 'c83b', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    expect(() => offerPiece(session, { holder: 'the safe', bytes: recut.pieces[1]!.bytes }, START)).toThrow(
       /different cut of the same account/u
     );
     /* Never "enough pieces" from a mixture that cannot combine. */
     expect(session.state).toBe('gathering');
-    expect(session.gathered).toHaveLength(1);
+    expect(session.gathered.length).toBe(1);
   });
 
   it('RECOMPUTES THE THRESHOLD ON WITHDRAWAL from the pieces that remain', async () => {
-    /*
-     * Belt to the door's braces. A session that somehow carries a number its
-     * remaining pieces do not say — the exact artefact the forgiving door
-     * used to leave behind — is corrected by the next withdrawal, because the
-     * number is re-read from what is actually in rather than kept.
-     */
+    /* RED WHEN: a recovery holding a wrong threshold keeps it after a withdrawal instead of reading it again. */
     const [google] = await pieces();
     const lying: RecoverySession = Object.freeze({
       id: 'c81c',
@@ -262,73 +210,64 @@ describe('what a finished recovery leaves behind', () => {
       threshold: 9,
       gathered: Object.freeze([offer(google!)]),
       usedCount: 0,
-      startedAt: T0,
+      startedAt: START,
       readyAt: null,
       waitMs: 0,
       cancelledBecause: null
     });
-    const corrected = withdrawPiece(lying, 'nobody-of-that-name', T0 + 1);
+    const corrected = withdrawPiece(lying, 'nobody-of-that-name', START + 1);
     expect(corrected.threshold).toBe(2);
-    expect(corrected.gathered).toHaveLength(1);
+    expect(corrected.gathered.length).toBe(1);
   });
 
   it("TAKES THE THRESHOLD OFF THE PIECES, not out of somebody's memory", async () => {
-    /*
-     * Every piece carries its own threshold precisely so nobody would
-     * have to remember it, and the session in front of it still asked. A 2-of-3
-     * set recovered through a session started with the wrong number refused
-     * with *"you have 2 of the 3 pieces you need"* — while those same two
-     * pieces rebuilt the account perfectly. Somebody told they are short a
-     * piece they will never find concludes the account is gone.
-     */
+    /* RED WHEN: a wrong number given at the start outweighs the threshold the pieces carry,
+     * and a person with enough pieces is told they are short of one. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'x3', threshold: 9, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
+    let session = startRecovery({ id: 'x3', threshold: 9, now: START });
+    session = offerPiece(session, offer(google!), START);
     expect(session.threshold).toBe(2);
-    session = offerPiece(session, offer(paper!), T0);
+    session = offerPiece(session, offer(paper!), START);
     expect(session.state).toBe('ready');
-    expect(hex((await completeRecovery(session, T0)).secret)).toBe(hex(secret));
+    expect(hex((await completeRecovery(session, START)).secret) === hex(secret)).toBe(true);
   });
 });
 
-describe('the waiting period, which is what the chain version needs — §7.11', () => {
+describe('the waiting period, which a version on the chain needs', () => {
   const WAIT = 48 * 60 * 60 * 1000;
 
-  it('is ZERO in v1, so a session goes straight to ready', async () => {
+  it('is ZERO in v1, so a recovery goes straight to ready', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w0', threshold: 2, now: T0 });
+    let session = startRecovery({ id: 'w0', threshold: 2, now: START });
     expect(session.waitMs).toBe(0);
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
     expect(session.state).toBe('ready');
   });
 
-  it('holds a session in WAITING until the window is up, and refuses to finish early', async () => {
-    /*
-     * Switched on, this is the whole veto: enough pieces are in, and the
-     * account still does not move for two days, during which any device the
-     * real owner still holds can stop it. Nothing about the flow changes —
-     * which is the property this file exists to guarantee.
-     */
+  it('holds a recovery in WAITING until the window is up, and refuses to finish early', async () => {
+    /* RED WHEN: a recovery with a waiting period finishes before it is up, while the owner can still stop it. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w1', threshold: 2, now: T0, waitMs: WAIT });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    let session = startRecovery({ id: 'w1', threshold: 2, now: START, waitMs: WAIT });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
 
     expect(session.state).toBe('waiting');
-    expect(session.readyAt).toBe(T0 + WAIT);
-    await expect(completeRecovery(session, T0 + WAIT - 1)).rejects.toThrow(/waiting period/u);
+    expect(session.readyAt).toBe(START + WAIT);
+    await expect(completeRecovery(session, START + WAIT - 1).then(() => 'completed')).rejects.toThrow(
+      /waiting period/u
+    );
 
-    const later = advance(session, T0 + WAIT);
+    const later = advance(session, START + WAIT);
     expect(later.state).toBe('ready');
-    expect(hex((await completeRecovery(later, T0 + WAIT)).secret)).toBe(hex(secret));
+    expect(hex((await completeRecovery(later, START + WAIT)).secret) === hex(secret)).toBe(true);
   });
 
   it('CAN BE VETOED while it waits, and the veto is final', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w2', threshold: 2, now: T0, waitMs: WAIT });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    let session = startRecovery({ id: 'w2', threshold: 2, now: START, waitMs: WAIT });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
     expect(session.state).toBe('waiting');
 
     const stopped = cancelRecovery(session, 'that was not me');
@@ -336,63 +275,56 @@ describe('the waiting period, which is what the chain version needs — §7.11',
     expect(stopped.cancelledBecause).toBe('that was not me');
 
     /* Terminal in every direction. */
-    await expect(completeRecovery(stopped, T0 + WAIT + 1)).rejects.toThrow(/cancelled/u);
-    expect(() => offerPiece(stopped, offer(google!), T0 + WAIT)).toThrow(/cancelled/u);
-    expect(advance(stopped, T0 + WAIT * 10).state).toBe('cancelled');
+    await expect(completeRecovery(stopped, START + WAIT + 1).then(() => 'completed')).rejects.toThrow(/cancelled/u);
+    expect(() => offerPiece(stopped, offer(google!), START + WAIT)).toThrow(/cancelled/u);
+    expect(advance(stopped, START + WAIT * 10).state).toBe('cancelled');
     expect(cancelRecovery(stopped, 'again').cancelledBecause).toBe('that was not me');
   });
 
   it('does not restart its clock when pieces are shuffled', async () => {
-    /*
-     * A window that resets on every change is a window an attacker keeps open
-     * for ever. The deadline is set once, when the threshold is first met.
-     */
+    /* A window that restarts on every change could be held open for ever, so the deadline is set once. */
     const [google, paper, laptop] = await pieces();
-    let session = startRecovery({ id: 'w3', threshold: 2, now: T0, waitMs: WAIT });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
+    let session = startRecovery({ id: 'w3', threshold: 2, now: START, waitMs: WAIT });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
     const deadline = session.readyAt;
 
-    session = offerPiece(session, offer(laptop!), T0 + 5_000);
+    session = offerPiece(session, offer(laptop!), START + 5_000);
     expect(session.readyAt).toBe(deadline);
     expect(session.state).toBe('waiting');
   });
 
   it('starts a NEW clock if the threshold was lost and met again', async () => {
-    /*
-     * The other half of the same rule: dropping below the threshold clears the
-     * deadline, so a piece removed and re-added cannot inherit a window that
-     * was already most of the way through.
-     */
+    /* Dropping below the threshold clears the deadline, so a piece put back inherits no earlier window. */
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w4', threshold: 2, now: T0, waitMs: WAIT });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
-    expect(session.readyAt).toBe(T0 + WAIT);
+    let session = startRecovery({ id: 'w4', threshold: 2, now: START, waitMs: WAIT });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
+    expect(session.readyAt).toBe(START + WAIT);
 
-    session = withdrawPiece(session, 'paper', T0 + WAIT - 1_000);
+    session = withdrawPiece(session, 'paper', START + WAIT - 1_000);
     expect(session.readyAt).toBeNull();
 
-    session = offerPiece(session, offer(paper!), T0 + WAIT - 1_000);
-    expect(session.readyAt).toBe(T0 + WAIT - 1_000 + WAIT);
-    await expect(completeRecovery(session, T0 + WAIT)).rejects.toThrow(/waiting period/u);
+    session = offerPiece(session, offer(paper!), START + WAIT - 1_000);
+    expect(session.readyAt).toBe(START + WAIT - 1_000 + WAIT);
+    await expect(completeRecovery(session, START + WAIT).then(() => 'completed')).rejects.toThrow(/waiting period/u);
   });
 
   it('cannot be cancelled after it has finished, and says why', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w5', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
-    const { session: done } = await completeRecovery(session, T0);
+    let session = startRecovery({ id: 'w5', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
+    const { session: done } = await completeRecovery(session, START);
     expect(() => cancelRecovery(done, 'too late')).toThrow(/already finished/u);
   });
 
   it('cannot be completed twice', async () => {
     const [google, paper] = await pieces();
-    let session = startRecovery({ id: 'w6', threshold: 2, now: T0 });
-    session = offerPiece(session, offer(google!), T0);
-    session = offerPiece(session, offer(paper!), T0);
-    const { session: done } = await completeRecovery(session, T0);
-    await expect(completeRecovery(done, T0 + 1)).rejects.toThrow(/completed/u);
+    let session = startRecovery({ id: 'w6', threshold: 2, now: START });
+    session = offerPiece(session, offer(google!), START);
+    session = offerPiece(session, offer(paper!), START);
+    const { session: done } = await completeRecovery(session, START);
+    await expect(completeRecovery(done, START + 1).then(() => 'completed')).rejects.toThrow(/completed/u);
   });
 });

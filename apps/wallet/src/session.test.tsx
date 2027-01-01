@@ -311,6 +311,6 @@ describe('a browser that holds several wallets', () => {
     expect(await rowKept(founder, WalletKinds.profile)).toEqual(emptyProfile(1));
     expect(walletIdOf(await secretOf(founder))).toBe(founder);
     expect(passkeysOf(founder)).toEqual(['cred-founder']);
-    await expect(secretOf(employee)).rejects.toMatchObject({ code: 'gone' });
+    await expect(secretOf(employee).then(() => 'opened')).rejects.toMatchObject({ code: 'gone' });
   });
 });

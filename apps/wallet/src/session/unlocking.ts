@@ -37,7 +37,7 @@ function ownerOf(credentialId: string): { readonly walletId: string; readonly pa
       (store.wallets().some((wallet) => wallet.passkeysDamaged > 0)
         ? ' One of them has a passkey entry here that cannot be read, so it may be that one: open it with its words or pieces.'
         : '') +
-      ' If the wallet was made or kept somewhere else, this machine needs it ' +
+      ' If the wallet was made or kept somewhere else, this device needs it ' +
       'moved onto it first, from your 24 words, your recovery pieces, or the device ' +
       'that has it.'
   );

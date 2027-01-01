@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 
 /* This wallet's own receiving addresses, which a join code's screen is given:
  * `../accounts/derived.ts`. */
-import { receivingAddressesOf } from '../accounts/derived.js';
+import { receivesAt } from '../accounts/derived.js';
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
 import { actionFor } from '../actions/registry.js';
 import { ActionRunner } from '../actions/runner-screen.js';
@@ -183,7 +183,8 @@ export function joinCodeView(v: AskedScreen<Extract<Ask, { kind: 'join-code' }>>
         channel?.refuse('declined');
         setChannelState({ of: 'waiting' });
       }}
-      receives={receivingAddressesOf(identity, NETWORK)}
+      receives={receivesAt(identity, NETWORK)}
+      giving={v.giving}
       {...ownJoinKeysOf(identity, request)}
       fingerprintClass={FINGERPRINT_TEXT}
       readLabel={readLabel}

@@ -198,32 +198,29 @@ export function readPieceHeader(piece: Uint8Array): PieceHeader {
   return { threshold, fingerprint, setId, which: share.at(-1) ?? 0 };
 }
 
-/**
- * Holds a plan to the rules before anything is cut, so a screen can ask first.
- * @throws RecoveryError
- */
-export function checkPlan(placements: readonly Placement[], threshold: number): void {
+/** Why pieces in these places would be no plan to recover by, or null. */
+export function whyNotAPlan(placements: readonly Placement[], threshold: number): RecoveryError | null {
   if (placements.length < 2) {
-    throw new RecoveryError(
+    return new RecoveryError(
       'too-few-pieces',
       'a recovery set needs at least two pieces. One piece that opens everything ' + 'is not a threshold, it is a copy.'
     );
   }
   if (placements.length > MAX_PIECES) {
-    throw new RecoveryError(
+    return new RecoveryError(
       'too-many-pieces',
       `at most ${MAX_PIECES} pieces. More places to keep track of is not more safety.`
     );
   }
   if (threshold < 2) {
-    throw new RecoveryError(
+    return new RecoveryError(
       'threshold-of-one',
       'a threshold of one is refused. That is not a threshold, it is copies: ' +
         'whoever holds any single piece holds the whole account.'
     );
   }
   if (threshold > placements.length) {
-    throw new RecoveryError(
+    return new RecoveryError(
       'threshold-above-count',
       `${threshold} pieces cannot be required out of ${placements.length}. ` + 'That set can never be recovered.'
     );
@@ -234,11 +231,11 @@ export function checkPlan(placements: readonly Placement[], threshold: number): 
   for (const placement of placements) {
     const holder = placement.holder.trim().toLowerCase();
     if (!holder) {
-      throw new RecoveryError('holders-collide', `"${placement.label}" does not say who controls it.`);
+      return new RecoveryError('holders-collide', `"${placement.label}" does not say who controls it.`);
     }
     const already = seen.get(holder);
     if (already !== undefined) {
-      throw new RecoveryError(
+      return new RecoveryError(
         'holders-collide',
         `"${placement.label}" and "${already}" are both behind ${placement.holder}. ` +
           'Two pieces in one place are one piece: whoever opens it opens both.'
@@ -246,6 +243,16 @@ export function checkPlan(placements: readonly Placement[], threshold: number): 
     }
     seen.set(holder, placement.label);
   }
+  return null;
+}
+
+/**
+ * Holds a plan to the rules before anything is cut, so a screen can ask first.
+ * @throws RecoveryError
+ */
+export function checkPlan(placements: readonly Placement[], threshold: number): void {
+  const why = whyNotAPlan(placements, threshold);
+  if (why !== null) throw why;
 }
 
 /** What a set is fine to be, and what somebody has to be told about it first. */

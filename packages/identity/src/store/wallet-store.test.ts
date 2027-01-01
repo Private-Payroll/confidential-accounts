@@ -8,13 +8,15 @@ import { type Kind, OF_THE_BROWSER, OF_THE_PAGE, WalletKinds, type WalletStore }
 const DB = 'midnight-wallet';
 const DAY = 86_400_000;
 const { names, openLast, profile, sends, terms } = WalletKinds;
-const kept: Kind = { name: 'product/kept', version: 1, kept: 'sealed', drawn: false, atForget: 'stays' };
+const leaves = { by: 'never', isMissed: false } as const;
+const kept: Kind = { name: 'product/kept', version: 1, kept: 'sealed', drawn: false, atForget: 'stays', leaves };
 const owned: Kind = {
   name: 'product/owned',
   version: 1,
   kept: 'sealed-by-its-owner',
   drawn: false,
-  atForget: 'until-its-day'
+  atForget: 'until-its-day',
+  leaves
 };
 const kinds = [kept, owned];
 
@@ -45,7 +47,7 @@ describe('a change', () => {
     const [one, two] = [browser.tab(), browser.tab()];
     const { id, root } = await aWallet(one);
     await two.openRoot(id);
-    expect(root).toHaveLength(32);
+    expect(root.length).toBe(32);
     const row = { kind: profile };
     const add = (tab: WalletStore, word: string) =>
       tab.of(id).change([row], ([rows]) => {
@@ -87,7 +89,7 @@ describe('a change', () => {
     const [older, newer] = [browser.tab({ kinds }), browser.tab({ kinds: [later, owned] })];
     const { id, root } = await aWallet(older);
     await newer.openRoot(id);
-    expect(root).toHaveLength(32);
+    expect(root.length).toBe(32);
     const at = (kind: Kind, sub: string) => ({ kind, sub: [sub] });
     const put = (tab: WalletStore, row: ReturnType<typeof at>, value: unknown) =>
       tab.of(id).change([row], () => ({ put: [{ ...row, value }], answer: undefined }));
@@ -295,7 +297,7 @@ describe('memory', () => {
     await expect(rename(tab, id, 'Other')).rejects.toMatchObject({ code: 'full' });
     expect(nameIn(tab, id)).toEqual(['Mine']);
     /* RED WHEN: opening a wallet writes, so a full browser locks a person out. */
-    await expect(browser.tab().openRoot(id)).resolves.toHaveLength(32);
+    expect((await browser.tab().openRoot(id)).length).toBe(32);
   });
 });
 
@@ -371,7 +373,7 @@ describe('forgetting a wallet', () => {
       expect(tab.standing().forgotten).toEqual([]);
     });
     expect(tab.wallets()).toMatchObject([{ id }]);
-    expect(await tab.openRoot(id)).toHaveLength(32);
+    expect((await tab.openRoot(id)).length).toBe(32);
   });
 
   it('is refused while a kind this version does not know has a row, and removes nothing', async () => {

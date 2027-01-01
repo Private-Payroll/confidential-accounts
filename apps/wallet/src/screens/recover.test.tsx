@@ -128,7 +128,7 @@ describe('gathering pieces', () => {
     expect(says('take your cards there')).toBe(true);
     enter(bytesOf(await cut(newSecret()), 0), 'my cloud');
     press('Drop these pieces');
-    expect(now().recovery).toBeNull();
+    expect(now().recovery === null).toBe(true);
     expect(says('of 2 pieces')).toBe(false);
   });
 });
@@ -141,7 +141,7 @@ describe('a wallet whose pieces are in', () => {
     await enterTwo(secret);
     press('Get it back');
     expect(await screen.findByText('Your pieces are right.')).toBeTruthy();
-    expect(now().recovery).toBeNull();
+    expect(now().recovery === null).toBe(true);
     /* RED WHEN: a tab closed right after leaves a wallet whose home says that it has no way back. */
     let atFirst: number | undefined;
     const stop = walletStore().subscribe(() => {
@@ -176,7 +176,7 @@ describe('a wallet whose pieces are in', () => {
     expect(looked).toEqual([]);
     press('Make a passkey');
     await reachesPhase(now, 'unlocked');
-    expect(await secretOf(walletIdOf(secret))).toEqual(secret);
+    expect(Buffer.from(await secretOf(walletIdOf(secret))).equals(secret)).toBe(true);
   });
 
   it('stays to be tried again when the browser has no room, and is kept once it has', async () => {
@@ -198,7 +198,7 @@ describe('a wallet whose pieces are in', () => {
     const secret = newSecret();
     const id = await aWalletHere({ secret, passkeys: [testPasskey('cred-old')] });
     await rowEdited(browser, id, { root: new Uint8Array(48) });
-    await expect(secretOf(id)).rejects.toThrow();
+    await expect(secretOf(id).then(() => 'opened')).rejects.toThrow();
     const now = opened();
     await enterTwo(secret);
     press('Get it back');
@@ -207,7 +207,7 @@ describe('a wallet whose pieces are in', () => {
     await reachesPhase(now, 'unlocked');
     await loadedAgain(browser);
     /* RED WHEN: the key that opens nothing is kept, so that a person's own pieces cannot let them in. */
-    expect(await secretOf(id)).toEqual(secret);
+    expect(Buffer.from(await secretOf(id)).equals(secret)).toBe(true);
     expect(passkeysOf(id)).toEqual(['cred-old', 'made-1']);
   });
 
@@ -224,8 +224,8 @@ describe('a wallet whose pieces are in', () => {
     press('Make a passkey');
     await reachesPhase(now, 'unlocked');
     expect(heldWallets()).toHaveLength(2);
-    expect(await secretOf(walletIdOf(other))).toEqual(other);
-    expect(await secretOf(hereId)).toEqual(here);
+    expect(Buffer.from(await secretOf(walletIdOf(other))).equals(other)).toBe(true);
+    expect(Buffer.from(await secretOf(hereId)).equals(here)).toBe(true);
     expect([piecesOf(hereId), passkeysOf(hereId)]).toEqual([itsPieces, ['cred-old']]);
     expect(piecesOf(walletIdOf(other))?.superseded ?? []).toEqual([]);
   });

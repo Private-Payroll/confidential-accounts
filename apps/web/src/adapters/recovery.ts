@@ -34,9 +34,9 @@ import {
   type RecoveryWhy,
   recoveryWhyOf,
   type RecoveryWithin,
-  saveFileText,
   STANDING_READ
 } from 'vaults-web-shared/recovery-in-the-wallet.js';
+import { saveFile } from 'vaults-web-shared/save-file.js';
 import type { StartedFrom } from 'vaults-web-shared/tree-kept-here.js';
 import type { RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
@@ -276,7 +276,7 @@ export async function recoveryStanding(
 
 /** Save a recovery's file to the person's disk, under the name it carries, with `summary` in it for whoever reads it. */
 export const saveRecoveryFile = (held: RecoveryHere, summary: string): void =>
-  saveFileText(held.fileName, recoveryFileTextOf(held.parts, summary));
+  saveFile(held.fileName, recoveryFileTextOf(held.parts, summary));
 
 /** Where the company's records stand on this device, as the recovery page tells it: how far they are checked, any stop,
  * a recovery's gap, the directory versions passed over and how many records wait for an anchor. */

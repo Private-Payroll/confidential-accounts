@@ -1,93 +1,26 @@
 /** Where a wallet's recovery pieces are, as the person placed them. The pieces themselves are never here. */
 import type { Secret } from 'midnight-identity/keys/derivation';
 import type { PieceSet } from 'midnight-identity/recovery/pieces';
-import { checkPlan, proveRecoverable, readPieceHeader } from 'midnight-identity/recovery/pieces';
-import { type FoundRow, setInForce, walletIdOf, WalletKinds } from 'midnight-identity/store';
+import { proveRecoverable, readPieceHeader } from 'midnight-identity/recovery/pieces';
+import {
+  type FoundRow,
+  type PlacedPiece,
+  type PlacedSet,
+  planIn,
+  type SecuredSetup,
+  setInForce,
+  walletIdOf,
+  WalletKinds
+} from 'midnight-identity/store';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
-import { isFields, isNamed, isRealNumber } from './record-checks.js';
-
-export interface PlacedPiece {
-  readonly label: string;
-  readonly holder: string;
-  /** Null where the place can never be asked; `never` where it can be and has not been. */
-  readonly lastVerified: number | 'never' | null;
-  /** Which piece of its cut it is, which says nothing of what is in it; absent from a plan kept before pieces said so. */
-  readonly which?: number;
-  /** What the person last said of it, and when. */
-  readonly mark?: { readonly lost: boolean; readonly at: number };
-}
-
-export interface PlacedSet {
-  /** Which cut these are from, as each piece says; absent from a plan kept before sets said so. */
-  readonly setId?: string;
-  /** How many pieces put the wallet back. Off the pieces themselves. */
-  readonly threshold: number;
-  readonly pieces: readonly PlacedPiece[];
-  readonly rebuiltAt: number;
-}
-
-export interface SupersededSet extends PlacedSet {
-  readonly supersededAt: number;
-  readonly partial?: boolean;
-}
-
-export interface SecuredSetup extends PlacedSet {
-  /** Whether other pieces may exist that this browser was never told of. */
-  readonly partial: boolean;
-  /** Older sets whose pieces are still out there and still work. */
-  readonly superseded: readonly SupersededSet[];
-}
+import { isFields } from './record-checks.js';
 
 const row = { kind: WalletKinds.pieces };
 
-const isVerification = (value: unknown): boolean => value === null || value === 'never' || isRealNumber(value);
-const isMark = (mark: unknown): boolean =>
-  mark === undefined || (isFields(mark) && typeof mark['lost'] === 'boolean' && isRealNumber(mark['at']));
-const isPiece = (piece: unknown): piece is PlacedPiece =>
-  isFields(piece) &&
-  isNamed(piece['label']) &&
-  isNamed(piece['holder']) &&
-  isVerification(piece['lastVerified']) &&
-  (piece['which'] === undefined || isRealNumber(piece['which'])) &&
-  isMark(piece['mark']);
-
-/** One set of pieces, whose threshold its own pieces can reach. */
-const isSet = (set: unknown): set is PlacedSet => {
-  if (!isFields(set)) return false;
-  const { threshold, pieces, rebuiltAt, setId } = set;
-  return (
-    (setId === undefined || typeof setId === 'string') &&
-    Array.isArray(pieces) &&
-    pieces.every(isPiece) &&
-    isRealNumber(threshold) &&
-    Number.isInteger(threshold) &&
-    threshold >= 1 &&
-    threshold <= pieces.length &&
-    isRealNumber(rebuiltAt)
-  );
-};
-const isSuperseded = (set: unknown): set is SupersededSet =>
-  isSet(set) && 'supersededAt' in set && isRealNumber(set.supersededAt);
-
-/** The plan of pieces in the rows of a wallet, or null: one that cannot be read never says that a wallet is secured. */
-export function piecesIn(rows: readonly FoundRow[] | null | undefined): SecuredSetup | null {
-  const kept = rows?.[0];
-  if (kept?.whole !== true || !isFields(kept.value)) return null;
-  const { superseded = [], partial } = kept.value;
-  const set: unknown = kept.value;
-  if (!isSet(set) || !Array.isArray(superseded) || !superseded.every(isSuperseded)) return null;
-  const { setId, threshold, pieces, rebuiltAt } = set;
-  try {
-    checkPlan(
-      pieces.map(({ label, holder }) => ({ label, holder })),
-      threshold
-    );
-  } catch {
-    return null; // a plan that could not have been made is no proof of anything
-  }
-  return { ...(setId !== undefined && { setId }), threshold, pieces, rebuiltAt, superseded, partial: partial === true };
-}
+/** The plan of pieces in the rows of a wallet, or null. */
+export const piecesIn = (rows: readonly FoundRow[] | null | undefined): SecuredSetup | null =>
+  rows?.[0]?.whole === true ? planIn(rows[0].value) : null;
 
 /** Where a wallet's pieces are, open or locked, or null. */
 export const piecesOf = (walletId: string): SecuredSetup | null => piecesIn(walletStore().of(walletId).drawn(row.kind));
@@ -139,16 +72,28 @@ const marked = <T extends PlacedSet>(set: T, isIt: (piece: PlacedPiece) => boole
   pieces: set.pieces.map((piece) => (isIt(piece) ? { ...piece, mark: { lost, at: Date.now() } } : piece))
 });
 
-/** Notes that a piece of the set in force is lost, or was found; another set may then be the one in force. @throws when nothing could be saved. */
-export async function markPiece(walletId: string, piece: PlacedPiece, lost: boolean): Promise<void> {
+const isThatSet = (a: PlacedSet, b: PlacedSet): boolean => a.setId === b.setId && a.rebuiltAt === b.rebuiltAt;
+
+/**
+ * Notes that a piece is lost, or was found; another set may then be the one in force.
+ *
+ * @param of the set it is of, for one that was put away; left out, the set in force.
+ * @throws when nothing could be saved.
+ */
+export async function markPiece(walletId: string, piece: PlacedPiece, lost: boolean, of?: PlacedSet): Promise<void> {
   const isIt = ({ which, holder }: PlacedPiece): boolean =>
     piece.which === undefined ? holder === piece.holder : which === piece.which;
+  const inPlan = (plan: SecuredSetup): SecuredSetup => {
+    if (of === undefined) return marked(plan, isIt, lost);
+    const inSet = <T extends PlacedSet>(set: T): T => (isThatSet(set, of) ? marked(set, isIt, lost) : set);
+    return { ...inSet(plan), superseded: plan.superseded.map((set) => inSet(set)) };
+  };
   await walletStore()
     .of(walletId)
     .change([row], ([found]) => {
       const plan = piecesIn(found);
       return {
-        put: plan === null ? [] : [{ ...row, value: setInForce(marked(plan, isIt, lost), Date.now()) }],
+        put: plan === null ? [] : [{ ...row, value: setInForce(inPlan(plan), Date.now()) }],
         answer: undefined
       };
     });

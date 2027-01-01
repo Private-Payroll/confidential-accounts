@@ -1274,6 +1274,8 @@ export const CODES: Readonly<Record<string, string>> = {
     'the names of the two places the choice primitive opens its list, read by the primitive',
   'apps/web/src/pages.ts#PAGES':
     "each page's address, menu group, audience and the page it sits inside; its name and what it will be are asked for by key",
+  'apps/web/src/pages.ts#IN_BOTH_SETTINGS':
+    'the sections both settings list: their names are asked for by key, and their screens named to be loaded',
   'apps/web/src/pages.ts#VIEWS': 'the names of the two views, compared by the code',
   'apps/web/src/pages.ts#HOME': 'the ids of the pages each view begins at',
   'apps/web/src/pages.ts#SETTINGS_OF': "the ids of each view's settings page",
@@ -1286,6 +1288,7 @@ export const CODES: Readonly<Record<string, string>> = {
   'apps/web/src/preferences.ts#MODES':
     'the names of the appearance modes, kept and compared by the code; each is shown by its key',
   'apps/web/src/app.tsx#LOADING': 'the state of the page before the service has answered, compared by the code',
+  'apps/web/src/adapters/sign-ins.ts#ENDING': 'how an ask to end a sign-in went, compared by the code',
   'apps/web/src/adapters/session.ts#SERVICE':
     "the service's addresses and the words of its protocol, sent and compared, never shown",
   'apps/web/src/adapters/session.ts#REFUSAL':

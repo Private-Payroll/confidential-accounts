@@ -187,9 +187,11 @@ describe('every page the design names is in the list', () => {
       'settingsService',
       'settingsAppearance',
       'settingsLanguage',
+      'settingsAccount',
       'paySettings',
       'payAppearance',
-      'payLanguage'
+      'payLanguage',
+      'payAccount'
     ]);
   });
 
@@ -224,8 +226,10 @@ describe('every page the design names is in the list', () => {
       'settingsService',
       'settingsAppearance',
       'settingsLanguage',
+      'settingsAccount',
       'payAppearance',
-      'payLanguage'
+      'payLanguage',
+      'payAccount'
     ]);
     for (const { id, screen } of onDemandPages) expect(typeof (await screen.load()), id).toBe('function');
     /* The part already built of a page not built yet is loaded the same way. */
@@ -241,7 +245,7 @@ describe('every page the design names is in the list', () => {
     const loaded = [...read('pages.ts').matchAll(/onDemand\(\(\) => import\('\.\/(screens\/[^']+)\.js'\)/g)].map(
       (m) => `${m[1]}.tsx`
     );
-    expect(loaded.length).toBe(onDemand.length + partsOnDemand.length);
+    expect(loaded.length).toBe(new Set(onDemandPages.map((p) => p.screen)).size + partsOnDemand.length);
     expect(
       staticImportsOf(
         walkSrc('').map((path) => ({ path, text: read(path) })),
@@ -328,11 +332,7 @@ describe('every entry is a page, and every page is an entry', () => {
   /* RED WHEN: a page name, words, Coming soon line, group heading, shortcut or mode name is written in the code, not asked for by a key the English file has. */
   it('asks for every name and line by its key, and writes none itself', () => {
     const en = ENGLISH;
-    const asked: string[] = [];
-    const stub = ((k: string) => {
-      asked.push(k);
-      return `\u0000${k}`;
-    }) as Text;
+    const stub = ((k: string) => `\u0000${k}`) as Text;
     const marked = (v: string) => v.startsWith('\u0000') && v.slice(1) in en;
     for (const p of EVERY_PAGE) {
       expect(marked(p.name(stub)), `${p.id} name`).toBe(true);
@@ -346,7 +346,7 @@ describe('every entry is a page, and every page is an entry', () => {
       if (s.soon !== undefined) expect(marked(s.soon(stub)), `${s.id} soon`).toBe(true);
     }
     for (const m of MODES) expect(marked(MODE_NAMES[m](stub)), m).toBe(true);
-    expect(asked.length).toBeGreaterThan(EVERY_PAGE.length * 2);
+    for (const list of [Object.values(MENU_GROUPS), EVERY_SHORTCUT, MODES]) expect(list.length).toBeGreaterThan(0);
   });
 
   /* RED WHEN: an entry is neither built nor Coming soon with what it will be, or a Coming soon page says nothing about what it will be. */

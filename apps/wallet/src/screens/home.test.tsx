@@ -111,26 +111,14 @@ describe('the home screen and the standing notice', () => {
   });
 });
 
-describe('the third state, and the partial map', () => {
-  it('an ARRIVED account: says the answer lives on the other machine, durably', async () => {
-    /* RED WHEN: a paired browser says the account exists only here, or ticks pieces it knows nothing of, after a reload as well. */
+describe('a wallet that came here, and the partial map', () => {
+  it('a wallet from another device that came with no way back is warned of like any other', async () => {
     const secret = newSecret();
     await aWalletHere({ secret: secret, arrived: 'paired' });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    expect(screen.queryByText(NOTICE)).toBeNull();
-    expect(screen.queryByText(TICK)).toBeNull();
-    expect(screen.getByText(/arrived from another device on/)).toBeTruthy();
-    expect(screen.getByText(/This browser cannot tell, and does not guess/)).toBeTruthy();
-  });
-
-  it("a FOREIGN arrival record borrows nobody's history, the notice stands", async () => {
-    /* The same discipline on the arrival fact: it names its account by
-     * fingerprint and is null for any other. */
-    await aWalletHere({ secret: newSecret(), arrived: 'paired' });
-    const mine = newSecret();
-    render(<Home identity={identityFromSecret(mine)} secret={mine} />);
+    /* RED WHEN: a person is told that the other device may know, and loses both. */
     expect(screen.getByText(NOTICE)).toBeTruthy();
-    expect(screen.queryByText(/arrived from another device/)).toBeNull();
+    expect(screen.queryByText(TICK)).toBeNull();
   });
 
   it('a PARTIAL record says these are the pieces you used, and that others may exist', async () => {
@@ -528,7 +516,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
 
 /* When this browser got this account: one sentence, about this browser alone. */
 describe('the device card says the one true thing, and never a roster', () => {
-  const COUNT = /\b(devices?|other machines?|and possibly others|\d+\s+devices?)\b/i;
+  const COUNT = /\b(devices?|other devices?|and possibly others|\d+\s+devices?)\b/i;
 
   it('an account CREATED here says so, dated, in one sentence', async () => {
     const secret = newSecret();

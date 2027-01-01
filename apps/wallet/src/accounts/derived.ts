@@ -69,21 +69,30 @@ export function derive(definition: AttributeDefinition, owned: OwnedAddress): De
   return { ok: true, value: checked.value };
 }
 
+/** A shielded address this wallet receives at, and the account it belongs to. */
+export interface ReceivesAt {
+  readonly account: number;
+  readonly address: string;
+}
+
 /**
  * Every shielded address this wallet receives at, one for each account; one that cannot be worked out is left
  * out. The public ones are not here: a page could test the answer against every public address on the chain.
  */
-export function receivingAddressesOf(identity: Identity, network: NetworkName): string[] {
+export function receivesAt(identity: Identity, network: NetworkName): ReceivesAt[] {
   const definition = REGISTRY.definitionOf(RECEIVING_ADDRESS);
   if (definition === null) return [];
-  const held: string[] = [];
+  const held: ReceivesAt[] = [];
   for (const account of WALLET_ACCOUNTS) {
     try {
       const derived = derive(definition, ownedAddressFor(identity, account, {}, network));
-      if (derived.ok) held.push(derived.value);
+      if (derived.ok) held.push({ account, address: derived.value });
     } catch {
       /* not an address this wallet can show */
     }
   }
   return held;
 }
+
+export const receivingAddressesOf = (identity: Identity, network: NetworkName): string[] =>
+  receivesAt(identity, network).map(({ address }) => address);

@@ -213,8 +213,9 @@ describe('what is said beside it', () => {
     expect(page()).toContain('Sent money in the last hour?');
     expect(page()).toContain('Wait an hour, then check whether it arrived before you send it again.');
     expect(page()).toContain('Was a company waiting?');
-    /* RED WHEN: a person is promised a file that this wallet does not make yet. */
-    expect(page()).not.toMatch(/\bfile\b/iu);
+    /* RED WHEN: somebody who saved a file is told what is missing and not that the file has it. */
+    expect(page()).toContain('If you saved your records to a file, open it here.');
+    expect(screen.getByRole('link', { name: 'Open a saved file' }).getAttribute('href')).toBe('#/saved-records');
   });
 
   it('names nothing as lost for a wallet that was here all along, which keeps its records', async () => {

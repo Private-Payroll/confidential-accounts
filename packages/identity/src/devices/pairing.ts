@@ -1,100 +1,94 @@
+/**
+ * Brings a wallet to a new device by codes. The old one commits to its sealed answer before the new one chooses a nonce, so
+ * somebody in between has one chance in a hundred that the numbers match; the wallet is sealed only after a person compared them.
+ */
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
-import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 
 import type { Secret } from '../keys/derivation.js';
 import { SECRET_BYTES } from '../keys/derivation.js';
-import { fromBase64Url, sameBytes, toBase64Url } from '../passkey/bytes.js';
+import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
+import { decodeCode, encodeCode, PairingError, readAnswer, readBytes, VERSION } from './pairing-code.js';
 
-/**
- * Brings a wallet's keys to a new device by codes. The old one commits to its key before the new one chooses a
- * nonce, so nobody in between can make the numbers match; nothing is sealed until they are compared.
- */
+export { PairingError, type PairingFailure } from './pairing-code.js';
 
-const VERSION = 1;
-const KEY_BYTES = 32;
 const NONCE_BYTES = 24;
 const SAS_NONCE_BYTES = 16;
-/** Long enough that guessing is hopeless, short enough to be a QR code. */
+/** How long a pairing has up to its numbers: a photograph taken earlier is then worth nothing. */
 export const PAIRING_TTL_MS = 3 * 60 * 1000;
-
-export type PairingFailure =
-  | 'not-an-offer'
-  | 'expired'
-  | 'lives-too-long'
-  | 'already-used'
-  | 'out-of-order'
-  | 'commitment-broken'
-  | 'digits-do-not-match'
-  | 'will-not-open'
-  | 'secret-wrong-length';
-
-export class PairingError extends Error {
-  readonly code: PairingFailure;
-  constructor(code: PairingFailure, message: string) {
-    super(message);
-    this.name = 'PairingError';
-    this.code = code;
-  }
-}
+/** How long each side has for the last step, from when its person said that the numbers match. */
+export const LAST_STEP_MS = 10 * 60 * 1000;
 
 /** What the new device keeps to itself. The secret key inside never leaves it. */
 export interface PairingRequest {
   readonly secretKey: Uint8Array;
-  /** The string that becomes a QR code. Safe to display. */
+  /** The key to show, as text. Safe to display. */
   readonly code: string;
   readonly expiresAt: number;
   /** What the old device committed to, once it has. */
   readonly commitment: string | null;
   /** The nonce this device chose in answer. Fixes the digits. */
   readonly nonce: string | null;
-  /** One use. A request that has produced a secret will not produce another. */
-  readonly used: boolean;
+  /** Whether its person said that both screens show the same number. */
+  readonly isMatched: boolean;
 }
 
-const info = (ephemeralPublic: Uint8Array, devicePublic: Uint8Array): Uint8Array =>
-  joined(`midnight-identity/pairing/v${VERSION}/`, ephemeralPublic, devicePublic);
+/** The secret keys that have opened a wallet: one opens no other, whatever copy of its request a caller kept. */
+const spent = new WeakSet<Uint8Array>();
+
+/** A label with the whole answer and the whole key after it: the library's shared secret does not cover them by itself. */
+const over = (label: string, answer: Uint8Array, key: Uint8Array): Uint8Array =>
+  concatBytes(utf8ToBytes(`midnight-identity/${label}/v${VERSION}/`), answer, key);
+const commitmentTo = (answer: Uint8Array, key: Uint8Array): string =>
+  toBase64Url(sha256(over('pairing-commit', answer, key)));
+/** The key that the wallet is sealed under. Whoever has it, or the secret it is made from, opens what the codes carry. */
+const pairingKeyFrom = (pairingSecret: Uint8Array, answer: Uint8Array, key: Uint8Array): Uint8Array =>
+  hkdf(sha256, pairingSecret, undefined, over('pairing', answer, key), 32);
+
+const expired = (): PairingError => new PairingError('expired', 'this pairing has expired. Start it again.');
 
 /**
- * What the old device keeps to itself between committing and revealing. It answers one nonce, once, spent in
- * place so no caller can use an old copy. It is never written down: it holds a secret key.
+ * What the old device keeps to itself between committing and sending. It answers one nonce, once, spent in place so that no
+ * caller can use an old copy. It is never written down: it holds the shared secret.
  */
 export class PendingOffer {
-  readonly ephemeralSecret: Uint8Array;
-
-  readonly ephemeralPublic: Uint8Array;
-
+  /** The secret that only the key it was sealed to opens. It never leaves this class. */
+  readonly #pairingSecret: Uint8Array;
+  /** That secret, sealed. */
+  readonly answer: Uint8Array;
   readonly theirPublicKey: Uint8Array;
-
   readonly commitment: string;
+  #answered: string | null = null;
+  readonly #numbersUntil: number;
+  #lastStepUntil: number | null = null;
 
-  readonly expiresAt: number;
-
-  private answered: string | null = null;
-
-  constructor(parts: {
-    ephemeralSecret: Uint8Array;
-    ephemeralPublic: Uint8Array;
-    theirPublicKey: Uint8Array;
-    commitment: string;
-    expiresAt: number;
-  }) {
-    this.ephemeralSecret = parts.ephemeralSecret;
-    this.ephemeralPublic = parts.ephemeralPublic;
+  constructor(
+    pairingSecret: Uint8Array,
+    parts: Pick<PendingOffer, 'answer' | 'theirPublicKey' | 'commitment' | 'expiresAt'>
+  ) {
+    this.#pairingSecret = pairingSecret;
+    this.answer = parts.answer;
     this.theirPublicKey = parts.theirPublicKey;
     this.commitment = parts.commitment;
-    this.expiresAt = parts.expiresAt;
+    this.#numbersUntil = parts.expiresAt;
+  }
+
+  /** When it ends: a while after the code was made, and later once its person said that the numbers match. */
+  get expiresAt(): number {
+    return this.#lastStepUntil ?? this.#numbersUntil;
   }
 
   /** The one nonce this offer will ever answer. Null until it has. */
   get answeredNonce(): string | null {
-    return this.answered;
+    return this.#answered;
   }
 
   /** Spends it. A second call throws, whatever the caller kept a reference to. */
   answerOnce(nonce: string): void {
-    if (this.answered !== null) {
+    if (this.#answered !== null) {
       throw new PairingError(
         'already-used',
         'this device has already shown a number for this pairing. Start again rather ' +
@@ -102,7 +96,26 @@ export class PendingOffer {
           'has to do.'
       );
     }
-    this.answered = nonce;
+    this.#answered = nonce;
+  }
+
+  /** The person says that both screens show one number. The time of the last step runs from the first time it is said. */
+  saidToMatch(now: number): void {
+    if (this.#answered === null)
+      throw new PairingError('out-of-order', 'no number has been shown for this pairing yet. Reveal first.');
+    if (this.#lastStepUntil !== null) return;
+    if (now >= this.expiresAt) throw expired();
+    this.#lastStepUntil = now + LAST_STEP_MS;
+  }
+
+  /** Seals for the new device: only once its person said that the numbers match, and while the last step lasts. */
+  sealed(inside: Uint8Array, now: number): Uint8Array {
+    if (this.#lastStepUntil === null)
+      throw new PairingError('out-of-order', 'nobody has said yet that the two numbers match. Compare them first.');
+    if (now >= this.#lastStepUntil) throw expired();
+    const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
+    const key = pairingKeyFrom(this.#pairingSecret, this.answer, this.theirPublicKey);
+    return concatBytes(Uint8Array.of(VERSION), nonce, xchacha20poly1305(key, nonce).encrypt(inside));
   }
 }
 
@@ -116,26 +129,21 @@ export interface Commitment {
  * person compares the two.
  */
 export interface Reveal {
-  /** Sent to the other device. */
-  readonly ephemeralPublic: string;
+  /** The sealed answer, sent to the other device. */
+  readonly answer: string;
   /** Shown on THIS device's screen. Not sent anywhere. */
   readonly digits: string;
 }
 
-/** Step six: the keys themselves, produced only after the person confirms. */
+/** Step seven: the wallet and what goes with it, sealed only after the person confirms. */
 export interface SealedKeys {
   readonly sealed: string;
-}
-
-interface Code {
-  readonly publicKey: Uint8Array;
-  readonly expiresAt: number;
 }
 
 /* ---------- step 1, on the NEW device ---------- */
 
 export function askToPair(now: number, ttlMs: number = PAIRING_TTL_MS): PairingRequest {
-  const keys = x25519.keygen();
+  const keys = ml_kem768_x25519.keygen();
   const expiresAt = now + Math.max(1, Math.min(ttlMs, PAIRING_TTL_MS));
   return Object.freeze({
     secretKey: keys.secretKey,
@@ -143,7 +151,7 @@ export function askToPair(now: number, ttlMs: number = PAIRING_TTL_MS): PairingR
     expiresAt,
     commitment: null,
     nonce: null,
-    used: false
+    isMatched: false
   });
 }
 
@@ -171,19 +179,18 @@ export function beginOffer(
     );
   }
 
-  /* A fresh random key, made from nothing the other side sent: otherwise whoever photographed the code could open
-   * what is sealed. */
-  const ephemeral = x25519.keygen();
-  const commitment = toBase64Url(sha256(joined(`midnight-identity/pairing-commit/v${VERSION}/`, ephemeral.publicKey)));
-
+  /* A fresh random secret, made from nothing the other side sent: whoever photographed the code cannot open it. */
+  let made: ReturnType<typeof ml_kem768_x25519.encapsulate>;
+  try {
+    made = ml_kem768_x25519.encapsulate(scanned.publicKey);
+  } catch (cause) {
+    throw new PairingError('not-an-offer', 'that code holds no key that a device makes.', { cause });
+  }
+  const { cipherText: answer } = made;
+  const theirPublicKey = scanned.publicKey;
+  const commitment = commitmentTo(answer, theirPublicKey);
   return {
-    pending: new PendingOffer({
-      ephemeralSecret: ephemeral.secretKey,
-      ephemeralPublic: ephemeral.publicKey,
-      theirPublicKey: scanned.publicKey,
-      commitment,
-      expiresAt: scanned.expiresAt
-    }),
+    pending: new PendingOffer(made.sharedSecret, { answer, theirPublicKey, commitment, expiresAt: scanned.expiresAt }),
     message: Object.freeze({ commitment })
   };
 }
@@ -217,9 +224,7 @@ export function answerCommitment(
 /* ---------- step 4, on the OLD device: reveal and show the number ---------- */
 
 export function revealAndShow(pending: PendingOffer, nonce: string, now: number): Reveal {
-  if (now >= pending.expiresAt) {
-    throw new PairingError('expired', 'this pairing has expired. Start it again.');
-  }
+  if (now >= pending.expiresAt) throw expired();
   if (!nonce || fromBase64Url(nonce).length < SAS_NONCE_BYTES) {
     throw new PairingError(
       'not-an-offer',
@@ -229,202 +234,127 @@ export function revealAndShow(pending: PendingOffer, nonce: string, now: number)
   /* One answer, ever: a second nonce would let the other side ask until the numbers match. */
   pending.answerOnce(nonce);
   return Object.freeze({
-    ephemeralPublic: toBase64Url(pending.ephemeralPublic),
-    digits: digitsFor(pending.ephemeralPublic, pending.theirPublicKey, nonce)
+    answer: toBase64Url(pending.answer),
+    digits: digitsFor(pending.answer, pending.theirPublicKey, nonce)
   });
 }
 
 /* ---------- step 5, on the NEW device: check, then show the same number ---------- */
 
 /**
- * The number the new device shows, once the key revealed is the one committed to.
+ * The number the new device shows, once the answer revealed is the one committed to.
  * @throws PairingError
  */
-export function checkAndShow(request: PairingRequest, revealedKey: string, now: number): string {
+export function checkAndShow(request: PairingRequest, revealed: string, now: number): string {
   alive(request, now);
   if (!request.commitment || !request.nonce) {
     throw new PairingError('out-of-order', 'nothing has been committed to yet, so there is nothing to reveal.');
   }
 
-  const ephemeralPublic = readKey(revealedKey, 'the revealed key');
-  const recomputed = toBase64Url(sha256(joined(`midnight-identity/pairing-commit/v${VERSION}/`, ephemeralPublic)));
-  if (recomputed !== request.commitment) {
+  const answer = readAnswer(revealed);
+  const ours = ml_kem768_x25519.getPublicKey(request.secretKey);
+  if (commitmentTo(answer, ours) !== request.commitment) {
     throw new PairingError(
       'commitment-broken',
-      'the other device revealed a different key from the one it committed to. ' +
+      'the other device revealed a different answer from the one it committed to. ' +
         'Stop: that is what somebody sitting in the middle has to do.'
     );
   }
+  return digitsFor(answer, ours, request.nonce);
+}
 
-  const ours = x25519.getPublicKey(request.secretKey);
-  return digitsFor(ephemeralPublic, ours, request.nonce);
+/**
+ * The person read the other screen's number and it is this one's too: only then may the wallet be opened here, and the time
+ * of the last step begins.
+ * @param typed what the person read off the other screen: the number passes between the devices through them alone.
+ * @throws PairingError
+ */
+export function numbersMatch(request: PairingRequest, revealed: string, typed: string, now: number): PairingRequest {
+  if (request.isMatched)
+    throw new PairingError('out-of-order', 'the numbers of this pairing were said to match before.');
+  if (checkAndShow(request, revealed, now) !== (typed ?? '').trim())
+    // It never says this device's number: a person would copy it, and the comparison would confirm nothing.
+    throw new PairingError(
+      'digits-do-not-match',
+      'the number typed is not the one this device worked out. Stop unless it was mistyped.'
+    );
+  return Object.freeze({ ...request, isMatched: true, expiresAt: now + LAST_STEP_MS });
 }
 
 /* ---------- step 6, on the OLD device: only now, after the person confirms ---------- */
 
 /**
- * Seals the secret for the new device. Called only once the person has compared the numbers.
+ * Seals the wallet for the new device, and the records that go with it, in one. Called only once the person has compared the
+ * numbers.
+ * @param bundle those records, whose bytes nothing here reads.
  * @throws PairingError
  */
-export function sealKeys(pending: PendingOffer, secret: Secret, now: number): SealedKeys {
-  if (now >= pending.expiresAt) {
-    throw new PairingError('expired', 'this pairing has expired. Start it again.');
-  }
-  /* Nothing is sealed before a number was shown. */
-  if (pending.answeredNonce === null) {
-    throw new PairingError(
-      'out-of-order',
-      'no number has been shown for this pairing yet, so nobody can have confirmed ' + 'it. Reveal first.'
-    );
-  }
+export function sealKeys(pending: PendingOffer, secret: Secret, bundle: Uint8Array, now: number): SealedKeys {
   if (secret?.length !== SECRET_BYTES) {
     throw new PairingError(
       'secret-wrong-length',
       `a secret is ${SECRET_BYTES} bytes; got ${secret?.length ?? 'nothing'}.`
     );
   }
-  const shared = x25519.getSharedSecret(pending.ephemeralSecret, pending.theirPublicKey);
-  const key = hkdf(sha256, shared, undefined, info(pending.ephemeralPublic, pending.theirPublicKey), 32);
-  const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
-  const body = xchacha20poly1305(key, nonce).encrypt(secret);
-
-  const sealed = new Uint8Array(1 + NONCE_BYTES + body.length);
-  sealed[0] = VERSION;
-  sealed.set(nonce, 1);
-  sealed.set(body, 1 + NONCE_BYTES);
-  return Object.freeze({ sealed: toBase64Url(sealed) });
+  return Object.freeze({ sealed: toBase64Url(pending.sealed(concatBytes(secret, bundle), now)) });
 }
 
 /* ---------- step 7, on the NEW device: open it ---------- */
 
+/**
+ * Opens what the old device sealed, once, for a request whose person said that the numbers match.
+ * @throws PairingError
+ */
 export function acceptKeys(
   request: PairingRequest,
-  revealedKey: string,
+  revealed: string,
   keys: SealedKeys,
-  confirmedDigits: string,
   now: number
-): { readonly secret: Secret; readonly request: PairingRequest } {
-  /* `confirmedDigits` is what the person read off the other screen: the number passes between the devices through
-   * them alone. */
-  const digits = checkAndShow(request, revealedKey, now);
-  if (digits !== (confirmedDigits ?? '').trim()) {
-    throw new PairingError(
-      'digits-do-not-match',
-      `this device is showing ${digits}. Stop unless the other one shows the same.`
-    );
+): { readonly secret: Secret; readonly bundle: Uint8Array } {
+  checkAndShow(request, revealed, now);
+  if (!request.isMatched) {
+    throw new PairingError('out-of-order', 'nobody has said yet that the two numbers match. Compare them first.');
   }
-
-  const sealed = readBytes(keys?.sealed, 'the sealed keys');
+  const sealed = readBytes(keys?.sealed, 'the sealed wallet');
   if (sealed.length <= 1 + NONCE_BYTES || sealed[0] !== VERSION) {
     throw new PairingError('not-an-offer', 'that is not something this library sealed.');
   }
-
-  const ephemeralPublic = readKey(revealedKey, 'the revealed key');
-  const ours = x25519.getPublicKey(request.secretKey);
-  const shared = x25519.getSharedSecret(request.secretKey, ephemeralPublic);
-  const key = hkdf(sha256, shared, undefined, info(ephemeralPublic, ours), 32);
-
-  let secret: Uint8Array;
+  const answer = readAnswer(revealed);
+  let inside: Uint8Array;
   try {
-    secret = xchacha20poly1305(key, sealed.slice(1, 1 + NONCE_BYTES)).decrypt(sealed.slice(1 + NONCE_BYTES));
-  } catch {
+    const pairingSecret = ml_kem768_x25519.decapsulate(answer, request.secretKey);
+    const key = pairingKeyFrom(pairingSecret, answer, ml_kem768_x25519.getPublicKey(request.secretKey));
+    inside = xchacha20poly1305(key, sealed.slice(1, 1 + NONCE_BYTES)).decrypt(sealed.slice(1 + NONCE_BYTES));
+  } catch (cause) {
     throw new PairingError(
       'will-not-open',
-      'this will not open on this device. It was sealed for a different code, or it ' + 'has been altered on the way.'
+      'this will not open on this device. It was sealed for a different code, or it ' + 'has been altered on the way.',
+      { cause }
     );
   }
-  if (secret.length !== SECRET_BYTES) {
-    throw new PairingError('will-not-open', `this carried ${secret.length} bytes rather than ${SECRET_BYTES}.`);
+  if (inside.length < SECRET_BYTES) {
+    throw new PairingError('will-not-open', `this carried ${inside.length} bytes, too few for a wallet.`);
   }
-  return { secret, request: Object.freeze({ ...request, used: true }) };
+  spent.add(request.secretKey);
+  return { secret: inside.slice(0, SECRET_BYTES), bundle: inside.slice(SECRET_BYTES) };
 }
 
 /**
- * The number both screens show: two digits of a hash of both public keys and the nonce, chosen after the old
+ * The number both screens show: two digits of a hash of the whole answer, the whole key and the nonce, chosen after the old
  * device committed. Somebody in between has one chance in a hundred.
  */
-export function digitsFor(a: Uint8Array, b: Uint8Array, nonce: string): string {
-  const label = new TextEncoder().encode(`midnight-identity/pairing-digits/v${VERSION}/`);
-  const salt = fromBase64Url(nonce);
-  const material = new Uint8Array(label.length + a.length + b.length + salt.length);
-  material.set(label, 0);
-  material.set(a, label.length);
-  material.set(b, label.length + a.length);
-  material.set(salt, label.length + a.length + b.length);
-  const digest = sha256(material);
+export function digitsFor(answer: Uint8Array, key: Uint8Array, nonce: string): string {
+  const digest = sha256(concatBytes(over('pairing-digits', answer, key), fromBase64Url(nonce)));
   return String(new DataView(digest.buffer, digest.byteOffset).getUint16(0, false) % 100).padStart(2, '0');
 }
 
-/* ---------- plumbing ---------- */
-
 function alive(request: PairingRequest, now: number): void {
-  if (request.used) {
+  if (spent.has(request.secretKey)) {
     throw new PairingError(
       'already-used',
-      'this pairing has already handed over the keys once. Start another one: ' +
+      'this pairing has already handed over the wallet once. Start another one: ' +
         'a code that works twice is a code worth stealing.'
     );
   }
-  if (now >= request.expiresAt) {
-    throw new PairingError('expired', 'this pairing has expired. Start it again.');
-  }
+  if (now >= request.expiresAt) throw expired();
 }
-
-function readBytes(value: string | undefined, what: string): Uint8Array {
-  try {
-    return fromBase64Url((value ?? '').trim());
-  } catch (e) {
-    throw new PairingError('not-an-offer', `${what} is not readable: ${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-
-function readKey(value: string | undefined, what: string): Uint8Array {
-  const bytes = readBytes(value, what);
-  if (bytes.length !== KEY_BYTES) {
-    throw new PairingError('not-an-offer', `${what} is ${bytes.length} bytes, not ${KEY_BYTES}.`);
-  }
-  return bytes;
-}
-
-function joined(label: string, ...parts: readonly Uint8Array[]): Uint8Array {
-  const head = new TextEncoder().encode(label);
-  const total = parts.reduce((n, p) => n + p.length, head.length);
-  const out = new Uint8Array(total);
-  out.set(head, 0);
-  let at = head.length;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-}
-
-function encodeCode(code: Code): string {
-  const out = new Uint8Array(1 + KEY_BYTES + 8);
-  out[0] = VERSION;
-  out.set(code.publicKey, 1);
-  new DataView(out.buffer).setBigUint64(1 + KEY_BYTES, BigInt(code.expiresAt), false);
-  return toBase64Url(out);
-}
-
-function decodeCode(code: string): Code {
-  const bytes = readBytes(code, 'that pairing code');
-  if (bytes.length !== 1 + KEY_BYTES + 8) {
-    throw new PairingError(
-      'not-an-offer',
-      `a pairing code is ${1 + KEY_BYTES + 8} bytes; that one is ${bytes.length}.`
-    );
-  }
-  if (bytes[0] !== VERSION) {
-    throw new PairingError('not-an-offer', `that code is format ${bytes[0]} and this device reads format ${VERSION}.`);
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return {
-    publicKey: bytes.slice(1, 1 + KEY_BYTES),
-    expiresAt: Number(view.getBigUint64(1 + KEY_BYTES, false))
-  };
-}
-
-/** Exported for the tests that prove neither side can choose the digits. */
-export const publicKeyOf = (secretKey: Uint8Array): Uint8Array => x25519.getPublicKey(secretKey);
-export { sameBytes };

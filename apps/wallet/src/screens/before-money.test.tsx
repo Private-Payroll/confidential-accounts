@@ -138,12 +138,9 @@ describe('a payee who accepts to be paid', () => {
     expect(goOn().textContent).toBe('Approve');
   });
 
-  it.each([
-    ['who kept the words before', 'made', true],
-    ['whose wallet came from another device, which may know of a way back', 'paired', false]
-  ] as const)('%s is asked nothing more', async (_, arrived, kept) => {
-    const id = await lockedHere(arrived);
-    if (kept) await rowPut(id, WalletKinds.words, { at: Date.now() });
+  it('who kept the words before is asked nothing more, wherever the wallet came from', async () => {
+    const id = await lockedHere('paired');
+    await rowPut(id, WalletKinds.words, { at: Date.now() });
     aSession(<App />);
     asks(payeeJoins());
     await waitFor(() => expect(goOn().textContent).toBe('Approve'));

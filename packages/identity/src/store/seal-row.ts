@@ -17,11 +17,12 @@ export type RecordsKey = Uint8Array & { readonly [recordsBrand]: true };
 export type SavedStateKey = Uint8Array & { readonly [savedStateBrand]: true };
 
 const KEY_BYTES = 32;
-const IV_BYTES = 12;
+export const IV_BYTES = 12;
 
 /* Changing a label leaves every row sealed under it unopenable. */
 const RECORDS = 'midnight-identity/store/records/v1';
 const SAVED_STATE = 'midnight-identity/store/saved-state/v1';
+const SAVED_FILE = 'midnight-identity/store/saved-file/v1';
 const ROW_NAMES = 'midnight-identity/store/row-names/v1';
 
 const labelled = (parent: Uint8Array, label: string): Uint8Array =>
@@ -36,6 +37,10 @@ export const recordsKeyOf = (identity: Identity): RecordsKey =>
 export const savedStateKeyOf = (identity: Identity): SavedStateKey =>
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the brand exists only in the types, and this is where it is given
   labelled(identity.authority(Purposes.Profile, 0), SAVED_STATE) as SavedStateKey;
+
+/** The key a file of this wallet's records is sealed under, made from its root and never stored. */
+export const savedFileKeyOf = (identity: Identity): Uint8Array =>
+  labelled(identity.authority(Purposes.Profile, 0), SAVED_FILE);
 
 /**
  * What a sealed row's name is kept as: one digest for each part, each made of the parts before it too, so rows that begin
@@ -61,6 +66,21 @@ export const isBytes = (x: unknown): x is Uint8Array<ArrayBuffer> =>
 const isSealedRow = (x: unknown): x is SealedRow =>
   typeof x === 'object' && x !== null && 'iv' in x && 'body' in x && isBytes(x.iv) && isBytes(x.body);
 
+/** Seals bytes, which open only under the same key and where `bound` is the same. */
+export function sealBytes(key: Uint8Array, bound: string, bytes: Uint8Array): SealedRow {
+  const iv = randomBytes(IV_BYTES);
+  return { iv, body: gcm(key, iv, utf8ToBytes(bound)).encrypt(bytes) };
+}
+
+/** Opens what `sealBytes` sealed. @throws StorageError `unopenable` under another key or `bound`, and for altered bytes. */
+export function openBytes(key: Uint8Array, bound: string, { iv, body }: SealedRow): Uint8Array {
+  try {
+    return gcm(key, iv, utf8ToBytes(bound)).decrypt(body);
+  } catch (cause) {
+    throw new StorageError('unopenable', 'A record kept in this browser does not open with this wallet.', { cause });
+  }
+}
+
 /**
  * Seals a value that JSON can write.
  *
@@ -69,8 +89,7 @@ const isSealedRow = (x: unknown): x is SealedRow =>
 export function sealRow(key: Uint8Array, bound: string, value: unknown): SealedRow {
   const text: string | undefined = JSON.stringify(value);
   if (text === undefined) throw new TypeError('a row with no value cannot be sealed');
-  const iv = randomBytes(IV_BYTES);
-  return { iv, body: gcm(key, iv, utf8ToBytes(bound)).encrypt(utf8ToBytes(text)) };
+  return sealBytes(key, bound, utf8ToBytes(text));
 }
 
 /**
@@ -80,12 +99,6 @@ export function sealRow(key: Uint8Array, bound: string, value: unknown): SealedR
  */
 export function openRow(key: Uint8Array, bound: string, sealed: unknown): unknown {
   if (!isSealedRow(sealed)) throw new StorageError('damaged', 'A record kept in this browser cannot be read.');
-  try {
-    const value: unknown = JSON.parse(
-      new TextDecoder().decode(gcm(key, sealed.iv, utf8ToBytes(bound)).decrypt(sealed.body))
-    );
-    return value;
-  } catch (cause) {
-    throw new StorageError('unopenable', 'A record kept in this browser does not open with this wallet.', { cause });
-  }
+  const value: unknown = JSON.parse(new TextDecoder().decode(openBytes(key, bound, sealed)));
+  return value;
 }

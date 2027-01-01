@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { aBrowserWith } from '../testing/open-wallet.js';
 import { allKept, aSecondTab, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { letGoOfUnread, openSendsFrom, readSends, sendRecordsFor, understoodSend } from './pending.js';
-import type { PendingOutcome, SendDraft } from './send-record.js';
+import { isAskedAbout, type PendingOutcome, recordOf, type SendDraft, sendsIn } from './send-record.js';
 
 const DAY_MS = 86_400_000;
 const PAYEE = 'mn_addr_stagenet1recipient';
@@ -384,5 +384,38 @@ describe('the same payment, after each end of the first', () => {
     /* RED WHEN: the later write wins, and a payment that landed is offered once more. */
     expect((await kept()).find(({ key }) => key === 'bb22')?.outcome).toMatchObject(SENT);
     tab.store.close();
+  });
+});
+
+/** Every end a payment can have, and whether it still travels to another device once the person has seen it. */
+const ENDS: Readonly<Record<PendingOutcome['name'], readonly PendingOutcome[]>> = {
+  sent: [SENT, UNSEEN, { ...SENT, overrules: true }, { ...UNSEEN, overrules: true }],
+  failed: [FAILED],
+  never: [NEVER],
+  unconfirmed: [UNCONFIRMED, { ...UNCONFIRMED, feeGone: true }],
+  'let-go': [LET_GO]
+};
+
+describe('what the store says of a payment and what the wallet says of it', () => {
+  const { isReadable, leaves } = WalletKinds.sends;
+  const goes = (record: object): boolean => leaves.what(record) !== undefined;
+  const each = [null, ...Object.values(ENDS).flat()].flatMap((outcome) =>
+    [false, true].map((understood) => ({ ...recordOf(draft(), 0), outcome, understood }))
+  );
+
+  it.each(each)('agree on $outcome, seen: $understood', async (record) => {
+    await records.write(draft(), NONE);
+    /* RED WHEN: a payment whose end this wallet still asks for stays behind, and the new device makes it again. */
+    if (isAskedAbout(record)) expect(goes(record)).toBe(true);
+    /* RED WHEN: a new end is over for the wallet and not for the store. Two are asked about no more and still go. */
+    const { outcome, understood } = record;
+    const isToldOtherwise = outcome?.name === 'sent' && outcome.overrules === true && !understood;
+    expect(goes(record)).toBe(isAskedAbout(record) || isToldOtherwise || outcome?.name === 'unconfirmed');
+    expect(isReadable(record)).toBe(true);
+    const [found] = await walletStore()
+      .of(id)
+      .read([{ kind: WalletKinds.sends, under: [] }]);
+    const rows = (found ?? []).map((row) => ({ ...row, whole: true as const, value: record }));
+    expect(sendsIn(rows).records).toHaveLength(1);
   });
 });

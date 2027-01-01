@@ -38,25 +38,25 @@ const refusedAs = (code: DerivationFailure): unknown => expect.objectContaining(
 describe('the same phrase produces the same wallet here as in testkit', () => {
   it('produces the same 64-byte seed', () => {
     /* The stretch itself, with no passphrase: a 32-byte seed is accepted too, and opens another wallet in silence. */
-    expect(hex(seedFromWords(TEST_MNEMONIC))).toBe(theirs.masterSeed);
-    expect(seedFromWords(TEST_MNEMONIC)).toHaveLength(64);
+    expect(hex(seedFromWords(TEST_MNEMONIC)) === theirs.masterSeed).toBe(true);
+    expect(seedFromWords(TEST_MNEMONIC).length).toBe(64);
   });
 
   it('produces the same shielded key — the one salaries are paid to', () => {
-    expect(hex(ours.money.zswap)).toBe(hex(theirs.shielded));
+    expect(hex(ours.money.zswap) === hex(theirs.shielded)).toBe(true);
   });
 
   it('produces the same unshielded key', () => {
-    expect(hex(ours.money.night)).toBe(hex(theirs.unshielded));
+    expect(hex(ours.money.night) === hex(theirs.unshielded)).toBe(true);
   });
 
   it('produces the same dust key', () => {
-    expect(hex(ours.money.dust)).toBe(hex(theirs.dust));
+    expect(hex(ours.money.dust) === hex(theirs.dust)).toBe(true);
   });
 
   it('every money key is 32 bytes', () => {
     for (const key of [ours.money.zswap, ours.money.night, ours.money.dust]) {
-      expect(key).toHaveLength(32);
+      expect(key.length).toBe(32);
     }
   });
 
@@ -83,14 +83,14 @@ describe('the same phrase produces the same wallet here as in testkit', () => {
 describe('the words and the secret are the same thing in two formats', () => {
   it('round-trips a secret through its words', () => {
     const secret = newSecret();
-    expect(secret).toHaveLength(SECRET_BYTES);
-    expect(hex(secretFromWords(wordsFromSecret(secret)))).toBe(hex(secret));
+    expect(secret.length).toBe(SECRET_BYTES);
+    expect(hex(secretFromWords(wordsFromSecret(secret))) === hex(secret)).toBe(true);
   });
 
   it('reaches the same wallet from the secret as from the words', () => {
     const secret = secretFromWords(TEST_MNEMONIC);
     const fromSecret = identityFromSecret(secret);
-    expect(hex(fromSecret.money.zswap)).toBe(hex(ours.money.zswap));
+    expect(hex(fromSecret.money.zswap) === hex(ours.money.zswap)).toBe(true);
   });
 
   it('gives back twenty-four words', () => {
@@ -131,11 +131,11 @@ describe('the failures are loud, because the silent ones are the dangerous ones'
 
   it('accepts a phrase however it was pasted', () => {
     const messy = `  ${TEST_MNEMONIC.toUpperCase().replace(/ /gu, '\n  ')}  `;
-    expect(hex(identityFromWords(messy).money.zswap)).toBe(hex(ours.money.zswap));
+    expect(hex(identityFromWords(messy).money.zswap) === hex(ours.money.zswap)).toBe(true);
   });
 
   it('accepts the words as an array as well as a string', () => {
-    expect(hex(identityFromWords(TEST_MNEMONIC.split(' ')).money.zswap)).toBe(hex(ours.money.zswap));
+    expect(hex(identityFromWords(TEST_MNEMONIC.split(' ')).money.zswap) === hex(ours.money.zswap)).toBe(true);
   });
 });
 
@@ -330,7 +330,7 @@ describe('a different phrase is a different wallet', () => {
   it('does not collide', () => {
     const a = identityFromSecret(newSecret());
     const b = identityFromSecret(newSecret());
-    expect(hex(a.money.zswap)).not.toBe(hex(b.money.zswap));
-    expect(hex(a.money.dust)).not.toBe(hex(b.money.dust));
+    expect(hex(a.money.zswap) === hex(b.money.zswap)).toBe(false);
+    expect(hex(a.money.dust) === hex(b.money.dust)).toBe(false);
   });
 });

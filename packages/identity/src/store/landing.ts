@@ -2,11 +2,12 @@
 import type { Secret } from '../keys/derivation.js';
 import { sameBytes } from '../passkey/bytes.js';
 import type { Passkey } from '../passkey/verify.js';
+import { isFields } from '../value-checks.js';
 import { type Step, StorageError } from './database.js';
 import { WalletKinds } from './kinds.js';
 import {
   findRows,
-  meetRow,
+  meetAll,
   OF_THE_BROWSER,
   type Owner,
   readAll,
@@ -17,7 +18,6 @@ import {
 } from './record-row.js';
 import {
   type Arrived,
-  isFields,
   isNewer,
   listed,
   type ListedWallet,
@@ -126,15 +126,6 @@ function markReplaced<T>({ store, read }: Step<T>, old: string, by: string): voi
     if (isNewer(row, ROW_VERSION)) throw newerRow();
     if (isFields(row)) store(WALLETS).put({ ...row, replacedBy: by }, old);
   });
-}
-
-/** Puts rows where each is to be kept, met by its kind's own rule where one is there already. */
-export function meetAll<T>(step: Step<T>, owner: Owner, [row, ...rest]: readonly RowToKeep[], then: () => void): void {
-  if (row === undefined) then();
-  else
-    meetRow(step, owner, row, () => {
-      meetAll(step, owner, rest, then);
-    });
 }
 
 /**

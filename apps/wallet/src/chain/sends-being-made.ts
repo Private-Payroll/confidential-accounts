@@ -67,6 +67,10 @@ export function refusedBesideItsLike(walletId: string, { recipientBech32, stars 
   if (same) throw new SendRefused('on-its-way');
 }
 
+/** Whether this page is making any payment of a wallet: from Confirm until the chain is asked of it. */
+export const isMakingOne = (walletId: string): boolean =>
+  made.some((one) => one.why === null && one.walletId === walletId);
+
 export const stoppedUnseen = (walletId: string): readonly StoppedUnseen[] => stopped.get(walletId) ?? NONE;
 
 /** The person has seen how it ended. */

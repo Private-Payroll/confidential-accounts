@@ -1,14 +1,15 @@
 /** The settings section about losing the passkey or this device: what would bring the wallet back, and what would not. */
-import { enoughLeft, pieceIsLost, piecesLeft } from 'midnight-identity/store';
+import type { Secret } from 'midnight-identity';
+import type { PlacedPiece, PlacedSet, SecuredSetup } from 'midnight-identity/store';
+import { enoughLeft, pieceIsLost, piecesLeft, walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Card, CardContent, Section, useText } from 'vaults-ui';
 
 import { canComeBack, useWaysBack } from '../accounts/can-come-back.js';
-import type { PlacedPiece, SecuredSetup } from '../accounts/pieces.js';
 import { markPiece, usedPiecesAreGone } from '../accounts/pieces.js';
-import { beganAs } from '../accounts/wallets-held.js';
 import { OldSets, PieceRows } from '../components/piece-map.js';
+import { RecordsRow } from '../components/records-row.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { StatusAlert } from '../components/status.js';
 import { ErrorNote } from '../components/ui.js';
@@ -18,16 +19,19 @@ import { day } from '../lib/day.js';
 import { whyIn } from '../lib/storage-words.js';
 import { hrefOf } from '../routes.js';
 
-/** Whether this wallet comes back, each way that would bring it, and where its pieces are. */
-export function IfYouLoseIt({ walletId }: { readonly walletId: string }): ReactNode {
+/** Whether this open wallet comes back, each way that would bring it, its records as a file, and where its pieces are. */
+export function IfYouLoseIt({ secret }: { readonly secret: Secret }): ReactNode {
+  const walletId = walletIdOf(secret);
   const say = useText();
   const ways = useWaysBack(walletId);
   return (
     <Section list={false} box={false} aria-label={say('way-back.title')} title={say('way-back.title')}>
-      <WhetherItComesBack walletId={walletId} ways={ways} />
+      <WhetherItComesBack ways={ways} />
       <Card>
         <CardContent>
-          <WaysBackRows walletId={walletId} ways={ways} leads />
+          <WaysBackRows walletId={walletId} ways={ways} leads>
+            <RecordsRow secret={secret} />
+          </WaysBackRows>
           {ways.words !== null && (
             <p className="m-0 mt-3 text-sm text-muted-foreground">{say('way-back.words-again')}</p>
           )}
@@ -40,22 +44,10 @@ export function IfYouLoseIt({ walletId }: { readonly walletId: string }): ReactN
   );
 }
 
-function WhetherItComesBack({
-  walletId,
-  ways
-}: {
-  readonly walletId: string;
-  readonly ways: ReturnType<typeof useWaysBack>;
-}): ReactNode {
+function WhetherItComesBack({ ways }: { readonly ways: ReturnType<typeof useWaysBack> }): ReactNode {
   const say = useText();
   const back = canComeBack(ways);
   if (back === 'no') return <NoWayBack />;
-  if (back === 'not-known')
-    return (
-      <StatusAlert role={null} title={say('way-back.not-known', { day: day(beganAs(walletId, 'paired')?.at ?? 0) })}>
-        {say('way-back.not-known-why')}
-      </StatusAlert>
-    );
   const { words, pieces } = ways;
   const by = [
     ...(words === null ? [] : [say('way-back.yes-words')]),
@@ -131,7 +123,6 @@ function Pieces({ walletId, setup }: { readonly walletId: string; readonly setup
           </StatusAlert>
         )}
         <EachPiece walletId={walletId} setup={setup} />
-        <OldSets older={setup.superseded} />
         <p className="m-0 mt-5">
           <Button asChild variant="outline">
             <a href={hrefOf('secure')}>{say('way-back.cut-again')}</a>
@@ -146,30 +137,29 @@ function Pieces({ walletId, setup }: { readonly walletId: string; readonly setup
 function EachPiece({ walletId, setup }: { readonly walletId: string; readonly setup: SecuredSetup }): ReactNode {
   const say = useText();
   const [why, setWhy] = useState<string | null>(null);
-  const turn = async (piece: PlacedPiece): Promise<void> => {
+  const turn = async (piece: PlacedPiece, set?: PlacedSet): Promise<void> => {
     setWhy(null);
     try {
-      await markPiece(walletId, piece, !pieceIsLost(piece));
+      await markPiece(walletId, piece, !pieceIsLost(piece), set);
     } catch (cause) {
       setWhy(whyIn(say, cause));
     }
   };
+  const turning = (piece: PlacedPiece, set?: PlacedSet): ReactNode => (
+    <Button type="button" size="sm" variant="ghost" onClick={() => void turn(piece, set)}>
+      {say(pieceIsLost(piece) ? 'way-back.piece-found' : 'way-back.piece-lost')}
+    </Button>
+  );
   return (
     <>
       <h3 className="mt-5 mb-2 text-sm font-semibold text-foreground">{say('way-back.where')}</h3>
-      <PieceRows
-        pieces={setup.pieces}
-        action={(piece) => (
-          <Button type="button" size="sm" variant="ghost" onClick={() => void turn(piece)}>
-            {say(pieceIsLost(piece) ? 'way-back.piece-found' : 'way-back.piece-lost')}
-          </Button>
-        )}
-      />
+      <PieceRows pieces={setup.pieces} action={(piece) => turning(piece)} />
       <ErrorNote message={why} />
       <p className="m-0 mt-3 text-sm text-muted-foreground">
         {say('way-back.lost-still-works', { need: setup.threshold })}
       </p>
       <p className="m-0 mt-3 text-xs text-muted-foreground">{say('way-back.states')}</p>
+      <OldSets older={setup.superseded} found={turning} />
     </>
   );
 }

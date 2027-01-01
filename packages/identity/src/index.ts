@@ -9,6 +9,7 @@ export {
   beginOffer,
   checkAndShow,
   digitsFor,
+  numbersMatch,
   PAIRING_TTL_MS,
   PairingError,
   revealAndShow,

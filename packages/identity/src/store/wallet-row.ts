@@ -3,8 +3,9 @@ import { identityFromSecret, type Secret } from '../keys/derivation.js';
 import { sameBytes, toBase64Url } from '../passkey/bytes.js';
 import type { Passkey } from '../passkey/verify.js';
 import { fingerprintOf } from '../recovery/pieces.js';
+import { isFields, isRealNumber } from '../value-checks.js';
 import { StorageError } from './database.js';
-import { isBytes, type RecordsKey, recordsKeyOf } from './seal-row.js';
+import { isBytes, type RecordsKey, recordsKeyOf, savedFileKeyOf } from './seal-row.js';
 
 /** The version a wallet's own row is written with. A record has the version of its kind. */
 export const ROW_VERSION = 1;
@@ -42,9 +43,6 @@ export interface ListedWallet {
   readonly replacedBy: string | null;
 }
 
-type Fields = Readonly<Record<string, unknown>>;
-export const isFields = (x: unknown): x is Fields => typeof x === 'object' && x !== null;
-const isTime = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isArrived = (x: unknown): x is Arrived => x === 'made' || x === 'paired' || x === 'recovered';
 
 /** Whether a row was written by a later version than the one known here, which nothing here may write over. */
@@ -63,6 +61,9 @@ export const walletIdOf = (root: Secret): string => toBase64Url(fingerprintOf(ro
 
 /** The key a wallet's records are sealed under, from its root. */
 export const recordsKeyFrom = (root: Secret): RecordsKey => recordsKeyOf(identityFromSecret(root));
+
+/** The key a file of a wallet's records is sealed under, from its root. */
+export const savedFileKeyFrom = (root: Secret): Uint8Array => savedFileKeyOf(identityFromSecret(root));
 
 const boundTo = (id: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(`midnight-wallet/root/${id}`);
 
@@ -149,7 +150,7 @@ export function listed(id: string, row: unknown): ListedWallet {
   return Object.freeze({
     id,
     state: isNewer(row, ROW_VERSION) ? 'newer' : sealedRootIn(row) === null ? 'damaged' : 'whole',
-    addedAt: isTime(fields.addedAt) ? fields.addedAt : null,
+    addedAt: isRealNumber(fields.addedAt) ? fields.addedAt : null,
     arrived: isArrived(fields.arrived) ? fields.arrived : null,
     passkeys: Object.freeze(passkeys),
     passkeysDamaged: Array.isArray(fields.passkeys) ? entries.length - passkeys.length : 1,

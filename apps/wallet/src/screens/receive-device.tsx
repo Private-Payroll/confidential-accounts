@@ -1,479 +1,302 @@
-// Adding a device, on the machine that wants the wallet; the other machine's side is `add-device.tsx`.
+/** Adding a device, on the one that wants the wallet; the other one's side is `add-device.tsx`. */
 import type { PairingRequest } from 'midnight-identity';
-import { answerCommitment, askToPair, checkAndShow } from 'midnight-identity';
-import { walletIdOf } from 'midnight-identity/store';
-import type { ReactNode } from 'react';
-import { useMemo, useState } from 'react';
-import { useText } from 'vaults-ui';
+import { answerCommitment, askToPair, checkAndShow, numbersMatch, PairingError } from 'midnight-identity';
+import type { FormEvent, ReactNode } from 'react';
+import { useState } from 'react';
+import { Button, Input, Label, useText } from 'vaults-ui';
 
-import { heldWallets } from '../accounts/wallets-held.js';
-import { AlreadyHere, NothingHere } from '../components/already-here.js';
-import { QrPanel, ScanInput } from '../components/qr.js';
-import { ErrorNote, Moon, StatusNote, WalletNameField } from '../components/ui.js';
-import { describeFailure } from '../lib/failure-text.js';
+import { ScanInput } from '../components/code-reader.js';
+import { CodeRun } from '../components/code-run.js';
+import { StatusAlert } from '../components/status.js';
+import { ErrorNote } from '../components/ui.js';
+import { isOutOfTime, useRefusals, useTimeOut, whyNotAdded } from '../lib/refusals.js';
 import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
-import type { ArrivingRoot } from '../session/arriving.js';
-import { arrivingFromDevice } from '../session/arriving.js';
+import { arrivingFromDevice, OpenerNotLoaded } from '../session/arriving.js';
 import { useIdleClock } from '../session/idle-clock.js';
 import { ArrivingHere } from './arriving-here.js';
 import { CameBackHere } from './came-back.js';
 import { liveFind } from './companies-found-again.js';
 
-type ReceiveStep = 'intro' | 'code' | 'nonce' | 'digits' | 'stopped';
+/** Where this side stands. It is state of this screen alone, and nothing of a pairing is ever written. */
+type Step =
+  | { readonly of: 'intro' }
+  | { readonly of: 'code'; readonly request: PairingRequest }
+  | { readonly of: 'nonce'; readonly request: PairingRequest; readonly nonce: string }
+  | { readonly of: 'digits'; readonly request: PairingRequest; readonly answer: string }
+  | { readonly of: 'last'; readonly request: PairingRequest; readonly answer: string; readonly digits: string }
+  | { readonly of: 'stopped' | 'out-of-time' };
 
-interface Arrived {
-  readonly request: PairingRequest;
-  readonly revealedKey: string;
-  readonly myDigits: string;
+interface At {
+  readonly go: (next: Step) => void;
+  /** Runs what may refuse a part the other device showed, and says why where it does. */
+  readonly tried: (act: () => void) => void;
+  readonly outOfTime: () => void;
 }
 
-type Landing = 'clean' | 'same-wallet' | 'beside';
+/** The screen on the device that wants the wallet; only a person carries the number between the two. */
+export function ReceiveDevice(): ReactNode {
+  const { arriving, cameBack } = useSession();
+  if (arriving !== null) return <ArrivingHere arriving={arriving} />;
+  if (cameBack !== null) return <CameBackHere cameBack={cameBack} find={liveFind} />;
+  return <Pairing />;
+}
 
-/** Whether the incoming wallet is one this browser holds; null when that cannot be told, which keeps the cautious words. */
-function comesBack(
-  request: PairingRequest | null,
-  revealedKey: string | null,
-  sealed: string | null,
-  digits: string
-): boolean | null {
-  const held = heldWallets();
-  if (request === null || revealedKey === null || sealed === null || digits.trim().length < 2 || held.length === 0)
-    return null;
-  try {
-    const id = walletIdOf(arrivingFromDevice(request, revealedKey, { sealed }, digits).secret);
-    return held.some((wallet) => wallet.id === id);
-  } catch {
-    return null; // it does not open yet, and the step that takes it says why
+function Pairing(): ReactNode {
+  const say = useText();
+  const [step, setStep] = useState<Step>({ of: 'intro' });
+  const outOfTime = (): void => setStep({ of: 'out-of-time' });
+  const [why, tried, setWhy] = useRefusals(outOfTime);
+  useTimeOut('request' in step ? step.request : null, outOfTime);
+  const go = (next: Step): void => {
+    setWhy(null);
+    setStep(next);
+  };
+  const at: At = { go, tried, outOfTime };
+  // From the numbers on, what this page holds opens the wallet as soon as it comes: it waits no longer than an open one.
+  useIdleClock(step.of === 'last' ? step.request : null, () => {
+    setStep({ of: 'intro' });
+    setWhy(say('arriving.dropped'));
+  });
+  return (
+    <div className="flex flex-col gap-5">
+      <TheStep step={step} at={at} />
+      <ErrorNote message={why} />
+      {'request' in step && (
+        <div>
+          <Button type="button" variant="ghost" onClick={() => go({ of: 'intro' })}>
+            {say('pair.start-again')}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TheStep({ step, at }: { readonly step: Step; readonly at: At }): ReactNode {
+  switch (step.of) {
+    case 'intro':
+      return <Intro at={at} />;
+    case 'code':
+      return <ShowTheKey request={step.request} at={at} />;
+    case 'nonce':
+      return <ShowTheNonce {...step} at={at} />;
+    case 'digits':
+      return <TypeTheirNumber {...step} at={at} />;
+    case 'last':
+      return <ReadTheWallet {...step} at={at} />;
+    case 'stopped':
+      return <Stopped at={at} />;
+    case 'out-of-time':
+      return <OutOfTime at={at} />;
   }
 }
 
-function useReceiving() {
-  const { arrives, finishArriving, busy, error: sessionError, wallets } = useSession();
+function Intro({ at }: { readonly at: At }): ReactNode {
   const say = useText();
-  const [step, setStep] = useState<ReceiveStep>('intro');
-  const [error, setError] = useState<string | null>(null);
-  const [request, setRequest] = useState<PairingRequest | null>(null);
-  const [nonce, setNonce] = useState<string | null>(null);
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
-  const [myDigits, setMyDigits] = useState<string | null>(null);
-  const [typedDigits, setTypedDigits] = useState('');
-  // This machine's number stays hidden until the other's is typed, or the comparison confirms nothing.
-  const [digitsRevealed, setDigitsRevealed] = useState(false);
-  const [sealedText, setSealedText] = useState<string | null>(null);
-  const sameAccount = useMemo(
-    () => comesBack(request, revealedKey, sealedText, typedDigits),
-    [request, revealedKey, sealedText, typedDigits]
-  );
-  // The name is this browser's own and goes on the passkey, so it is asked just before that is made.
-  const [walletName, setWalletName] = useState('');
-
-  const startAgain = (): void => {
-    setRequest(null);
-    setNonce(null);
-    setRevealedKey(null);
-    setMyDigits(null);
-    setTypedDigits('');
-    setDigitsRevealed(false);
-    setSealedText(null);
-    setWalletName('');
-    setError(null);
-    setStep('intro');
-  };
-  // The sealed wallet and the numbers beside it open it, so they wait no longer than an open wallet does.
-  useIdleClock(sealedText, () => {
-    startAgain();
-    setError(say('arriving.dropped'));
-  });
-  /** The wallet has come: its passkey is asked for with the same press, and nothing of the pairing is needed again. */
-  const opens = (root: ArrivingRoot): void => {
-    startAgain();
-    arrives(root);
-    void finishArriving(walletName);
-  };
-  return {
-    opens,
-    busy,
-    sessionError,
-    wallets,
-    step,
-    setStep,
-    error,
-    setError,
-    request,
-    setRequest,
-    nonce,
-    setNonce,
-    revealedKey,
-    setRevealedKey,
-    myDigits,
-    setMyDigits,
-    typedDigits,
-    setTypedDigits,
-    digitsRevealed,
-    setDigitsRevealed,
-    sealedText,
-    setSealedText,
-    sameAccount,
-    walletName,
-    setWalletName,
-    startAgain
-  };
-}
-
-type Receiving = ReturnType<typeof useReceiving>;
-
-function receiveStopped(r: Receiving): ReactNode {
-  const { startAgain } = r;
-
   return (
     <>
-      <div className="hero">
-        <Moon large />
-        <h1>Stopped. Nothing was opened.</h1>
-        <p className="lede">
-          Two screens showing different numbers is what somebody sitting between the machines has to cause. This machine
-          accepted nothing, and the other machine&rsquo;s wallet is untouched.
-        </p>
+      <h1 className="m-0">{say('receive.title')}</h1>
+      <p className="m-0 text-muted-foreground">{say('receive.what')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={() => at.go({ of: 'code', request: askToPair(Date.now()) })}>
+          {say('receive.show')}
+        </Button>
+        <Button asChild variant="ghost">
+          <a href={hrefOf('recover')}>{say('receive.no-other')}</a>
+        </Button>
       </div>
-      <p className="muted small">
-        Start again from the beginning on both machines. If the numbers differ a second time, pair the devices somewhere
-        else, on a network you trust.
-      </p>
-      <p>
-        <button type="button" onClick={startAgain}>
-          Start again
-        </button>
-      </p>
     </>
   );
 }
 
-function typeTheirDigits(r: Receiving): ReactNode {
-  const { error, typedDigits, setTypedDigits, setDigitsRevealed, startAgain } = r;
-
+function ShowTheKey({ request, at }: { readonly request: PairingRequest; readonly at: At }): ReactNode {
+  const say = useText();
   return (
     <>
-      <h1>Type the other machine&rsquo;s number.</h1>
-      <p className="lede">
-        The other machine now shows a two-digit number. Type it here, from
-        <em> its</em> screen. This machine reveals its own number only after you type, so the comparison means
-        something.
-      </p>
-      <div className="match-confirm" style={{ maxWidth: '20rem' }}>
-        <label className="small" htmlFor="typed-digits">
-          The number the <strong>other</strong> machine shows:
-        </label>
-        <input
+      <h1 className="m-0">{say('receive.title')}</h1>
+      <p className="m-0 text-muted-foreground">{say('receive.point')}</p>
+      <CodeRun payload={request.code} caption={say('receive.its-codes')} testId="receive-code" />
+      <h2 className="m-0">{say('receive.then-read')}</h2>
+      <ScanInput
+        label={say('receive.first-code')}
+        actionLabel={say('pair.use-it')}
+        onPayload={(commitment) =>
+          at.tried(() => at.go({ of: 'nonce', ...answerCommitment(request, { commitment }, Date.now()) }))
+        }
+      />
+    </>
+  );
+}
+
+function ShowTheNonce({
+  request,
+  nonce,
+  at
+}: {
+  readonly request: PairingRequest;
+  readonly nonce: string;
+  readonly at: At;
+}): ReactNode {
+  const say = useText();
+  return (
+    <>
+      <h1 className="m-0">{say('receive.answer')}</h1>
+      <CodeRun payload={nonce} caption={say('receive.its-codes')} testId="receive-nonce" />
+      <h2 className="m-0">{say('receive.then-read-more')}</h2>
+      <ScanInput
+        label={say('receive.second-codes')}
+        actionLabel={say('pair.use-it')}
+        onPayload={(answer) =>
+          at.tried(() => {
+            checkAndShow(request, answer, Date.now());
+            at.go({ of: 'digits', request, answer });
+          })
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * The other screen's number is typed, and this one's is never shown before the two are the same: a person who could copy it
+ * would confirm nothing. It may be typed once more, for a slip; a second that differs ends the pairing here.
+ */
+function TypeTheirNumber({
+  request,
+  answer,
+  at
+}: {
+  readonly request: PairingRequest;
+  readonly answer: string;
+  readonly at: At;
+}): ReactNode {
+  const say = useText();
+  const [typed, setTyped] = useState('');
+  const [differed, setDiffered] = useState(false);
+  const compares = (): void => {
+    try {
+      const matched = numbersMatch(request, answer, typed, Date.now());
+      at.go({ of: 'last', request: matched, answer, digits: typed.trim() });
+    } catch (cause) {
+      if (!(cause instanceof PairingError && cause.code === 'digits-do-not-match')) throw cause;
+      if (differed) at.go({ of: 'stopped' });
+      setTyped('');
+      setDiffered(true);
+    }
+  };
+  const compare = (event: FormEvent): void => {
+    event.preventDefault();
+    at.tried(compares);
+  };
+  return (
+    <form className="flex flex-col gap-5" onSubmit={compare}>
+      <h1 className="m-0">{say('receive.type')}</h1>
+      {differed ? (
+        <StatusAlert tone="warning" role="alert" title={say('receive.differ')}>
+          {say('receive.differ-what')}
+        </StatusAlert>
+      ) : (
+        <p className="m-0 text-muted-foreground">{say('receive.type-how')}</p>
+      )}
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="typed-digits">{say('receive.their-number')}</Label>
+        <Input
           id="typed-digits"
-          type="text"
+          className="w-24 text-center font-mono text-2xl"
           inputMode="numeric"
           autoComplete="off"
           maxLength={2}
-          aria-label="The number the other machine shows"
-          value={typedDigits}
-          onChange={(event) => setTypedDigits(event.target.value)}
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
         />
       </div>
-      <div className="actions" style={{ marginTop: '1rem' }}>
-        <button
-          type="button"
-          className="primary big"
-          disabled={typedDigits.trim().length < 2}
-          onClick={() => setDigitsRevealed(true)}
-        >
-          I typed it: show this machine&rsquo;s number
-        </button>
-      </div>
-      <ErrorNote message={error} />
-      <p style={{ marginTop: '1.25rem' }}>
-        <button type="button" className="quiet" onClick={startAgain}>
-          Start again
-        </button>
-      </p>
-    </>
-  );
-}
-
-function sealedWallet(r: Receiving): ReactNode {
-  const { sealedText, setSealedText, sameAccount, walletName, setWalletName } = r;
-
-  return (
-    <>
-      <section className="card">
-        <h2>Then the other machine sends the wallet</h2>
-        <p className="muted small">
-          After you confirm the numbers match there, it shows one last code: the sealed wallet. Read it here.
-        </p>
-        {sealedText === null ? (
-          <ScanInput
-            label="The sealed wallet from the other machine"
-            actionLabel="Use it"
-            onPayload={(text) => setSealedText(text)}
-          />
-        ) : (
-          <p className="muted small" style={{ marginBottom: 0 }}>
-            The sealed wallet is in.{' '}
-            <button type="button" className="quiet inline" onClick={() => setSealedText(null)}>
-              Read it again
-            </button>
-          </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={typed.trim().length < 2}>
+          {say('receive.compare')}
+        </Button>
+        {differed && (
+          <Button type="button" variant="destructive" onClick={() => at.go({ of: 'stopped' })}>
+            {say('receive.stop')}
+          </Button>
         )}
-      </section>
-
-      {/* Not asked for a wallet already stored here: its name is kept. */}
-      {sealedText !== null && sameAccount !== true && (
-        <WalletNameField
-          label="A name for this wallet on this machine (optional)"
-          value={walletName}
-          onChange={setWalletName}
-          hint={
-            <>
-              Optional, and local: the name is not part of what the other machine sent, so this machine is the one that
-              says what the wallet is called here. It goes on the passkey this machine is about to make, and a
-              passkey&rsquo;s label can never be changed afterwards.
-            </>
-          }
-        />
-      )}
-    </>
-  );
-}
-
-function landingActions(r: Receiving, landing: Landing, open: () => void): ReactNode {
-  const { wallets, busy, sealedText, typedDigits } = r;
-  const ready = sealedText !== null && typedDigits.trim().length > 0;
-
-  const press = (
-    <button type="button" className="primary big" disabled={!ready || busy !== null} onClick={open}>
-      Open the wallet on this machine
-    </button>
-  );
-
-  return (
-    <>
-      {landing === 'clean' && (
-        <div className="actions">
-          {press}
-          <NothingHere />
-        </div>
-      )}
-      {landing === 'same-wallet' && (
-        <div className="actions">
-          <p className="muted small">
-            <strong>This wallet is already here.</strong> It keeps the passkeys it has and gets a new one beside them.
-            Your money does not change.
-          </p>
-          {press}
-        </div>
-      )}
-      {landing === 'beside' && (
-        <div className="actions">
-          <AlreadyHere wallets={wallets} coming="The incoming wallet" />
-          {press}
-          <p className="faint small" style={{ marginTop: '0.5rem' }}>
-            A new passkey is made for this machine as part of finishing.
-          </p>
-        </div>
-      )}
-    </>
-  );
-}
-
-function compareDigits(r: Receiving, got: Arrived, open: () => void, landing: Landing): ReactNode {
-  const { error, sessionError, busy, typedDigits, setTypedDigits, setDigitsRevealed, setRequest, setStep } = r;
-  const { myDigits } = got;
-
-  return (
-    <>
-      <h1>Do they match?</h1>
-      <p className="lede">
-        This machine computed the number below. It was never sent and never received. You typed{' '}
-        <strong>{typedDigits.trim()}</strong> from the other screen.
-      </p>
-      <div className="digits-big" data-testid="receive-digits" aria-label="This machine's number">
-        {myDigits}
       </div>
-      <div className="match-actions">
-        <button
-          type="button"
-          className="danger big"
-          onClick={() => {
-            setRequest(null);
-            setStep('stopped');
-          }}
-        >
-          They do NOT match: stop
-        </button>
-        <button
-          type="button"
-          className="quiet big"
-          onClick={() => {
-            setTypedDigits('');
-            setDigitsRevealed(false);
-          }}
-        >
-          I mistyped: enter it again
-        </button>
-      </div>
-
-      {sealedWallet(r)}
-
-      {landingActions(r, landing, open)}
-
-      <StatusNote message={busy} />
-      <ErrorNote message={error ?? sessionError} />
-    </>
+    </form>
   );
 }
 
-function receiveDigits(r: Receiving, got: Arrived): ReactNode {
-  const { request, revealedKey } = got;
-  const { opens, wallets, sameAccount, sealedText, typedDigits, digitsRevealed, setError } = r;
-
-  // An incoming wallet is added beside those here, or re-seals the same one.
-  const landing: 'clean' | 'same-wallet' | 'beside' =
-    wallets.length === 0 ? 'clean' : sameAccount === true ? 'same-wallet' : 'beside';
-
-  const open = (): void => {
-    setError(null);
+/** The numbers are the same. The sealed wallet is opened once, when the last of its codes is in. */
+function ReadTheWallet({
+  request,
+  answer,
+  digits,
+  at
+}: {
+  readonly request: PairingRequest;
+  readonly answer: string;
+  readonly digits: string;
+  readonly at: At;
+}): ReactNode {
+  const say = useText();
+  const { arrives } = useSession();
+  const [why, setWhy] = useState<string | null>(null);
+  const opens = async (sealed: string): Promise<void> => {
+    setWhy(null);
     try {
-      opens(arrivingFromDevice(request, revealedKey, { sealed: sealedText ?? '' }, typedDigits));
-    } catch (e) {
-      setError(describeFailure(e));
+      arrives(await arrivingFromDevice(request, answer, { sealed }));
+    } catch (cause) {
+      if (isOutOfTime(cause)) at.outOfTime();
+      else setWhy(cause instanceof OpenerNotLoaded ? say('receive.no-opener') : whyNotAdded(say, cause));
     }
   };
-
-  // The other machine's number is typed first; this one's is not on screen until then.
-  return digitsRevealed ? compareDigits(r, got, open, landing) : typeTheirDigits(r);
-}
-
-function receiveNonce(r: Receiving, request: PairingRequest, nonce: string): ReactNode {
-  const { error, setError, setMyDigits, setRevealedKey, setStep } = r;
-
   return (
     <>
-      <h1>Show this answer to the other machine.</h1>
-      <p className="lede">
-        This is a fresh random answer to what the other machine committed to. It is what makes the number on both
-        screens impossible to arrange in advance.
-      </p>
-      <QrPanel payload={nonce} caption="Scan this on the other machine" testId="receive-nonce" />
-      <section className="card">
-        <h2>The other machine then reveals its key</h2>
-        <ScanInput
-          label="What the other machine reveals"
-          actionLabel="Check it"
-          onPayload={(revealed) => {
-            setError(null);
-            try {
-              setMyDigits(checkAndShow(request, revealed, Date.now()));
-              setRevealedKey(revealed);
-              setStep('digits');
-            } catch (e) {
-              setError(describeFailure(e));
-            }
-          }}
-        />
-      </section>
-      <ErrorNote message={error} />
+      <StatusAlert tone="success" role="status" title={say('receive.same', { digits })} />
+      <h1 className="m-0">{say('receive.read-wallet')}</h1>
+      <p className="m-0 text-muted-foreground">{say('receive.read-wallet-how')}</p>
+      <ScanInput
+        label={say('receive.wallet-codes')}
+        actionLabel={say('pair.use-it')}
+        onPayload={(sealed) => void opens(sealed)}
+      />
+      <ErrorNote message={why} />
+      <p className="m-0 text-sm text-muted-foreground">{say('pair.closes')}</p>
     </>
   );
 }
 
-function receiveCode(r: Receiving, request: PairingRequest): ReactNode {
-  const { error, setError, setRequest, setNonce, setStep, startAgain } = r;
-
+function Stopped({ at }: { readonly at: At }): ReactNode {
+  const say = useText();
   return (
     <>
-      <h1>Scan this on the device that has the wallet.</h1>
-      <p className="lede">
-        On that device, open <em>&ldquo;Add another device&rdquo;</em> and read this code there. The code lasts a few
-        minutes, then this screen needs a fresh one.
+      <h1 className="m-0">{say('receive.stopped')}</h1>
+      <p className="m-0 text-muted-foreground">
+        {say('receive.stopped-what')} {say('receive.stopped-there')}
       </p>
-      <QrPanel payload={request.code} caption="This machine's pairing code" testId="receive-code" />
-      <section className="card">
-        <h2>The other machine answers with a code of its own</h2>
-        <ScanInput
-          label="The other machine's commitment"
-          actionLabel="Use it"
-          onPayload={(commitment) => {
-            setError(null);
-            try {
-              const answered = answerCommitment(request, { commitment }, Date.now());
-              setRequest(answered.request);
-              setNonce(answered.nonce);
-              setStep('nonce');
-            } catch (e) {
-              setError(describeFailure(e));
-            }
-          }}
-        />
-      </section>
-      <ErrorNote message={error} />
-      <p>
-        <button type="button" className="quiet" onClick={startAgain}>
-          Start again with a fresh code
-        </button>
-      </p>
-    </>
-  );
-}
-
-function receiveIntro(r: Receiving): ReactNode {
-  const { error, setError, setRequest, setStep } = r;
-
-  return (
-    <>
-      <h1>Move a wallet onto this machine.</h1>
-      <p className="lede">
-        A device that already has the wallet approves this machine: you scan a code, compare a two-digit number on both
-        screens, and only then does the wallet cross, sealed so that only this machine can open it.
-      </p>
-      <p className="muted small">
-        The number is computed by each machine and never sent. If the two screens ever disagree, stop: that is the whole
-        point of the check.
-      </p>
-      <div className="actions">
-        <button
-          type="button"
-          className="primary big"
-          onClick={() => {
-            setError(null);
-            setRequest(askToPair(Date.now()));
-            setStep('code');
-          }}
-        >
-          Show a code to scan
-        </button>
+      <p className="m-0 text-muted-foreground">{say('pair.stopped-how')}</p>
+      <div>
+        <Button type="button" onClick={() => at.go({ of: 'intro' })}>
+          {say('pair.start-again')}
+        </Button>
       </div>
-      <ErrorNote message={error} />
-      <section className="card">
-        <h2>
-          <a href={hrefOf('recover')}>No other device? Use your words or pieces</a>
-        </h2>
-        <p className="muted small" style={{ marginBottom: 0 }}>
-          If the other machine is lost or broken, your 24 words or enough of your recovery pieces bring the wallet back
-          here without it.
-        </p>
-      </section>
     </>
   );
 }
 
-/** The screen on the machine that wants the wallet; only a person carries the number between the two. */
-export function ReceiveDevice(): ReactNode {
-  const receiving = useReceiving();
-  const { arriving, cameBack } = useSession();
-  const { step, request, revealedKey, myDigits, nonce } = receiving;
-
-  if (arriving !== null) return <ArrivingHere arriving={arriving} />;
-  if (cameBack !== null) return <CameBackHere cameBack={cameBack} find={liveFind} />;
-  if (step === 'stopped') return receiveStopped(receiving);
-  if (step === 'digits' && request !== null && revealedKey !== null && myDigits !== null) {
-    return receiveDigits(receiving, { request, revealedKey, myDigits });
-  }
-  if (step === 'nonce' && request !== null && nonce !== null) return receiveNonce(receiving, request, nonce);
-  if (step === 'code' && request !== null) return receiveCode(receiving, request);
-  return receiveIntro(receiving);
+function OutOfTime({ at }: { readonly at: At }): ReactNode {
+  const say = useText();
+  return (
+    <>
+      <h1 className="m-0">{say('pair.out-of-time')}</h1>
+      <p className="m-0 text-muted-foreground">{say('pair.out-of-time-how')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={() => at.go({ of: 'intro' })}>
+          {say('pair.start-again')}
+        </Button>
+        <Button asChild variant="ghost">
+          <a href={hrefOf('home')}>{say('receive.back')}</a>
+        </Button>
+      </div>
+    </>
+  );
 }

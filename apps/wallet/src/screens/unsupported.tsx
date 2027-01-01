@@ -13,7 +13,7 @@ export function Unsupported(): ReactNode {
         back to, on purpose.
       </p>
       <p className="muted">
-        Open this page in Safari, Chrome or Edge on a machine with a screen lock or a security key. It must be served
+        Open this page in Safari, Chrome or Edge on a device with a screen lock or a security key. It must be served
         from <span className="mono">localhost</span> or over <span className="mono">https</span>: passkeys refuse
         anything else.
       </p>
