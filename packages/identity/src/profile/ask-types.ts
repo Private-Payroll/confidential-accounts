@@ -56,7 +56,7 @@ export interface Asking {
   readonly hearsProgress?: true;
 }
 
-/** The request, AFTER parsing — `origin` is the browser's, not the payload's. */
+/** The request after parsing: `origin` is the browser's, not the payload's. */
 export interface DisclosureRequest extends Asking {
   readonly kind: 'disclosure';
   /** Never empty. `nothing-asked-for` is what an empty one becomes. */
@@ -417,6 +417,8 @@ export interface JoinCodeRequest extends Asking {
  * every time. It carries only what every ask carries; the screen picks the wallet. */
 export interface AddressesAndBalancesRequest extends Asking {
   readonly kind: 'addresses-and-balances';
+  /** Asks for the balances alone: the answer then holds no address, and the window says so. */
+  readonly withoutAddress?: true;
 }
 
 /** One action a page asks the wallet to run, by its name and the ids and amounts it acts on. */
@@ -462,6 +464,8 @@ export type Wanting = DisclosureRequest | JoinRequest;
 
 export type RequestFailure =
   | 'not-a-request'
+  /** An ask this wallet could read, from a page that may not ask it. */
+  | 'not-for-this-app'
   | 'wrong-schema'
   | 'claims-its-own-origin'
   | 'nothing-asked-for'

@@ -10,7 +10,7 @@ import type { AttributeDefinition } from 'midnight-identity/profile/definition';
 import { define } from 'midnight-identity/profile/definition';
 import { verify } from 'midnight-identity/profile/disclosure';
 import { emptyProfile, recordIssued, selfAssert } from 'midnight-identity/profile/model';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { disclosureIn, messageFrom } from '../testing/a-message.js';
 import { aBrowserWith, aLineKeptFor, keepDetails } from '../testing/open-wallet.js';
@@ -207,6 +207,7 @@ describe('the APPROVAL SCREEN gets it right with no line changed in the approval
         /* torn down by cleanup */
       }
     };
+    vi.stubEnv('VITE_APP_ORIGIN', 'https://payroll-a.example');
     render(
       <Approve
         identity={identity}

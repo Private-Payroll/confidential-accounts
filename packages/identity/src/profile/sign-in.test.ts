@@ -20,6 +20,7 @@ Reflect.set(globalThis, 'Buffer', PolyfillBuffer);
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 const identity = identityFromWords(TEST_MNEMONIC);
 const SUBWALLET = 3;
 

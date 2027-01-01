@@ -2,7 +2,17 @@
 
 /** What one field of an action may be; `words` is the page's own text, shown as the page's and never read as fact. */
 export type IntentFieldKind =
-  'company' | 'account' | 'vault' | 'seat' | 'amount' | 'token' | 'record' | 'words' | 'join-code';
+  | 'company'
+  | 'account'
+  | 'vault'
+  | 'seat'
+  | 'amount'
+  | 'token'
+  | 'record'
+  | 'words'
+  | 'join-code'
+  | 'payment'
+  | 'yes-or-no';
 
 /**
  * A call to the service an action may ask the page to make for it, `:name` standing for one path segment.

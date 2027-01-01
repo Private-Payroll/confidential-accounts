@@ -347,3 +347,57 @@ it('says what stays behind: how many of each, whether a file brings them, and th
     { kind: 'product/on-its-way', count: 2, inAFile: false, until: until(29) }
   ]);
 });
+
+describe('a conversion', () => {
+  const at = (sub: string, value: object): RowToKeep => ({ kind: WalletKinds.conversions, sub: [sub], value });
+  const open = (nonce: string, landsBy: number | null = 5) => ({
+    payment: `payment ${nonce}`,
+    account: 0,
+    request: { networkId: 'n', converter: 'c', kind: 'wrap', token: 't', amount: '6', to: 'us', nonce },
+    txIds: landsBy === null ? [] : [`try of ${nonce}`],
+    landsBy,
+    ended: null
+  });
+  const over = (nonce: string, landsBy = 5) => ({ ...open(nonce, landsBy), ended: 'landed' });
+
+  it('goes by either way while it may still land, and not before its first try or after its end', async () => {
+    const { request: _, ...unread } = open('d');
+    const records = [at('a', open('a')), at('b', open('b', null)), at('c', over('c')), at('d', unread)];
+    const { tab, id } = await opened(newSecret(), records);
+    for (const ride of ['pairing', 'file'] as const) {
+      const { bytes, unread: left } = await bundleOf(tab, id, ride);
+      /* RED WHEN: another browser is not told of a conversion that it could then make a second time. */
+      expect((await rowsIn(bytes, ride, tab.kinds)).rows.map(({ value }) => value)).toEqual([open('a')]);
+      /* RED WHEN: one that the wallet cannot read travels and stops its token there for good, or stays and nobody is told. */
+      expect(left).toBe(1);
+    }
+  });
+
+  it('that comes is taken unless another is on its way here, or the same one is over here', async () => {
+    const root = newSecret();
+    const places = ['none', 'open', 'over', 'same', 'untried', 'not-sent'];
+    const from = await opened(
+      root,
+      places.map((sub) => at(sub, open('came')))
+    );
+    const { bytes } = await recordsFileOf(from.tab, root);
+    const { tab, id } = await opened(root, [
+      at('open', open('here')),
+      at('over', over('here', 90)),
+      at('same', over('came')),
+      at('untried', open('here', null)),
+      at('not-sent', { ...open('came', null), ended: 'not-sent' })
+    ]);
+    await takeIn(tab, root, bytes);
+    const kept = (sub: string) => valueIn(tab, id, WalletKinds.conversions, [sub]);
+    expect(await kept('none')).toEqual(open('came'));
+    /* RED WHEN: a conversion that may still land here is forgotten for another. */
+    expect(await kept('open')).toEqual(open('here'));
+    /* RED WHEN: one tried earlier elsewhere, and still on its way, is dropped for one that is over here. */
+    expect(await kept('over')).toEqual(open('came'));
+    /* RED WHEN: a file opens again the payment that ended here, or that was never sent. */
+    expect(await kept('same')).toEqual(over('came'));
+    expect(await kept('not-sent')).toMatchObject({ ended: 'not-sent' });
+    expect(await kept('untried')).toEqual(open('came'));
+  });
+});

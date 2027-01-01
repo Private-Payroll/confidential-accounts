@@ -118,6 +118,39 @@ export function servableOrigin(
   return { origin: u.origin, port: u.port };
 }
 
+/** The converter's page is started only where this setting names its origin. */
+export const CONVERTER_SETTING = 'CONVERTER_ORIGIN';
+
+const CONVERTER_CONFIG = ['--config', 'apps/converter/vite.config.ts'];
+
+/** How the bundler is run for the converter's page. */
+export const converterCommand = (verb: readonly string[]): readonly string[] => [
+  'node_modules/.bin/vite',
+  ...verb,
+  ...CONVERTER_CONFIG
+];
+
+/** The converter's origin where it is set, or why it cannot be started: the wallet reads the same address under its own
+ * setting, and is on a port of its own as the other pages are. */
+function converterFrom(
+  settings: Record<string, string | undefined>,
+  taken: readonly string[]
+): { origin: string; port: string } | { refusals: string[] } | null {
+  if (!settings[CONVERTER_SETTING]) return null;
+  const converter = servableOrigin(CONVERTER_SETTING, settings[CONVERTER_SETTING]);
+  const answered = servableOrigin('VITE_CONVERTER_ORIGIN', settings.VITE_CONVERTER_ORIGIN);
+  const refusals = [converter, answered].flatMap((r) => ('refusal' in r ? [r.refusal] : []));
+  if (!('origin' in converter) || !('origin' in answered)) return { refusals };
+  if (converter.origin !== answered.origin)
+    refusals.push(
+      `the converter would be started at ${converter.origin} (CONVERTER_ORIGIN) and the wallet would answer the page ` +
+        `at ${answered.origin} (VITE_CONVERTER_ORIGIN), so the converter would ask a wallet that never answers it`
+    );
+  if (taken.includes(converter.port))
+    refusals.push(`the converter (${converter.origin}) is on the port of another page, and each page has its own`);
+  return refusals.length > 0 ? { refusals } : converter;
+}
+
 /** The application and the wallet, each on the origin its setting names, or every reason they cannot be started. The page
  * opens the wallet at `VITE_WALLET_ORIGIN` and the wallet is started at `WALLET_ORIGIN`, so the two must agree. */
 export function pageStartsFor(
@@ -157,6 +190,11 @@ export function pageStartsFor(
         'is served on an origin of its own, because its keys are made for the origin it is served from'
     );
   }
+  const converter = converterFrom(
+    settings,
+    [app, wallet].flatMap((r) => ('port' in r ? [r.port] : []))
+  );
+  if (converter !== null && 'refusals' in converter) refusals.push(...converter.refusals);
   if (refusals.length > 0 || !('origin' in app) || !('origin' in wallet)) return { refusals };
   const verb = from === 'built' ? ['preview'] : [];
   const pinned = (port: string) => ['--host', LOOPBACK_HOST, '--port', port, '--strictPort'];
@@ -173,7 +211,17 @@ export function pageStartsFor(
         setting: 'WALLET_ORIGIN',
         origin: wallet.origin,
         command: [...walletCommand(verb), ...pinned(wallet.port)]
-      }
+      },
+      ...(converter === null || 'refusals' in converter
+        ? []
+        : [
+            {
+              label: 'the token converter',
+              setting: CONVERTER_SETTING,
+              origin: converter.origin,
+              command: [...converterCommand(verb), ...pinned(converter.port)]
+            }
+          ])
     ]
   };
 }

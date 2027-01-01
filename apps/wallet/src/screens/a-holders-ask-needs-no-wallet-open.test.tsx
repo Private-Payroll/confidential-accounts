@@ -28,6 +28,7 @@ import { ApproveEntry } from './approve-entry.js';
 
 const NOW = 1_755_000_000_000;
 const ASKER = 'https://payroll.example';
+vi.stubEnv('VITE_APP_ORIGIN', ASKER);
 const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
 const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 const HOLDERS = {

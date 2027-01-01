@@ -41,6 +41,7 @@ const ENDED = {
 } as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
+vi.stubEnv('VITE_APP_ORIGIN', PAGE);
 const SHAPES: Readonly<Record<string, IntentShape>> = ACT_INTENTS;
 const SHAPE = SHAPES['name-a-vault']!;
 const VAULT = 'c'.repeat(64);

@@ -369,21 +369,35 @@ export function ledgerTokenOf(code: AssetId, form: LedgerForm, registry: AssetRe
   );
 }
 
+/** Why a typed amount was not read, beside the sentence that says it. */
+export class AmountNotRead extends Error {
+  override readonly name = 'AmountNotRead';
+  readonly why: 'not-a-number' | 'too-many-decimals';
+
+  constructor(why: AmountNotRead['why'], message: string) {
+    super(message);
+    this.why = why;
+  }
+}
+
 /**
  * Turns what a person typed into an integer in the asset's smallest unit, strictly.
  * Refuses separators ("5,000.00"), more decimals than the asset has, exponents and negatives, rather than round.
+ * @throws AmountNotRead
  */
-export function parseAmount(text: string, asset: Asset): bigint {
+export function parseAmount(text: string, asset: Pick<Asset, 'symbol' | 'decimals'>): bigint {
   const trimmed = text.trim();
   if (!/^\d+(\.\d+)?$/.test(trimmed)) {
-    throw new Error(
+    throw new AmountNotRead(
+      'not-a-number',
       `"${text}" is not a plain decimal amount. Write digits and at most one point — no ` +
         'separators, no exponent, no sign.'
     );
   }
   const [whole, fraction = ''] = trimmed.split('.');
   if (fraction.length > asset.decimals) {
-    throw new Error(
+    throw new AmountNotRead(
+      'too-many-decimals',
       `${asset.symbol} has ${asset.decimals} decimal ${asset.decimals === 1 ? 'place' : 'places'}, ` +
         `and "${text}" has ${fraction.length}. Rounding somebody's pay without being asked is ` +
         'not something this will do quietly.'
@@ -393,12 +407,19 @@ export function parseAmount(text: string, asset: Asset): bigint {
 }
 
 /** Turns an integer in the smallest unit back into text, always with every decimal place the asset has. */
-export function formatAmount(value: bigint, asset: Asset): string {
+export function formatAmount(value: bigint, asset: Pick<Asset, 'decimals'>): string {
   if (value < 0n) throw new Error('amounts are never negative');
   if (asset.decimals === 0) return value.toString();
   const digits = value.toString().padStart(asset.decimals + 1, '0');
   const cut = digits.length - asset.decimals;
   return `${digits.slice(0, cut)}.${digits.slice(cut)}`;
+}
+
+/** The same text with no zeros at the end of its fraction, as a person would type it. */
+export function figureOf(value: bigint, decimals: number): string {
+  const figure = formatAmount(value, { decimals });
+  /* With no decimals its zeros are part of the count. */
+  return decimals === 0 ? figure : figure.replace(/\.?0+$/u, '');
 }
 
 /** Adds up amounts of one asset; add no function that sums amounts of different assets. */

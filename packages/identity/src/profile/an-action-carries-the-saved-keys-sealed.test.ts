@@ -24,6 +24,7 @@ const ENDED = {
 } as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
+vi.stubEnv('VITE_APP_ORIGIN', PAGE);
 const SEALED = { iv: '00'.repeat(12), tag: '', body: 'ab'.repeat(40) };
 
 const act = (over: Record<string, unknown> = {}): Record<string, unknown> => ({

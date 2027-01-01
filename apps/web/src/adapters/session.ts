@@ -445,6 +445,7 @@ const refusalOf = (e: unknown): SignInRefusal => {
     case 'expired':
       return e.refusal.while === 'open' ? REFUSAL.ranOut : REFUSAL.expired;
     case 'unreadable':
+    case 'not-allowed':
       return REFUSAL.unreadable;
     case 'no-wallet-tab':
       return REFUSAL.noWindow;

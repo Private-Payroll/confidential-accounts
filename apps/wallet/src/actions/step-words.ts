@@ -21,6 +21,8 @@ export type StepState = StepEnd | 'running' | 'asking' | 'waiting' | 'stopped';
 export const STEP_NOTES: Readonly<Record<string, StepNote | 'counts-where-the-role-approves'>> = Object.freeze({
   'act.change-threshold.step.raise': 'counts-as-approval',
   'act.change-role.step.finish': 'may-approve',
+  'act.convert.step.pay-wrap': 'sends-money',
+  'act.convert.step.pay-unwrap': 'sends-money',
   'act.create-vault.step.start': 'may-approve',
   'act.invite.step.invite-signer': 'counts-as-approval',
   'act.one-off-payment.step.pay': 'sends-money',

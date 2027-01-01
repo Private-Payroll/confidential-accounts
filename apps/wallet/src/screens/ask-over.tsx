@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { CopyText, useText } from 'vaults-ui';
 
+import { InItsOwnWords } from '../actions/act-said-in-its-window.js';
 import { ActionSteps } from '../actions/action-steps.js';
 import type { Words } from '../actions/definition.js';
 import type { EndedHere } from '../actions/ended-here.js';
@@ -63,9 +64,17 @@ export function ActOver({ end, framed }: { readonly end: EndedHere; readonly fra
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  const { ended, says, listed } = end;
+  const { ended, says, listed, own } = end;
   const stopped = ended.ended === 'stopped';
   const awaiting = awaitingOf(ended);
+  if (own !== undefined) {
+    return (
+      <InItsOwnWords own={own} said={own}>
+        <ActionSteps steps={listed} />
+        <LockedAgain end={end} framed={framed} />
+      </InItsOwnWords>
+    );
+  }
   return (
     <>
       <h1 ref={heading} tabIndex={-1} className="mb-0" data-ask-over data-act-ended={ended.ended}>
@@ -85,11 +94,19 @@ export function ActOver({ end, framed }: { readonly end: EndedHere; readonly fra
         awaiting === null &&
         says !== null &&
         [says, ...(end.more ?? [])].map((w, i) => <ShownAtTheEnd key={i} words={w} />)}
-      <p className="m-0 text-xs text-muted-foreground" data-act-locked>
-        {t(end.abandoned ? 'act.over.locked-cut-off' : 'act.over.locked')}{' '}
-        {t(!framed ? 'ask.over.close' : mustBeRead(end) ? 'act.over.read-then-close' : 'ask.over.framed')}
-      </p>
+      <LockedAgain end={end} framed={framed} />
     </>
+  );
+}
+
+/** That the wallet has locked, and where the person goes on from here. */
+function LockedAgain({ end, framed }: { readonly end: EndedHere; readonly framed: boolean }): ReactNode {
+  const t = useText();
+  return (
+    <p className="m-0 text-xs text-muted-foreground" data-act-locked>
+      {t(end.abandoned ? 'act.over.locked-cut-off' : 'act.over.locked')}{' '}
+      {t(!framed ? 'ask.over.close' : mustBeRead(end) ? 'act.over.read-then-close' : 'ask.over.framed')}
+    </p>
   );
 }
 

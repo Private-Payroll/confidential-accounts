@@ -167,6 +167,8 @@ jobs:
       # copied into its own folder and pinned there.
       - name: copy the company account's and the vault's keys into the wallet
         run: npm run vendor-keys:account
+      - name: copy the converter's own keys from its package into its page
+        run: npm run vendor-keys:converter
       - run: npm run test:run -- ${{ matrix.files }}
 
   test:

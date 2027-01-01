@@ -25,6 +25,7 @@ const ROOT = join(import.meta.dirname, '..');
 const SCRIPTS: Record<string, string> = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts;
 const DEV = SCRIPTS.dev;
 const devSettings = () => Object.fromEntries(leadingAssignments(DEV).map((a) => [a.name, a.value]));
+const DEV_APP = 'http://localhost:5173';
 const code = (file: string) =>
   readFileSync(join(ROOT, file), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -81,12 +82,13 @@ describe('every origin a script names is an origin the development script starts
 
 describe('where each page is started', () => {
   /* RED WHEN: a page is started on another port than its origin's, may take another, listens beyond this machine, or the wallet is not started by its own script. */
-  it('starts the application and the wallet on their own origins, pinned, on loopback', () => {
+  it('starts the application, the wallet and the converter on their own origins, pinned, on loopback', () => {
     const plan = pageStartsFor(devSettings());
     if (!('starts' in plan)) throw new Error(plan.refusals.join('; '));
     expect(plan.starts.map((s) => [s.setting, s.origin])).toEqual([
       ['APP_ORIGIN', 'http://localhost:5173'],
-      ['WALLET_ORIGIN', 'http://localhost:5180']
+      ['WALLET_ORIGIN', 'http://localhost:5180'],
+      ['CONVERTER_ORIGIN', 'http://localhost:5190']
     ]);
     expect(plan.starts[0].command).toEqual([
       'node_modules/.bin/vite',
@@ -109,6 +111,31 @@ describe('where each page is started', () => {
       '5180',
       '--strictPort'
     ]);
+    expect(plan.starts[2]?.command).toEqual([
+      'node_modules/.bin/vite',
+      '--config',
+      'apps/converter/vite.config.ts',
+      '--host',
+      'localhost',
+      '--port',
+      '5190',
+      '--strictPort'
+    ]);
+  });
+
+  /* RED WHEN: the converter's page is started where nothing asks for it, where the wallet would not answer it, or on another page's port. */
+  it('starts the converter only where its origin is set, and only as the wallet will answer it', () => {
+    const without = pageStartsFor({ ...devSettings(), CONVERTER_ORIGIN: undefined, VITE_CONVERTER_ORIGIN: undefined });
+    expect('starts' in without && without.starts.map((s) => s.setting)).toEqual(['APP_ORIGIN', 'WALLET_ORIGIN']);
+    for (const [more, why] of [
+      [{ VITE_CONVERTER_ORIGIN: undefined }, /VITE_CONVERTER_ORIGIN is not set/],
+      [{ VITE_CONVERTER_ORIGIN: 'http://localhost:5191' }, /never answers it/],
+      [{ CONVERTER_ORIGIN: DEV_APP, VITE_CONVERTER_ORIGIN: DEV_APP }, /on the port of another page/],
+      [{ CONVERTER_ORIGIN: 'https://convert.example' }, /served over http/]
+    ] as const)
+      expect(pageStartsFor({ ...devSettings(), ...more })).toEqual({
+        refusals: expect.arrayContaining([expect.stringMatching(why)])
+      });
   });
 
   /* RED WHEN: the wallet can be planned onto the application's origin, which would bind every wallet to wherever that is hosted. */
@@ -263,7 +290,8 @@ describe('what the pages are served from', () => {
     const pinned = (port: string) => ['--host', 'localhost', '--port', port, '--strictPort'];
     expect(built!.map(({ command }) => command)).toEqual([
       ['node_modules/.bin/vite', 'preview', '--config', 'apps/web/vite.config.ts', ...pinned('5173')],
-      ['npm', 'run', 'wallet', '--', 'preview', ...pinned('5180')]
+      ['npm', 'run', 'wallet', '--', 'preview', ...pinned('5180')],
+      ['node_modules/.bin/vite', 'preview', '--config', 'apps/converter/vite.config.ts', ...pinned('5190')]
     ]);
   });
 });

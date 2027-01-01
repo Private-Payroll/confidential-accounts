@@ -3,6 +3,7 @@
  * Each passes the screen's channel, consent and wallet choice on.
  */
 import { NETWORK } from 'midnight-identity/network';
+import type { Refusal } from 'midnight-identity/profile/channel';
 import type { Profile } from 'midnight-identity/profile/model';
 import type { Ask } from 'midnight-identity/profile/request';
 import type { ReactNode } from 'react';
@@ -10,7 +11,9 @@ import type { ReactNode } from 'react';
 /* This wallet's own receiving addresses, which a join code's screen is given:
  * `../accounts/derived.ts`. */
 import { receivesAt } from '../accounts/derived.js';
+import { ownedAddressFor } from '../accounts/owned-address.js';
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
+import { accountNamesOf } from '../accounts/wallet-names.js';
 import { actionFor } from '../actions/registry.js';
 import { ActionRunner } from '../actions/runner-screen.js';
 import { StatusAlert } from '../components/status.js';
@@ -21,7 +24,7 @@ import type { PickedHow } from './approve-pays-from.js';
 import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
 import { ApproveRecordsKey } from './approve-records-key.js';
 import type { AskedScreen } from './approve-shape.js';
-import { isPayingAsk, paysCoins } from './approve-slot.js';
+import { asksBeforeItSends, isPayingAsk, paysCoins, showsBalancesAlone } from './approve-slot.js';
 import { FINGERPRINT_TEXT } from './approve-text.js';
 import { ownJoinKeysOf } from './join-code-reader-key.js';
 
@@ -62,10 +65,11 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
       </StatusAlert>
     );
   }
-  const decline = (): void => {
-    channel?.refuse('declined');
+  const refuse = (why: Refusal): void => {
+    channel?.refuse(why);
     setChannelState({ of: 'waiting' });
   };
+  const decline = (): void => refuse('declined');
   /* The account this wallet offers the site, as an ask that pays only a fee paid from before it was picked here. */
   const choice = profile === null ? null : chooseSlot(profile, request.requester.origin);
   const recordUnread = startedAfresh || (opened !== null && opened.of === 'unopenable');
@@ -73,7 +77,9 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
    * when it was left on an offered account that others were given. */
   const offeredAsks = choice !== null && choice.because === 'every-slot-used';
   const runner = (account: number, how: PickedHow | null): ReactNode => {
-    const pressOnceOpen = how !== null && (paysCoins(request) || recordUnread || (how === 'offered' && offeredAsks));
+    const pressOnceOpen =
+      how !== null &&
+      ((paysCoins(request) && !asksBeforeItSends(request)) || recordUnread || (how === 'offered' && offeredAsks));
     return (
       <ActionRunner
         request={request}
@@ -103,6 +109,7 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
               )
             })}
         onDecline={decline}
+        onRefused={() => refuse('not-allowed')}
       />
     );
   };
@@ -207,30 +214,47 @@ export function addressesView(v: AskedScreen<Extract<Ask, { kind: 'addresses-and
     owned,
     atOnce,
     slotQuiet,
+    readable,
+    profile,
+    secret,
+    thisWallet,
     whoIsAsking,
     whichWallet
   } = v;
+  const onDecline = (): void => {
+    channel?.refuse('declined');
+    setChannelState({ of: 'waiting' });
+  };
+  const asked = { request, identity, channel, consent, whoIsAsking, onDecline, onBusy: setWalletLocked, giving, now };
+  if (!showsBalancesAlone(request))
+    return (
+      <ApproveAddressesAndBalances
+        {...asked}
+        owned={owned}
+        whichWallet={whichWallet(
+          'Which of your wallets',
+          "The page sees this wallet's private address and balances, and nothing about your other wallets.",
+          walletLocked
+        )}
+        answerAtOnce={atOnce && slotQuiet}
+      />
+    );
+  /* With no address in the answer, no other site's account is a reason to ask again: the account picked is shown. */
   return (
-    <ApproveAddressesAndBalances
+    <PaysWhenPicked
       request={request}
-      identity={identity}
-      owned={owned}
-      channel={channel}
-      consent={consent}
-      whoIsAsking={whoIsAsking}
-      whichWallet={whichWallet(
-        'Which of your wallets',
-        "The page sees this wallet's private address and balances, and nothing about your other wallets.",
-        walletLocked
+      thisWallet={thisWallet}
+      secret={secret}
+      onDecline={onDecline}
+      offered={profile === null ? null : chooseSlot(profile, request.requester.origin).account}
+      render={(account) => (
+        <ApproveAddressesAndBalances
+          {...asked}
+          owned={ownedAddressFor(identity, account, accountNamesOf(thisWallet), NETWORK)}
+          whichWallet={null}
+          answerAtOnce={atOnce && readable}
+        />
       )}
-      onDecline={() => {
-        channel?.refuse('declined');
-        setChannelState({ of: 'waiting' });
-      }}
-      onBusy={setWalletLocked}
-      giving={giving}
-      now={now}
-      answerAtOnce={atOnce && slotQuiet}
     />
   );
 }

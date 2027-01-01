@@ -32,6 +32,7 @@ const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 const OTHER = 'ab'.repeat(32);
 const wire = {
   schema: 'midnight-identity/disclosure-request/v1',

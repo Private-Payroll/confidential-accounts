@@ -14,6 +14,7 @@ import {
 
 /** Every kind a browser may hold a row of. A name is added here with its kind, and never taken out. */
 const EVER_KEPT = [
+  'conversions',
   'marks',
   'names',
   'open-last',
@@ -80,6 +81,14 @@ it('keeps, when a wallet is forgotten, only what its money still hangs on', asyn
 const SHAPED: Readonly<Record<string, object>> = {
   names: { wallet: 'row of names', accounts: {}, lastUsed: 3 },
   sends: { key: 'row of sends', outcome: null, understood: false },
+  conversions: {
+    payment: 'row of conversions',
+    account: 0,
+    request: { networkId: 'n', converter: 'c', kind: 'wrap', token: 't', amount: '6', to: 'us', nonce: 'x' },
+    txIds: ['aa'],
+    landsBy: 5,
+    ended: null
+  },
   pieces: {
     threshold: 2,
     rebuiltAt: 1,
@@ -119,8 +128,17 @@ it('leaves with the wallet only as each kind says, and never with anything that 
     return rows.map(({ kind }) => kind.name).sort();
   };
   /* RED WHEN: a kind begins or stops to leave and nobody chose it: a mark in a file, or a payment that may be made twice. */
-  expect(await goes('pairing')).toEqual(['marks', 'names', 'pieces', 'pieces-used', 'profile', 'sends', 'words']);
-  expect(await goes('file')).toEqual(['names', 'payroll/coins', 'payroll/headers', 'pieces', 'profile']);
+  expect(await goes('pairing')).toEqual([
+    'conversions',
+    'marks',
+    'names',
+    'pieces',
+    'pieces-used',
+    'profile',
+    'sends',
+    'words'
+  ]);
+  expect(await goes('file')).toEqual(['conversions', 'names', 'payroll/coins', 'payroll/headers', 'pieces', 'profile']);
   const behind = await staysBehind(tab, id);
   /* RED WHEN: a device is cleared with the only claim on a deposit on it, and its person was not told. */
   expect(behind.map(({ kind, inAFile }) => [kind, inAFile])).toEqual([

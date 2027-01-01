@@ -50,7 +50,7 @@ import en from '../locales/en.json';
 import { SessionProvider } from '../session.js';
 import { actView } from './approve-asked-views.js';
 import { PaysFromAccount } from './approve-pays-from.js';
-import { actionPaysFromThePick, isPayingAsk, PAYS_COINS, SENDS_NOTHING } from './approve-slot.js';
+import { actionPaysFromThePick, asksBeforeItSends, isPayingAsk, PAYS_COINS, SENDS_NOTHING } from './approve-slot.js';
 import { firstPickOf } from './approve-window-wallets.js';
 import { forgetPayingPick, keepPayingPick, OFFERED } from './paying-pick.js';
 
@@ -213,9 +213,32 @@ describe('an action that can send, opened in the wallet picked, goes on from the
     expect(ran.accounts).toEqual([PICKED_ACCOUNT]);
     expect(shown(`[data-action-runs="${PICKED_ACCOUNT}"]`)).not.toBeNull();
     expect(shown('[data-pays-from-refused]')).toBeNull();
-    /* RED WHEN: an action that pays only a fee waits for a second press once open, or a deposit stops asking for one. */
-    expect(ran.pressOnceOpen).toEqual([PAYS_COINS.has(name)]);
+    /* RED WHEN: an action that pays only a fee waits for a second press once open, or a deposit stops asking for one. A
+     * conversion asks with the account, the receiver and the fee before it sends. */
+    expect(ran.pressOnceOpen).toEqual([PAYS_COINS.has(name) && !asksBeforeItSends(askFor(name))]);
   });
+});
+
+it('the only actions that ask with the account right before they send are the two that convert a token', () => {
+  /* RED WHEN: a deposit starts from the account picked with no press that names it. */
+  expect(Object.keys(ACTIONS).filter((name) => asksBeforeItSends(askFor(name)))).toEqual(['wrap', 'unwrap']);
+});
+
+it.each(['wrap', 'unwrap'])('%s waits for a press in the open wallet where its record could not be read', (name) => {
+  const request = askFor(name);
+  keepPayingPick(request, { walletId: PICKED, account: PICKED_ACCOUNT });
+  render(<SessionProvider>{screenFor(request, PICKED, emptyProfile(Date.now()), 'unopenable')}</SessionProvider>);
+  /* RED WHEN: a conversion runs with no press where the wallet could not tell which sites hold the account's address. */
+  expect(ran.pressOnceOpen).toEqual([true]);
+});
+
+it('only a look at a conversion is let off the pick by what the ask names', () => {
+  const letOff = Object.keys(ACTIONS).filter((name) => {
+    const ask = askFor(name);
+    return isPayingAsk(ask) && !isPayingAsk({ ...ask, intent: { ...ask.intent, fields: { lookAgain: 'yes' } } });
+  });
+  /* RED WHEN: a look asks which account pays, or an action that pays is let off by a field that means nothing to it. */
+  expect(letOff).toEqual(['wrap', 'unwrap']);
 });
 
 describe('the words say what the account picked pays', () => {
@@ -299,7 +322,9 @@ describe('what each action is given to reach holds the two lists true', () => {
   });
 
   it('every action given the doors that move coins is named a coin payer, and no other is', () => {
-    const coins = Object.keys(ACTIONS).filter((name) => doorsIn(reachOf(name)).includes('balance'));
+    const coins = Object.keys(ACTIONS).filter((name) =>
+      doorsIn(reachOf(name)).some((door) => door === 'balance' || door === 'worker')
+    );
     /* RED WHEN: an action that can move the person's coins is described as paying only a fee, and starts at once. */
     expect(coins.sort()).toEqual([...PAYS_COINS].sort());
     expect(coins).not.toEqual([]);

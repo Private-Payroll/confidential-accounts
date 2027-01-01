@@ -123,6 +123,7 @@ const open = (data: unknown = unlock(), origin = ORIGIN): Opened => {
       /* torn down by cleanup */
     }
   };
+  vi.stubEnv('VITE_APP_ORIGIN', origin);
   render(
     <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={chain} embedder={origin} />
   );

@@ -1,13 +1,15 @@
 /** A file of this wallet's records, opened: what came from it, what was here already, and what may still be missing. */
 import type { Secret } from 'midnight-identity';
-import { BundleRefused, planIn, takeIn, type Taken, WalletKinds } from 'midnight-identity/store';
+import { BundleRefused, planIn, takeIn, type Taken, walletIdOf, WalletKinds } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useRef, useState } from 'react';
 import { Button, Card, CardContent, useText } from 'vaults-ui';
 import { LINES_OF_WHAT_CAME } from 'vaults-web-shared/kinds-in-the-wallets-store.js';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
+import { useConversionsThatCame } from '../accounts/conversions-that-came.js';
 import { namesWords, walletNameOf } from '../accounts/wallet-names.js';
+import { ConversionsMissed } from '../components/conversions-missed.js';
 import { planWords } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { ErrorNote } from '../components/ui.js';
@@ -40,7 +42,7 @@ export function SavedRecords({ secret }: { readonly secret: Secret }): ReactNode
       setWhy(whyRefused(say, cause));
     }
   };
-  if (came !== null) return <WhatCame came={came} />;
+  if (came !== null) return <WhatCame walletId={walletIdOf(secret)} came={came} />;
   return (
     <div className="flex flex-col gap-5">
       <h1 className="m-0">{say('saved.title')}</h1>
@@ -69,13 +71,24 @@ export function SavedRecords({ secret }: { readonly secret: Secret }): ReactNode
   );
 }
 
-function WhatCame({ came: { at, taken, leftOut } }: { readonly came: TakenIn }): ReactNode {
+function WhatCame({
+  walletId,
+  came: { at, taken, leftOut }
+}: {
+  readonly walletId: string;
+  readonly came: TakenIn;
+}): ReactNode {
   const say = useText();
   const { doneComingBack } = useSession();
   const here = useFocusHere<HTMLHeadingElement>();
   const one = ({ name }: { readonly name: string }): Taken | undefined => taken.find(({ kind }) => kind === name);
   const [names, details, pieces] = [WalletKinds.names, WalletKinds.profile, WalletKinds.pieces].map((kind) =>
     one(kind)
+  );
+  const conversions = taken.filter(({ kind }) => kind === WalletKinds.conversions.name);
+  const { missed } = useConversionsThatCame(
+    walletId,
+    conversions.map(({ value }) => value)
   );
   const plan = pieces === undefined ? null : planIn(pieces.value);
   const others = taken.some(({ kind }) => kind !== WalletKinds.pieces.name);
@@ -98,6 +111,7 @@ function WhatCame({ came: { at, taken, leftOut } }: { readonly came: TakenIn }):
               {details !== undefined && (
                 <RowItem title={say('saved.details')} subtitle={say(`saved.details-${details.met}`)} />
               )}
+              {conversions.length > missed && <Added title={say('saved.conversions')} rows={conversions} />}
               {[...LINES_OF_WHAT_CAME].map(([line, kinds]) => (
                 <Added
                   key={line}
@@ -109,6 +123,7 @@ function WhatCame({ came: { at, taken, leftOut } }: { readonly came: TakenIn }):
           </CardContent>
         </Card>
       )}
+      <ConversionsMissed count={missed} />
       {plan !== null && (
         <Card>
           <CardContent>

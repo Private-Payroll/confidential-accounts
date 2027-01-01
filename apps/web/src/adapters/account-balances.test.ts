@@ -3,8 +3,8 @@ import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addres
 import { type Asset, NIGHT, StaticAssetRegistry } from 'vaults-core/core/assets.js';
 import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { formatTokenAmount, visibilityOf } from 'vaults-ui/format/token-amount';
-import type * as WalletRecordsKey from 'vaults-web-shared/wallet-records-key.js';
-import { WalletDidNotShowAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
+import type * as WalletBalances from 'vaults-web-shared/wallet-balances.js';
+import { WalletDidNotShowAddressesAndBalances } from 'vaults-web-shared/wallet-balances.js';
 import type * as WalletSignIn from 'vaults-web-shared/wallet-sign-in.js';
 import { WalletClosed } from 'vaults-web-shared/wallet-sign-in.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,8 +95,8 @@ vi.mock('vaults-web-shared/wallet-sign-in.js', async (real) => ({
     }
   })
 }));
-vi.mock('vaults-web-shared/wallet-records-key.js', async (real) => ({
-  ...(await real<typeof WalletRecordsKey>()),
+vi.mock('vaults-web-shared/wallet-balances.js', async (real) => ({
+  ...(await real<typeof WalletBalances>()),
   askWalletForAddressesAndBalances: async (_view: unknown, walletOrigin: string, ask: unknown) => {
     st.asked.push({ walletOrigin, ask });
     return st.answer!();

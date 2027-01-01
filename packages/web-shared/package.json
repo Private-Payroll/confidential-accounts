@@ -8,6 +8,7 @@
   "exports": {
     "./first-download-budget": "./src/first-download-budget.ts",
     "./shared-package-not-built": "./src/shared-package-not-built.ts",
+    "./dev-server-files": "./src/dev-server-files.ts",
     "./*": "./src/*"
   },
   "scripts": {

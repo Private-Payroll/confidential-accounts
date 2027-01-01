@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'n
 import { builtinModules } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { WALLET_ALIASES } from 'vaults-wallet/bundler-aliases';
+import { ASSERT_IN_A_BROWSER, WALLET_ALIASES } from 'vaults-wallet/bundler-aliases';
 import { SERVED_TO_THE_WALLET } from 'vaults-wallet/this-builds-account-keys';
 import { defaultClientConditions, parseSync, transformWithOxc } from 'vite';
 
@@ -64,10 +64,23 @@ export interface BuildGraph {
 const CODE = ['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs'];
 const BUILTINS = new Set(builtinModules);
 
+/** `part`, which what was just read must hold. @throws when it is missing, since a walk that went on would leave an import out. */
+const mustHold = (part: string | undefined, missing: string): string => {
+  if (part === undefined) throw new Error(`${missing}, so what the browser loads cannot be told`);
+  return part;
+};
+
+/** The package a specifier begins with: its first part, or its first two under a scope. */
+const packageNameOf = (specifier: string): string => {
+  const [first, second] = specifier.split('/');
+  const name = mustHold(first, `the import "${specifier}" has no first part`);
+  return name.startsWith('@') && second !== undefined ? `${name}/${second}` : name;
+};
+
 /** True for `node:fs`, `fs`, `fs/promises` - anything Node provides and a browser does not. */
 export const isNodeBuiltin = (specifier: string): boolean => {
   if (specifier.startsWith('node:')) return true;
-  return BUILTINS.has(specifier) || BUILTINS.has(specifier.split('/')[0]);
+  return BUILTINS.has(specifier) || BUILTINS.has(packageNameOf(specifier));
 };
 
 const applyAlias = (specifier: string, alias: readonly Alias[]): string => {
@@ -99,8 +112,7 @@ const resolveFile = (p: string): string | null => {
 
 /** True when a package of this name is installed where `from` would find it, walking up the way Node resolution does. */
 const installedFrom = (specifier: string, from: string): boolean => {
-  const parts = specifier.split('/');
-  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  const name = packageNameOf(specifier);
   for (let dir = dirname(from); ; dir = dirname(dir)) {
     if (isFile(join(dir, 'node_modules', name, 'package.json'))) return true;
     if (dirname(dir) === dir) return false;
@@ -109,8 +121,7 @@ const installedFrom = (specifier: string, from: string): boolean => {
 
 /** The directory of the package `specifier` names, found the way Node resolution finds it, or null. */
 const packageDirFrom = (specifier: string, from: string): string | null => {
-  const parts = specifier.split('/');
-  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  const name = packageNameOf(specifier);
   for (let dir = dirname(from); ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', name);
     if (isFile(join(candidate, 'package.json'))) return candidate;
@@ -155,7 +166,8 @@ type Resolved =
   | { kind: 'unresolved' };
 
 const resolveSpecifier = (raw: string, from: string, build: BrowserBuild, repo: string): Resolved => {
-  const [bare, query = ''] = raw.split('?');
+  const [path, query = ''] = raw.split('?');
+  const bare = mustHold(path, `the import "${raw}" in ${from} names nothing before its "?"`);
   const worker = /(^|&)(worker|sharedworker)(&|$)/.test(query);
   if (!worker && /(^|&)(url|raw|inline)(&|$)/.test(query)) return { kind: 'asset' };
   const served = (build.virtual ?? []).find((v) => v.id === bare);
@@ -196,7 +208,8 @@ export const importsOf = async (file: string, source: string): Promise<Edge[]> =
   const lang = ext === '.tsx' ? 'tsx' : ext === '.jsx' ? 'jsx' : ext === '.ts' || ext === '.mts' ? 'ts' : 'js';
   const { code } = await transformWithOxc(source, file, { lang, jsx: { runtime: 'automatic' } });
   const parsed = parseSync(file.replace(/\.(m?ts|tsx|jsx)$/, '.js'), code);
-  if (parsed.errors.length > 0) throw new Error(`${file} did not parse after transform: ${parsed.errors[0].message}`);
+  const [wrong] = parsed.errors;
+  if (wrong !== undefined) throw new Error(`${file} did not parse after transform: ${wrong.message}`);
   const edges: Edge[] = [];
   for (const i of parsed.module.staticImports)
     edges.push({ specifier: i.moduleRequest.value, dynamic: false, worker: false });
@@ -210,15 +223,19 @@ export const importsOf = async (file: string, source: string): Promise<Edge[]> =
     const text = code.slice(d.moduleRequest.start, d.moduleRequest.end).trim();
     const literal = /^(['"`])([^'"`$]+)\1$/.exec(text);
     // A computed specifier cannot be followed; it is reported as itself so it is never silently skipped.
-    edges.push({ specifier: literal ? literal[2] : text, dynamic: true, worker: false });
+    const specifier = literal === null ? text : mustHold(literal[2], `a dynamic import in ${file} names no file`);
+    edges.push({ specifier, dynamic: true, worker: false });
   }
-  for (const m of code.matchAll(WORKER)) edges.push({ specifier: m[2], dynamic: false, worker: true });
+  for (const m of code.matchAll(WORKER))
+    edges.push({ specifier: mustHold(m[2], `a worker in ${file} names no file`), dynamic: false, worker: true });
   return edges;
 };
 
 /** The page scripts a page loads. */
 export const scriptsOf = (html: string): string[] =>
-  [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/g)].map((m) => m[1]);
+  [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/g)].map((m) =>
+    mustHold(m[1], 'a page has a script that names no file')
+  );
 
 /** What a build's plugin serves for one of its declared modules, by the same two calls the bundler makes. */
 const servedSource = (v: VirtualModule, repo: string): string | null => {
@@ -309,6 +326,13 @@ export const pagesIn = (root: string, repo: string): string[] =>
 /** Every build in this repository that serves a browser. */
 export const BROWSER_BUILDS: BrowserBuild[] = [
   { name: 'web', config: 'apps/web/vite.config.ts', root: 'apps/web', pages: ['apps/web/index.html'], alias: [] },
+  {
+    name: 'converter',
+    config: 'apps/converter/vite.config.ts',
+    root: 'apps/converter',
+    pages: ['apps/converter/index.html'],
+    alias: [ASSERT_IN_A_BROWSER]
+  },
   {
     name: 'wallet',
     config: 'apps/wallet/vite.config.ts',

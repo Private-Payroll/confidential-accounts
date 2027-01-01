@@ -18,6 +18,7 @@ export const PROJECTS: Record<string, string> = {
   'web-screens-reads-past-256': 'each web screen reads once past 256 records',
   'web-screens-reads-seats': 'each web screen reads once at the start, with more seats and batches',
   'web-screens': 'the other web screens and components',
+  'converter-page': "the token converter's page",
   packages: 'the shared libraries',
   'contracts-logic': "the contracts' rules, checked without real proofs"
 };

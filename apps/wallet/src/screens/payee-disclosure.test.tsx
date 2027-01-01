@@ -14,7 +14,7 @@ import { check } from 'midnight-identity/profile/definition';
 import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
 import { addressFingerprint } from 'midnight-identity/profile/fingerprint';
 import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DERIVED_ATTRIBUTES, producerFor } from '../accounts/derived.js';
 import { ownedAddressFor } from '../accounts/owned-address.js';
@@ -80,6 +80,7 @@ const open = (origin = A, data: unknown = wire()): Opened => {
       /* torn down by cleanup */
     }
   };
+  vi.stubEnv('VITE_APP_ORIGIN', origin);
   render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={origin} />);
   for (const h of handlers) {
     const event = new MessageEvent('message', { origin, data });

@@ -7,7 +7,9 @@ import type { Words } from './definition.js';
 
 /** What one action's questions are handed by the run that owns them. */
 export interface ActionConfirmsDoors {
-  readonly run: Pick<RunOf, 'confirm' | 'stop'> & { readonly definition: Pick<RunOf['definition'], 'sendsOnce'> };
+  readonly run: Pick<RunOf, 'confirm' | 'stop'> & {
+    readonly definition: Pick<RunOf['definition'], 'feeAsks' | 'sendsOnce'>;
+  };
   /** Aborted when the action ends or is stopped: an open question then answers no. */
   readonly cut: AbortSignal;
   readonly now: () => number;
@@ -83,7 +85,7 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     feeAnswer = { yes: false, fee };
     /* What a yes covers is said with the question, where the action may send again. */
     const covers = fee === undefined || doors.run.definition.sendsOnce === true ? [] : [COVERS_THE_REST];
-    const yes = await askedInTheWindow([...lines, ...covers], 'fee');
+    const yes = await askedInTheWindow([...lines, ...covers], doors.run.definition.feeAsks ?? 'fee');
     feeAnswer = { yes, fee };
     doors.log(`${doors.where()}: the fee ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;

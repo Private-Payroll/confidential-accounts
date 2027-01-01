@@ -1,10 +1,26 @@
-/** What the wallet's own page says of where it is, read from the page, so only a screen may load it. */
-import { relyingPartyIdFor } from 'midnight-identity/profile/origin';
+/** What the wallet's own page says of where it is and which app opened it, read from the page, so only a screen may load it. */
+import { appsAnsweredAt } from 'midnight-identity/profile/apps';
 
-import { EMBEDDER } from './config.js';
+/* An address of payroll's that this wallet could not trust stops the page here; another app's only leaves that app out. */
+const { passkeyName, apps } = appsAnsweredAt(window.location.hostname, (why) => console.warn(why));
 
-/** The name passkeys are made for: the site the wallet and its embedder share, because a passkey made for one host is
- * refused on the other; a standalone wallet's own host. */
-export const RP_ID = relyingPartyIdFor(window.location.hostname, EMBEDDER);
+/** The address of the page around this one or, where the browser names none, of the page that led here. */
+function openedFrom(): string | null {
+  /* Absent in some browsers, empty in a window of its own, and the text `null` where the page around asked not to be named. */
+  const around = (window.location.ancestorOrigins as DOMStringList | undefined)?.[0];
+  if (around !== undefined && URL.canParse(around)) return around;
+  return URL.canParse(document.referrer) ? new URL(document.referrer).origin : null;
+}
+
+/** The one page this window answers for its whole life, or null for a wallet that stands alone: the listed app that opened it, else
+ * payroll's. It only chooses whom to listen to: a message still has to come from this address, so a wrong guess hears nobody. */
+export const EMBEDDER: string | null = (() => {
+  const from = openedFrom();
+  return (apps.find(({ origin }) => origin === from) ?? apps[0])?.origin ?? null;
+})();
+
+/** The name passkeys are made for: the site the wallet shares with payroll's page, whichever app opened this window, because a
+ * passkey made for one host is refused on the other; a standalone wallet's own host. */
+export const RP_ID = passkeyName;
 
 export const ORIGIN = window.location.origin;

@@ -1,9 +1,9 @@
 /** The web application's build: Tailwind and the first-download budget for the page, WebAssembly alone for the workers. */
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
+import { packageFolder, REFUSED, REFUSED_NAMES } from 'vaults-web-shared/dev-server-files';
 import { firstDownloadBudget } from 'vaults-web-shared/first-download-budget';
 import { sharedPackageNotBuilt } from 'vaults-web-shared/shared-package-not-built';
 import { defaultClientConditions, defineConfig } from 'vite';
@@ -38,18 +38,6 @@ export const WORKERS: Readonly<Record<string, string>> = {
  */
 export const WASM_PACKAGES = ['@midnightntwrk/ledger-v9', '@midnightntwrk/onchain-runtime-v4'] as const;
 
-/** Where a package really is, any link followed: the nearest modules folder that holds it, at or above the folder asked from. */
-function packageFolder(name: string, from = ROOT): string {
-  for (let dir = from; ; dir = dirname(dir)) {
-    const candidate = join(dir, 'node_modules', name);
-    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
-    if (dirname(dir) === dir)
-      throw new Error(
-        `${name} is not installed, so the development server cannot be allowed to serve its files. Install the packages.`
-      );
-  }
-}
-
 /*
  * Folders the development server may serve by path: each worker's entry folder, the WebAssembly packages,
  * and the font package, which the interface kit declares.
@@ -57,30 +45,11 @@ function packageFolder(name: string, from = ROOT): string {
 export const SERVED_FROM = [
   ROOT.replace(/\/$/, ''),
   ...new Set(Object.keys(WORKERS).map((entry) => dirname(fileURLToPath(new URL(entry, import.meta.url))))),
-  packageFolder('@fontsource-variable/inter', packageFolder('vaults-ui')),
-  ...WASM_PACKAGES.map((name) => packageFolder(name))
+  packageFolder('@fontsource-variable/inter', packageFolder('vaults-ui', ROOT)),
+  ...WASM_PACKAGES.map((name) => packageFolder(name, ROOT))
 ];
 
-/*
- * Names the development server refuses as files and as folders, beyond its own list: secrets and
- * what is private to a machine (seeds, key backups, wallet state, logs, the local chain database).
- */
-export const REFUSED_NAMES = [
-  '.env',
-  '.env.*',
-  '*.seed',
-  '.keys-backup',
-  '.midnight',
-  'logs',
-  'SAFE',
-  '.data',
-  '.wallet-state',
-  '.pre-reset-*',
-  'midnight-level-db',
-  'db',
-  '.git'
-];
-export const REFUSED = ['**/*.{crt,pem}', ...REFUSED_NAMES.flatMap((name) => [`**/${name}`, `**/${name}/**`])];
+export { REFUSED_NAMES };
 
 export default defineConfig({
   root: ROOT,

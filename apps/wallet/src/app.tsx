@@ -21,7 +21,6 @@ import { JustMadeHere } from './screens/just-made-here.js';
 import { Locking } from './screens/locking.js';
 import { NotBuilt } from './screens/notbuilt.js';
 import { NotFound } from './screens/notfound.js';
-import { ProfileScreen } from './screens/profile.js';
 import { Recover } from './screens/recover.js';
 import { Secure } from './screens/secure.js';
 import { Send } from './screens/send.js';
@@ -45,6 +44,9 @@ const OfferDevice = onDemand(() => import('./screens/add-device.js').then((page)
 const ReceiveDevice = onDemand(() => import('./screens/receive-device.js').then((page) => page.ReceiveDevice));
 const Settings = onDemand(() => import('./screens/settings.js').then((page) => page.Settings));
 const SavedRecords = onDemand(() => import('./screens/saved-records.js').then((page) => page.SavedRecords));
+
+/** A person's own details, which nothing else in the wallet draws. */
+const ProfileScreen = onDemand(() => import('./screens/profile.js').then((page) => page.ProfileScreen));
 
 /** The phases an approval passes through: being read, nothing to make yet, locked, open, and why it cannot go on. */
 const FRAMED_PHASES: ReadonlySet<string> = new Set([

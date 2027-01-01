@@ -1,6 +1,7 @@
 /** What a kind of record says of itself, and the kinds the wallet itself keeps. */
 import { isWholeProfile, profilesTogether } from '../profile/together.js';
 import { isFields, isNamed } from '../value-checks.js';
+import { conversionThatGoes, conversionToKeep, isConversion } from './conversion-row.js';
 import { piecesTogether, planIn } from './plan-of-pieces.js';
 
 /** The two ways records leave with a wallet: beside its root to another device, or in a file that only this wallet opens. */
@@ -166,6 +167,20 @@ export const WalletKinds = {
     atForget: 'until-its-day',
     isReadable: isSend,
     leaves: { by: 'pairing', what: sendThatGoes }
+  },
+  /**
+   * One conversion for each direction and token: one that may still land, or the last that ended. One that is lost could be
+   * made again, so a forget leaves it, and one that may still land goes wherever the wallet goes.
+   */
+  conversions: {
+    name: 'conversions',
+    version: 1,
+    kept: 'sealed',
+    drawn: true,
+    atForget: 'stays',
+    isReadable: isConversion,
+    meet: conversionToKeep,
+    leaves: { by: 'both', what: conversionThatGoes }
   },
   /** The newest copy of a person's saved keys this wallet has seen. No file brings one: a mark put too high shuts its person out. */
   marks: {

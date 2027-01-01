@@ -1,8 +1,8 @@
-/** Builds the wallet and the payroll page for whoever only uses them, and says what it is doing all the while. */
+/** Builds the wallet, the payroll page and, where it is served, the converter's page for whoever only uses them, and says what it is doing all the while. */
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
-import { applicationCommand, walletCommand } from './serve-rules.js';
+import { applicationCommand, CONVERTER_SETTING, converterCommand, walletCommand } from './serve-rules.js';
 import { postureOfTheDevScript } from './serve-with-wallets-rules.js';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -35,6 +35,7 @@ async function main(): Promise<void> {
   };
   await built('the wallet', walletCommand(['build']), env);
   await built('the payroll page', applicationCommand('web', ['build']), env);
+  if (env[CONVERTER_SETTING]) await built("the converter's page", converterCommand(['build']), env);
 }
 
 main().catch((e: unknown) => {

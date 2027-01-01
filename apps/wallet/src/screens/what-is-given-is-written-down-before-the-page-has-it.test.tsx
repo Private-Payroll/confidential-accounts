@@ -24,6 +24,7 @@ Reflect.set(globalThis, 'Buffer', PolyfillBuffer);
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
+vi.stubEnv('VITE_APP_ORIGIN', ORIGIN);
 const SECRET = newSecret();
 const identity = identityFromSecret(SECRET);
 const COMPANY = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');

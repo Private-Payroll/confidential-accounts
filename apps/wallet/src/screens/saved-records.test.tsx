@@ -50,6 +50,15 @@ const PROFILE = {
   updatedAt: 1
 };
 
+const aConversion = (txId: string, ended: string | null = null) => ({
+  payment: txId,
+  account: 0,
+  request: { networkId: 'n', converter: 'c', kind: 'wrap', token: 't', amount: '6', to: 'us', nonce: txId },
+  txIds: [txId],
+  landsBy: 5,
+  ended
+});
+
 /** An open wallet with names, details, places of pieces and one signed record. */
 async function aFullWallet(secret: Secret): Promise<string> {
   const id = await aWalletHere({ secret, name: 'Company' });
@@ -60,6 +69,14 @@ async function aFullWallet(secret: Secret): Promise<string> {
   const checked = { 'My own cloud drive': 'never', 'The safe at home': null } as const;
   await placePieces(secret, await splitSecret(secret, places, 2), checked);
   await rowPut(id, WalletKinds.profile, PROFILE);
+  const conversion = {
+    kind: WalletKinds.conversions,
+    sub: ['n', 'wrap', 't'],
+    value: aConversion('aa')
+  };
+  await walletStore()
+    .of(id)
+    .change([conversion], () => ({ put: [conversion], answer: undefined }));
   const signed = {
     kind: PayrollKinds.headers,
     sub: ['c', 's'],
@@ -99,7 +116,7 @@ it('are offered as a dated file, and Settings says the day and never that they a
   render(<IfYouLoseIt secret={secret} />);
   /* RED WHEN: a signer decides not to save and was never told what else the file has. */
   expect(page()).toContain(
-    'The file also holds what you signed for your companies and the deposits known for their vaults.'
+    'The file also holds what you signed for your companies and the deposits known for their vaults, and any conversion that has not ended.'
   );
   expect(page()).toContain('The words do not bring these back. The file does not bring your wallet back');
   expect(page()).not.toContain('Last file made on');
@@ -153,6 +170,8 @@ it('come back into an empty browser after the words, and the page says what came
   expect(page()).toContain(`Where your recovery pieces were on ${day(Date.now())}`);
   expect(page()).toContain('My own cloud drive, The safe at home. Any 2 of 2 bring the wallet back');
   expect(page()).toContain('Records you signed for your companies1 added');
+  /* RED WHEN: a conversion on its way is not known of in the browser that the file brought back, and is made again there. */
+  expect(page()).toContain('Conversions that had not ended1 added');
   expect(page()).toContain('What changed after that day is not in the file.');
   fireEvent.click(screen.getByRole('link', { name: 'Go to your wallet' }));
   await waitFor(() => expect(now().cameBack).toBeNull());
@@ -189,7 +208,23 @@ it('that were taken beside what was written since, or that are not the same here
   expect(page()).toContain('Your detailsAdded where you had none here');
   /* RED WHEN: a record that is damaged here is said to be the good one of the file. */
   expect(page()).toContain('1 is not the same here as in the file, and the one here was kept');
-  expect(page()).not.toContain('All of them were here already');
+  expect(page()).not.toContain('Records you signed for your companiesAll of them were here already');
+});
+
+it('say so where a conversion of the file is not kept, since another is on its way here', async () => {
+  const secret = newSecret();
+  const id = await aFullWallet(secret);
+  const { bytes } = await recordsFileOf(walletStore(), secret);
+  const row = { kind: WalletKinds.conversions, sub: ['n', 'wrap', 't'], value: aConversion('bb') };
+  await walletStore()
+    .of(id)
+    .change([row], () => ({ put: [row], answer: undefined }));
+  render(<SavedRecords secret={secret} />);
+  choose(fileOf(bytes));
+  await screen.findByRole('heading', { name: 'Your records are here.' });
+  /* RED WHEN: a conversion that may still land is known to nobody, and the page says that it was here already. */
+  expect(page()).toContain('1 more conversion may be on its way.');
+  expect(page()).not.toContain('Conversions that had not ended');
 });
 
 it('that a file does not hold are not said to be here', async () => {

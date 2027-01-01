@@ -43,6 +43,16 @@
       "types": "./lib/profile/address-claim-signed.d.ts",
       "default": "./lib/profile/address-claim-signed.js"
     },
+    "./profile/act-intents-converter": {
+      "midnight-accounts-source": "./src/profile/act-intents-converter.ts",
+      "types": "./lib/profile/act-intents-converter.d.ts",
+      "default": "./lib/profile/act-intents-converter.js"
+    },
+    "./profile/apps": {
+      "midnight-accounts-source": "./src/profile/apps.ts",
+      "types": "./lib/profile/apps.d.ts",
+      "default": "./lib/profile/apps.js"
+    },
     "./profile/channel": {
       "midnight-accounts-source": "./src/profile/channel.ts",
       "types": "./lib/profile/channel.d.ts",

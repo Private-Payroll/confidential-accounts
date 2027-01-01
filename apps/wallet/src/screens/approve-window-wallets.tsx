@@ -8,20 +8,21 @@ import { Button, Section, useText } from 'vaults-ui';
 import { useDrawn } from '../accounts/drawn.js';
 import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
 import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
+import type { Words } from '../actions/definition.js';
 import { StatusAlert } from '../components/status.js';
 import { pickedHere, rememberPick, signedInWalletHere } from '../lib/signed-in-here.js';
 import { useSession } from '../session.js';
-import { AccountChoice, AccountChoices, paidWords } from './approve-pays-from.js';
-import { isPayingAsk, paysCoins } from './approve-slot.js';
+import { AccountChoice, AccountChoices, paidWords, pickTitle } from './approve-pays-from.js';
+import { picksItsAccount, startsOnTheMain } from './approve-slot.js';
 import type { PayingPick, PickedAccount } from './paying-pick.js';
 import { OFFERED } from './paying-pick.js';
 
-/** The account that pays until the person picks another: the main one for coins, and for a network fee alone the
- * one offered to the site. */
-export const firstPickOf = (request: Ask): PickedAccount => (paysCoins(request) ? MAIN_ACCOUNT : OFFERED);
+/** The account an ask is answered from until the person picks another: the one offered to the site for a network fee
+ * alone, and the main one for anything else. */
+export const firstPickOf = (request: Ask): PickedAccount => (startsOnTheMain(request) ? MAIN_ACCOUNT : OFFERED);
 
 /** Which wallet the window's Approve opens, and the list to pick from when none is kept for the page. Where the ask
- * pays, the wallet and its account are picked together. */
+ * has its account picked, the two are picked together. */
 export function useWalletThatOpens(request: Ask, choosesAnother: boolean) {
   const t = useText();
   const { wallets, walletId, passkeyRefused } = useSession();
@@ -68,15 +69,18 @@ export function useWalletThatOpens(request: Ask, choosesAnother: boolean) {
 }
 export type WalletThatOpens = ReturnType<typeof useWalletThatOpens>;
 
-/** The wallet that opens, named, or the list to pick it from; for an ask that pays, the accounts to pick from. */
+/** The wallet that opens, named, or the list to pick it from; for an ask that has its account picked, the accounts. */
 export function WhichWalletOpens({
   request,
   which,
+  paysFrom,
   busy,
   looking
 }: {
   readonly request: Ask;
   readonly which: WalletThatOpens;
+  /** What the action itself says over the accounts, or null for the common words. */
+  readonly paysFrom: Words | null;
   readonly busy: string | null;
   /** Whether it is still being looked at that this page is the wallet being served: no wallet is made before that. */
   readonly looking: boolean;
@@ -85,7 +89,8 @@ export function WhichWalletOpens({
   const { wallets } = useSession();
   const origin = request.requester.origin;
   const { remembered, fixed, offerList, picked, setPicked, nameOf } = which;
-  if (isPayingAsk(request)) return <PayingAccounts request={request} which={which} busy={busy} />;
+  if (picksItsAccount(request))
+    return <PayingAccounts request={request} which={which} paysFrom={paysFrom} busy={busy} />;
   return (
     <>
       {fixed !== null && (
@@ -159,27 +164,30 @@ function RememberedWalletGone({ origin }: { readonly origin: string }): ReactNod
   );
 }
 
-/** The accounts that may pay, each under its wallet, of the wallets this window may open. No balance is shown: that
+/** The accounts to pick from, each under its wallet, of the wallets this window may open. No balance is shown: that
  * needs the wallet open. */
 function PayingAccounts({
   request,
   which,
+  paysFrom,
   busy
 }: {
   readonly request: Ask;
   readonly which: WalletThatOpens;
+  readonly paysFrom: Words | null;
   readonly busy: string | null;
 }): ReactNode {
   const t = useText();
   const origin = request.requester.origin;
   const { remembered, opens, account, payingWallets, pickToPay, nameOf } = which;
+  const { key, values } = paysFrom ?? { key: paidWords(request, 'ask.pays.choose-why') };
   return (
     <Section
       list={false}
       box={false}
-      aria-label={t('ask.pays.choose')}
-      title={t('ask.pays.choose')}
-      description={t(paidWords(request, 'ask.pays.choose-why'))}
+      aria-label={t(pickTitle(request))}
+      title={t(pickTitle(request))}
+      description={t(key, values)}
     >
       {remembered.of === 'gone' && <RememberedWalletGone origin={origin} />}
       {account === OFFERED && (
@@ -196,7 +204,7 @@ function PayingAccounts({
                 {nameOf(id)}
               </p>
               <ul className="plain ps-4">
-                {!paysCoins(request) && (
+                {!startsOnTheMain(request) && (
                   <AccountChoice
                     group="paying-account"
                     value={`${id}:${OFFERED}`}

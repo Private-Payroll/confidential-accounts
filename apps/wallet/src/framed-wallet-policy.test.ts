@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { messageFrom } from './testing/a-message.js';
 
-/* Two things stand behind a wallet inside a page, read here together so that neither can go alone: its servers name the one
- * page that may frame it, and the wallet answers that page alone, which still holds where the header did not arrive. */
+/* Two things stand behind a wallet inside a page, read here together so that neither can go alone: its servers name the
+ * pages that may frame it, and the wallet answers its own page alone, which still holds where the header did not arrive. */
 
 const EMBEDDER = 'http://localhost:5173';
+const CONVERTER = 'http://localhost:5190';
 const STRANGER = 'https://evil.example';
 
 /** The headers both of the wallet's servers send, from the configuration they load. */
@@ -38,8 +39,24 @@ describe('a framed wallet is framed by its embedder, and hears nobody else', () 
     }
   });
 
+  it(
+    'has its servers name both apps when the build lists the converter, and nobody else',
+    { timeout: 60_000 },
+    async () => {
+      vi.stubEnv('VITE_ALLOW_LOCALHOST_ORIGIN', '1');
+      vi.stubEnv('VITE_APP_ORIGIN', EMBEDDER);
+      vi.stubEnv('VITE_CONVERTER_ORIGIN', CONVERTER);
+      for (const headers of await headersSent()) {
+        /* RED WHEN: a browser refuses to show the wallet inside the converter's page, or shows it inside another. */
+        expect(headers['Content-Security-Policy']).toBe(`frame-ancestors ${EMBEDDER} ${CONVERTER}`);
+        expect(headers['X-Frame-Options']).toBeUndefined();
+      }
+    }
+  );
+
   it('answers its embedder and no parent at any other origin', () => {
     vi.stubEnv('VITE_ALLOW_LOCALHOST_ORIGIN', '1');
+    vi.stubEnv('VITE_APP_ORIGIN', EMBEDDER);
     const parent = { postMessage: vi.fn() };
     const handlers: ((e: MessageEvent) => void)[] = [];
     const view = standIn<ChannelWindow>({

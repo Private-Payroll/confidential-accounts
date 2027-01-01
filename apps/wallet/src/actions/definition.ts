@@ -1,8 +1,9 @@
 /** What one action is for the wallet that runs it. */
 import type { Identity, Secret } from 'midnight-identity/keys/derivation';
-import type { StepAt } from 'midnight-identity/profile/channel';
+import type { ActEnded, StepAt } from 'midnight-identity/profile/channel';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { MoreMessages } from 'vaults-ui';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import type {
   CreationRecordSource,
@@ -13,6 +14,7 @@ import type {
 
 import type { HeldKeyring } from '../keyring/held-keyring.js';
 import type { SeatsLookedFor } from '../keyring/seat-never-taken.js';
+import type * as InItsOwnWordsModule from './in-its-own-words.js';
 import type { CompanyReadAgain, StepViews, StraightDoor, ViewFor } from './step-views.js';
 
 /* What one action is for the wallet that runs it: what the window shows before the passkey, what is checked after it, and its steps.
@@ -205,6 +207,33 @@ export interface ActionStep {
   run(context: StepContext): Promise<StepEnd | void>;
 }
 
+/** A title and the lines under it. */
+export interface Said {
+  readonly title: Words;
+  readonly lines: readonly Words[];
+}
+
+/** What an action says of one ask for itself, where its windows' common words, which speak of a company, are not true of it. */
+export interface OwnWords {
+  /** Its sentences by language, which come with it and not with the first download. */
+  readonly more: MoreMessages;
+  /** What draws them. */
+  readonly parts: Pick<typeof InItsOwnWordsModule, 'OwnHeadline' | 'OwnWordsShown'>;
+  readonly title: Words;
+  /** Why the ask is refused before anybody is asked to approve it, or null. */
+  readonly refused: Said | null;
+  /** What is checked after the passkey, as the window lists it before. */
+  readonly checks: readonly Words[];
+  /** What stands beside Approve, before the passkey. */
+  readonly approving: Words;
+  /** What stands over the accounts to pick from before the passkey, where the common words do not say all that the pick decides. */
+  readonly paysFrom?: Words;
+  /** What stands over the steps while they run. */
+  readonly running: Words;
+  /** What its end says, from what was told to the page and the words the action stopped with. */
+  ended(ended: ActEnded, says: Words | null): Said;
+}
+
 export interface ActionDefinition {
   /** The window's headline, given `{origin}`. */
   readonly headline: string;
@@ -220,4 +249,12 @@ export interface ActionDefinition {
   steps(intent: ActIntent): readonly ActionStep[];
   /** It never sends a second transaction, so its fee question says nothing of later fees. */
   readonly sendsOnce?: true;
+  /** It asks the person, with the account, the receiver and the fee, right before it sends. */
+  readonly asksBeforeItSends?: true;
+  /** Whether this one ask pays nothing at all, not even a fee, though the action can pay. */
+  paysNothingFor?(intent: ActIntent): boolean;
+  /** What its fee question asks: whether to send what it shows, fee and all, in place of whether to pay a fee alone. */
+  readonly feeAsks?: 'send';
+  /** Its own words for an ask, loaded once it is asked for. Until they are read `headline` stands, and nothing can be approved. */
+  own?(intent: ActIntent): Promise<OwnWords>;
 }

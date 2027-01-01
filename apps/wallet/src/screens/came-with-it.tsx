@@ -5,10 +5,12 @@ import { useState } from 'react';
 import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import { Card, CardContent, useText } from 'vaults-ui';
 
+import { useConversionsThatCame } from '../accounts/conversions-that-came.js';
 import { isFields, madeAt } from '../accounts/record-checks.js';
 import { namesWords } from '../accounts/wallet-names.js';
 import type { KeptSends, PendingSend } from '../chain/send-record.js';
 import { sendsIn } from '../chain/send-record.js';
+import { ConversionsMissed } from '../components/conversions-missed.js';
 import { planWords } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { StatusAlert } from '../components/status.js';
@@ -67,20 +69,34 @@ function OnItsWay({ send }: { readonly send: PendingSend }): ReactNode {
 }
 
 export function CameWithTheWallet({
+  walletId,
   came,
   wasHere
 }: {
+  readonly walletId: string;
   readonly came: CameWithIt;
   /** Whether this browser held the wallet already: what was here stayed. */
   readonly wasHere: boolean;
 }): ReactNode {
-  return came === null ? <NothingCame /> : <Came came={came} wasHere={wasHere} />;
+  return came === null ? <NothingCame /> : <Came walletId={walletId} came={came} wasHere={wasHere} />;
 }
 
-function Came({ came, wasHere }: { readonly came: Unpacked; readonly wasHere: boolean }): ReactNode {
+function Came({
+  walletId,
+  came,
+  wasHere
+}: {
+  readonly walletId: string;
+  readonly came: Unpacked;
+  readonly wasHere: boolean;
+}): ReactNode {
   const say = useText();
   const things = whatCame(say, came.rows);
   const { records: sends, unread } = sendsThatCame(came.rows);
+  const conversions = useConversionsThatCame(
+    walletId,
+    came.rows.flatMap(({ kind, value }) => (kind === WalletKinds.conversions ? [value] : []))
+  );
   const leftOut = came.leftOut + unread.length;
   return (
     <>
@@ -108,6 +124,12 @@ function Came({ came, wasHere }: { readonly came: Unpacked; readonly wasHere: bo
           ))}
         </StatusAlert>
       )}
+      {conversions.kept > 0 && (
+        <StatusAlert role={null} title={say('came-with.conversions', { count: conversions.kept })}>
+          {say('came-with.conversions-what')}
+        </StatusAlert>
+      )}
+      <ConversionsMissed count={conversions.missed} />
       {leftOut > 0 && (
         <StatusAlert tone="warning" role={null} title={say('came-with.left-out', { count: leftOut })}>
           {say('came-with.maybe-sent')}

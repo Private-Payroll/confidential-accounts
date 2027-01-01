@@ -67,7 +67,7 @@ export function WhatItDoes({
     case 'join-code':
       return <JoinCodeAskShown request={request} />;
     case 'addresses-and-balances':
-      return lede(t('ask.addresses.lede', { origin }));
+      return lede(t(request.withoutAddress === true ? 'ask.balances.lede' : 'ask.addresses.lede', { origin }));
     case 'act':
       if (action === null) {
         return (
@@ -255,5 +255,7 @@ export function headlineFor(
       ? t('ask.committee.request-headline', { origin })
       : request.kind === 'act'
         ? t(action?.headline ?? 'ask.act.headline', { origin })
-        : t(`ask.${request.kind === 'addresses-and-balances' ? 'addresses' : request.kind}.headline`, { origin });
+        : request.kind !== 'addresses-and-balances'
+          ? t(`ask.${request.kind}.headline`, { origin })
+          : t(request.withoutAddress === true ? 'ask.balances.headline' : 'ask.addresses.headline', { origin });
 }

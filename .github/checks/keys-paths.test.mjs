@@ -44,6 +44,7 @@ test('the list is every file a key test loads, this workflow and this list', () 
       'packages/**',
       'apps/wallet/**',
       'apps/web/**',
+      'apps/converter/**',
       'scripts/compile-contract.sh',
       'scripts/compile-contracts.sh',
       'scripts/compile-vault.sh',

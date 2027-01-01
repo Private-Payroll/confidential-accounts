@@ -38,6 +38,7 @@ export function refusalOf(e: unknown): ActRefusal {
       case 'expired':
         return e.refusal.while === 'open' ? ACT_REFUSAL.ranOut : ACT_REFUSAL.expired;
       case 'unreadable':
+      case 'not-allowed':
         return ACT_REFUSAL.unreadable;
       case 'no-wallet-tab':
         return ACT_REFUSAL.noWindow;

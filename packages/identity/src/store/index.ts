@@ -15,7 +15,8 @@ export {
   type Unpacked
 } from './bundle.js';
 export { type CacheOfOne, openWalletCache } from './cache.js';
-export { StorageError, type StorageFailure, withinLimit } from './database.js';
+export { isConversion, triesOf } from './conversion-row.js';
+export { keysUnder, openDatabase, runTransaction, StorageError, type StorageFailure, withinLimit } from './database.js';
 export { type Kind, type Ride, WalletKinds } from './kinds.js';
 export type { Landing } from './landing.js';
 export {

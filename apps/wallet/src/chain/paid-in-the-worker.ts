@@ -11,7 +11,7 @@ import { couldNotOpen } from './paid-from-own-dust.js';
 import type { RunningWallet } from './running-wallet.js';
 import { liveChain } from './the-live-chain.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
-import type { WalletAsks } from './wallet-asks.js';
+import type { AskName, WalletAsks } from './wallet-asks.js';
 import type { Answering, AskTheScreen } from './wallet-worker.js';
 
 const doorOf = (ask: AskTheScreen, saveNow: () => Promise<unknown>): TheDoorOut => ({
@@ -25,8 +25,8 @@ const doorOf = (ask: AskTheScreen, saveNow: () => Promise<unknown>): TheDoorOut 
 });
 
 /** Has `pay` pay from the wallet that runs for an account, which is let go once it has ended. */
-async function paidFrom<T>(
-  { wallet, askTheScreen }: Pick<Answering<'deposit'>, 'wallet' | 'askTheScreen'>,
+export async function paidFrom<T>(
+  { wallet, askTheScreen }: Pick<Answering<AskName>, 'wallet' | 'askTheScreen'>,
   account: number,
   pay: (running: RunningWallet, door: TheDoorOut) => Promise<T>
 ): Promise<T> {

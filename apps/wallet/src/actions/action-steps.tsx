@@ -100,8 +100,8 @@ export function ActionSteps({ steps }: { readonly steps: readonly StepShown[] })
   );
 }
 
-/** Words the window folds away under a line of their own. */
-export function FoldedWords({ title, children }: { readonly title: string; readonly children: string }): ReactNode {
+/** What the window folds away under a line of its own. */
+export function FoldedWords({ title, children }: { readonly title: string; readonly children: ReactNode }): ReactNode {
   return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger>

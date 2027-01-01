@@ -12,15 +12,21 @@ import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
 import { bringsMoney } from '../components/before-money.js';
 import { StatusAlert } from '../components/status.js';
 import { useSession } from '../session.js';
-import { paysCoins } from './approve-slot.js';
+import { paysCoins, showsBalancesAlone, startsOnTheMain } from './approve-slot.js';
 import { JustMadeHere } from './just-made-here.js';
 import type { PaysFrom } from './paying-pick.js';
 import { keepPayingPick, OFFERED, paysFrom } from './paying-pick.js';
 
+/** What stands over the accounts to pick from. */
+export const pickTitle = (request: Ask): string =>
+  showsBalancesAlone(request) ? 'ask.balances.choose' : 'ask.pays.choose';
+
 /** The words for what an ask takes from its account: `key` for coins, its `-fee` form where only a network fee may
  * be paid. */
-export const paidWords = (request: Ask, key: 'ask.pays.choose-why' | 'ask.pays.choose-open'): string =>
-  paysCoins(request) ? key : `${key}-fee`;
+export const paidWords = (request: Ask, key: 'ask.pays.choose-why' | 'ask.pays.choose-open'): string => {
+  if (showsBalancesAlone(request)) return 'ask.balances.which';
+  return paysCoins(request) ? key : `${key}-fee`;
+};
 
 /** How the account came to be picked: before the passkey, here in an open wallet, or left as offered, for a fee
  * alone. */
@@ -110,8 +116,8 @@ export function PaysFromRefused({
   );
 }
 
-/** An ask that pays runs only from an account picked for it, before the passkey or here, and only once this wallet's
- * record is read. */
+/** An ask that has its account picked is answered only from that one, picked before the passkey or here, and only once this
+ * wallet's record is read. */
 export function PaysWhenPicked(props: PaysWhenPickedProps): ReactNode {
   /* Each ask, in each wallet, is judged afresh: a pick kept for one ask never carries into the next. */
   return <PaysWhenPickedFor key={`${props.request.nonce}:${props.thisWallet}`} {...props} />;
@@ -147,7 +153,7 @@ function PaysWhenPickedFor({
         {t('ask.pays.reading-record')}
       </p>
     );
-  if (offered === null && (pays.of === 'picked' || !paysCoins(request)))
+  if (offered === null && (pays.of === 'picked' || !startsOnTheMain(request)))
     return (
       <p className="m-0 text-sm text-muted-foreground" data-reading-offered>
         {t('ask.pays.reading-offered')}
@@ -163,8 +169,8 @@ function PaysWhenPickedFor({
     setPickedHere(true);
     setPays(paysFrom(request, thisWallet));
   };
-  /* An ask that pays only a fee starts on the account offered to the site; one that pays coins on the main account. */
-  const first = paysCoins(request) || offered === null ? MAIN_ACCOUNT : offered;
+  /* An ask that pays only a fee starts on the account offered to the site, and any other on the main account. */
+  const first = startsOnTheMain(request) || offered === null ? MAIN_ACCOUNT : offered;
   return <PickInOpenWallet request={request} secret={secret} first={first} onPick={pick} onDecline={onDecline} />;
 }
 
@@ -190,8 +196,8 @@ function PickInOpenWallet({
       <Section
         list={false}
         box={false}
-        aria-label={t('ask.pays.choose')}
-        title={t('ask.pays.choose')}
+        aria-label={t(pickTitle(request))}
+        title={t(pickTitle(request))}
         description={t(paidWords(request, 'ask.pays.choose-open'))}
       >
         <ul className="plain" data-accounts-in-open-wallet>
@@ -206,7 +212,7 @@ function PickInOpenWallet({
         </ul>
         <div className="flex flex-wrap gap-2" data-ask-actions>
           <Button size="lg" type="button" variant="default" onClick={() => onPick(account)} data-pay-from-open>
-            {t('ask.pays.use')}
+            {t(showsBalancesAlone(request) ? pickTitle(request) : 'ask.pays.use')}
           </Button>
           <Button size="lg" type="button" variant="ghost" onClick={onDecline} data-decline>
             {t('ask.decline')}

@@ -7,7 +7,7 @@ import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import type { ReactNode } from 'react';
 
 import { bringsMoney } from '../components/before-money.js';
-import { EMBEDDER } from '../config.js';
+import { EMBEDDER } from '../page-origin.js';
 import { useAnswers } from './approve-answers.js';
 import { useAtOnce } from './approve-at-once.js';
 import type { ChainReader } from './approve-committee.js';

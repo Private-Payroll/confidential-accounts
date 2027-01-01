@@ -1,6 +1,6 @@
 /** Every action the wallet runs, and what each is handed. */
 import type { ActIntentName } from 'midnight-identity/profile/request';
-import { walletIdOf } from 'midnight-identity/store';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
 import { committeeChangeWith } from 'vaults-core/midnight/committee-change-proven.js';
 import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
@@ -11,6 +11,7 @@ import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
 import { liveCreationChain } from '../chain/creation-chain.js';
 import { depositPayer, ownWalletHere } from '../chain/own-wallet-here.js';
+import { theWalletsWorker } from '../chain/the-wallets-worker.js';
 import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
 import { walletVaultBuilder } from '../chain/vault-builder-client.js';
 import { fromIndexerAt, labelOnAccount, labelReader, liveCompanyChain } from '../chain/view-doors.js';
@@ -27,6 +28,7 @@ import { chooseCompanyProverAction } from './choose-company-prover.js';
 import { chooseCompanyServiceAction } from './choose-company-service.js';
 import { claimByAddressAction } from './claim-by-address.js';
 import type { CompanyChain } from './company-reach.js';
+import { convertAction } from './converter/convert.js';
 import { createVaultAction } from './create-vault.js';
 import type { ActionDefinition } from './definition.js';
 import { finishCompanyAction } from './finish-company.js';
@@ -56,6 +58,7 @@ import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
 import { toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 import { refuseAStrandedSecretHere } from './vaults-a-removal-reaches.js';
+import { type DoorsGiven, withNamedDoors } from './with-named-doors.js';
 import { withdrawProposalAction } from './withdraw-proposal.js';
 import { withdrawWaitingSignerAction } from './withdraw-waiting-signer.js';
 
@@ -157,6 +160,14 @@ const INVITING = Object.freeze({
  */
 const readingChain = (): CompanyChain => liveCompanyChain(WALLET_INDEXER);
 
+/** What a conversion reaches: the worker that pays for it, for that alone, and the wallet's records of conversions. */
+const CONVERTING: DoorsGiven<'conversion'> = {
+  worker: theWalletsWorker,
+  asks: 'conversion',
+  records: (walletId) => walletStore().of(walletId),
+  keeps: WalletKinds.conversions
+};
+
 /** What each action was given to reach, by its name, so what an action can reach is read and not remembered. */
 const REACHES: Record<string, unknown> = {};
 const given = <T>(name: ActIntentName, reach: T): T => {
@@ -168,13 +179,14 @@ const given = <T>(name: ActIntentName, reach: T): T => {
 export const reachOf = (name: string): unknown => REACHES[name];
 
 /**
- * The doors through which an action can spend from the person's own accounts: the fee wallet, the chain, the balance doors,
- * and the chain a company is created over (built once; the one finishing a company is given).
+ * The doors through which an action can spend from the person's own accounts: the fee wallet, the chain, the balance doors, the
+ * wallet's worker, and the chain a company is created over (built once; the one finishing a company is given).
  */
 export const SPENDING_DOORS = Object.freeze({
   ownWallet: ownWalletHere,
   chain: companyChain,
   balance: depositPayer,
+  worker: theWalletsWorker,
   creation: liveCreationChain()
 });
 
@@ -320,7 +332,9 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       pause,
       commitments: INVITING.commitments
     })
-  )
+  ),
+  wrap: withNamedDoors(convertAction('wrap'), given('wrap', CONVERTING)),
+  unwrap: withNamedDoors(convertAction('unwrap'), given('unwrap', CONVERTING))
 });
 
 /** The definition of the action with this name, or `null` when this wallet runs none by that name. */

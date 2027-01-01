@@ -610,20 +610,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/framing.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/keyring/seal-key.ts": {
     "@typescript-eslint/no-use-before-define": {
       "count": 1
@@ -2440,17 +2426,6 @@
       "count": 1
     }
   },
-  "packages/identity/src/profile/addresses-and-balances.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/identity/src/profile/an-address-is-claimed-by-its-own-key.test.ts": {
     "comments/at-most-two-lines": {
       "count": 2
@@ -2646,17 +2621,6 @@
   },
   "packages/identity/src/profile/read-keys-release.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/request.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 17
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -3778,20 +3742,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/wallet-records-key.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 30
     },
     "simple-import-sort/imports": {
       "count": 1

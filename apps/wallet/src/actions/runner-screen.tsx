@@ -14,17 +14,17 @@ import { ConsentRefused } from '../screens/approve-consent-refused.js';
 import { liveLabelReader } from '../screens/company-on-chain.js';
 import { JustMadeHere } from '../screens/just-made-here.js';
 import { useSession } from '../session.js';
-import { ActWhatItDoes, type ShownState, useShown } from './act-said-in-its-window.js';
+import { ActWhatItDoes, AskHeadline, InItsOwnWords, type ShownState, useShown } from './act-said-in-its-window.js';
 import type { Asks } from './action-run-shapes.js';
 import { ActionSteps } from './action-steps.js';
 import { ConfirmWhatWasRead } from './confirm-what-was-read.js';
-import type { ActionDefinition, WalletRecord, Words } from './definition.js';
+import type { ActionDefinition, OwnWords, WalletRecord, Words } from './definition.js';
 import { keepTheEnd } from './ended-here.js';
 import { stepsOf } from './how-it-ended.js';
 import type { RunState } from './run.js';
 import { runAction } from './run.js';
 import { stateWhileItRuns, type StepShown, stepsShown } from './step-words.js';
-import { HeadlineWithItsSite, say } from './window-lines.js';
+import { say } from './window-lines.js';
 
 /** What running an action needs of its window. */
 interface ActionToRun {
@@ -50,7 +50,8 @@ interface Asked {
 /** The action run once `go` is set, on this screen alone: it stops when the screen is put away, and its end locks the wallet. */
 function useActionRun(
   { request, action, channel, identity, secret, now, wallet, account }: ActionToRun,
-  go: boolean
+  go: boolean,
+  own: OwnWords | null
 ): { readonly state: RunState | null; readonly asked: Asked | null; readonly halt: () => void } {
   const {
     lock,
@@ -110,7 +111,7 @@ function useActionRun(
     /* However long it takes, its own questions included: the runner alone ends an action. */
     void whileWorking(ran).then(
       (end) => {
-        keepTheEnd(end);
+        keepTheEnd(own === null ? end : { ...end, own: { ...own, ...own.ended(end.ended, end.says) } });
         lock();
       },
       () => {
@@ -118,7 +119,7 @@ function useActionRun(
         lock();
       }
     );
-  }, [go, channel, action, request, identity, secret, now, lock, whileWorking, wallet, account]);
+  }, [go, channel, action, request, identity, secret, now, lock, whileWorking, wallet, account, own]);
 
   return { state, asked, halt: () => stop.current?.abort() };
 }
@@ -144,10 +145,12 @@ function StepSaid({ steps, at }: { readonly steps: readonly StepShown[]; readonl
 function RunningSteps({
   steps,
   at,
+  lede,
   onStop
 }: {
   readonly steps: readonly StepShown[];
   readonly at: RunState;
+  readonly lede: Words;
   readonly onStop: () => void;
 }): ReactNode {
   const t = useText();
@@ -163,7 +166,7 @@ function RunningSteps({
         <h1 ref={heading} tabIndex={-1} className="mb-0" data-act-running data-headline>
           {t('act.running.title', { step: at.step, steps: at.steps })}
         </h1>
-        <p className="m-0 text-sm text-muted-foreground">{t('act.running.lede')}</p>
+        <p className="m-0 text-sm text-muted-foreground">{say(t, lede)}</p>
       </div>
       <ActionSteps steps={steps} />
       <StopBar
@@ -220,11 +223,12 @@ function ApproveHere({
   return (
     <>
       {goOn === null && bringsMoney(request) && <JustMadeHere />}
-      <h1 data-ask-window="act" data-headline>
-        <HeadlineWithItsSite site={request.requester.origin}>
-          {t(action.headline, { origin: request.requester.origin })}
-        </HeadlineWithItsSite>
-      </h1>
+      <AskHeadline
+        kind="act"
+        common={t(action.headline, { origin: request.requester.origin })}
+        site={request.requester.origin}
+        own={shown.of === 'read' ? shown.own : null}
+      />
       {tells && before.notice}
       <ActWhatItDoes request={request} action={action} shown={shown} />
       {payingFrom}
@@ -254,6 +258,7 @@ export function ActionRunner({
   consent,
   atOnce,
   onDecline,
+  onRefused = onDecline,
   payingFrom,
   framing = FRAMING,
   pressOnceOpen = payingFrom !== undefined,
@@ -263,6 +268,8 @@ export function ActionRunner({
   readonly consent: Consent;
   readonly atOnce: boolean;
   readonly onDecline: () => void;
+  /** For an ask this wallet will not run for anybody, once the person has read why. */
+  readonly onRefused?: () => void;
   readonly now?: () => number;
   /** For an action that pays: where the person chooses which of their accounts pays, shown before they approve. */
   readonly payingFrom?: ReactNode;
@@ -276,21 +283,27 @@ export function ActionRunner({
   const [pressed, setPressed] = useState(false);
   /* An action that pays coins starts only on a press here, once `payingFrom` names the account; one that pays only a
    * call's network fee, from the account picked before the passkey, starts on the press before it. */
-  const go = (atOnce && !pressOnceOpen) || pressed;
-  const { state, asked, halt } = useActionRun({ ...ran, now }, go);
+  const own = shown.of === 'read' ? shown.own : null;
+  const isApproved = (atOnce && !pressOnceOpen) || pressed;
+  /* An action with its own words runs once they are here: the first of them may be that it does not. */
+  const go = isApproved && !own?.refused && (action.own === undefined || own !== null);
+  const { state, asked, halt } = useActionRun({ ...ran, now }, go, own);
+  if (own?.refused) return <InItsOwnWords own={own} said={own.refused} onClose={onRefused} />;
   if (!go) {
     return (
-      <ApproveHere
-        request={request}
-        action={action}
-        shown={shown}
-        payingFrom={payingFrom}
-        tells={!atOnce}
-        consent={consent}
-        ready={channel !== null}
-        onApprove={() => setPressed(true)}
-        onDecline={onDecline}
-      />
+      <InItsOwnWords own={own}>
+        <ApproveHere
+          request={request}
+          action={action}
+          shown={shown}
+          payingFrom={payingFrom}
+          tells={!atOnce}
+          consent={consent}
+          ready={channel !== null}
+          onApprove={() => setPressed(true)}
+          onDecline={onDecline}
+        />
+      </InItsOwnWords>
     );
   }
   const steps = stepsOf(action, request);
@@ -299,13 +312,15 @@ export function ActionRunner({
   /* As tall as the window under the line that says whose wallet this is, so Stop stands in one place while steps run
    * and while one asks, and a press meant for it never lands on Confirm. */
   return (
-    <div className="-mb-4 flex min-h-[calc(100svh-3rem)] flex-col gap-4">
-      <StepSaid steps={listed} at={at} />
-      {asked === null ? (
-        <RunningSteps steps={listed} at={at} onStop={halt} />
-      ) : (
-        <ConfirmWhatWasRead {...asked} framing={framing} step={at.step} listed={listed} />
-      )}
-    </div>
+    <InItsOwnWords own={own}>
+      <div className="-mb-4 flex min-h-[calc(100svh-3rem)] flex-col gap-4">
+        <StepSaid steps={listed} at={at} />
+        {asked === null ? (
+          <RunningSteps steps={listed} at={at} lede={own?.running ?? { key: 'act.running.lede' }} onStop={halt} />
+        ) : (
+          <ConfirmWhatWasRead {...asked} framing={framing} step={at.step} listed={listed} />
+        )}
+      </div>
+    </InItsOwnWords>
   );
 }

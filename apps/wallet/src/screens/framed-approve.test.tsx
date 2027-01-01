@@ -37,6 +37,7 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const EMBEDDER = 'https://app.payroll.example';
 const STRANGER = 'https://evil.example';
+vi.stubEnv('VITE_APP_ORIGIN', EMBEDDER);
 
 const signIn = (): Record<string, unknown> => ({
   schema: 'midnight-identity/disclosure-request/v1',

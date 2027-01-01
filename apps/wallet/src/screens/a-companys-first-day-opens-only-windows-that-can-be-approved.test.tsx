@@ -49,7 +49,7 @@ import { walletIdOf } from 'midnight-identity/store';
 import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import * as creation from 'vaults-web-shared/company-creation.js';
 import * as keyring from 'vaults-web-shared/keyring.js';
-import { askWalletForAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
+import { askWalletForAddressesAndBalances } from 'vaults-web-shared/wallet-balances.js';
 import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
 
 import { nameWallet } from '../accounts/wallet-names.js';

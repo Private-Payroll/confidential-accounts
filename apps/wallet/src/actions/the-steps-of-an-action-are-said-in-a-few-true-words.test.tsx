@@ -11,6 +11,7 @@ import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { LANGUAGES } from '../languages.js';
+import conversion from '../locales/conversion/en.json' with { type: 'json' };
 import en from '../locales/en.json' with { type: 'json' };
 import { ActOver } from '../screens/ask-over.js';
 import { ActionSteps } from './action-steps.js';
@@ -28,7 +29,7 @@ import {
   type StepState
 } from './step-words.js';
 
-const WORDS = en as Readonly<Record<string, string>>;
+const WORDS: Readonly<Record<string, string>> = { ...en, ...conversion };
 const render = (ui: ReactNode) => draw(<KitProvider languages={LANGUAGES}>{ui}</KitProvider>);
 beforeEach(cleanup);
 
@@ -39,6 +40,7 @@ const WAYS: readonly Record<string, string>[] = [
   { run: 'r1' },
   { step: 'raise' },
   { step: 'carry' },
+  { lookAgain: 'yes' },
   ...[
     'add-signer',
     'one-off',
@@ -104,6 +106,10 @@ const NEEDS_NO_NOTE = new Set([
   'act.choose-company-prover.step.recorded',
   'act.choose-company-service.step.file',
   'act.claim-by-address.step.claim',
+  'act.convert.step.arrive',
+  'act.convert.step.begin',
+  'act.convert.step.look',
+  'act.convert.step.prove',
   'act.create-vault.step.entry',
   'act.create-vault.step.offer',
   'act.drop-role-change.step.drop',

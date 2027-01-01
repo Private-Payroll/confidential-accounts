@@ -38,7 +38,9 @@ export function CameBackHere({
   return (
     <div className="flex flex-col gap-5" data-came-back={cameBack.how}>
       <ItIsBack how={cameBack.how} />
-      {cameBack.cameWithIt !== undefined && <CameWithTheWallet came={cameBack.cameWithIt} wasHere={cameBack.wasHere} />}
+      {cameBack.cameWithIt !== undefined && (
+        <CameWithTheWallet walletId={cameBack.walletId} came={cameBack.cameWithIt} wasHere={cameBack.wasHere} />
+      )}
       <MoneyFound walletId={cameBack.walletId} open={phase} />
       <CompaniesFoundAgain identity={phase.identity} find={find} />
       {!cameBack.wasHere && cameBack.how !== 'device' && (
