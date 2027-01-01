@@ -10,6 +10,7 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { payeeCodeFingerprint, readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { type JoinCode, joinCodeSignedBy, type PayeeParts } from 'midnight-identity/profile/join-code';
+import { emptyProfile, type Profile } from 'midnight-identity/profile/model';
 import type { UnlockRequest } from 'midnight-identity/profile/request';
 import { type JoinCodeRequest, parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
@@ -26,6 +27,7 @@ import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import { watchedOpener } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
 import { ApproveJoinCode } from './approve-join-code.js';
+import type { Giving } from './approve-written-first.js';
 import type { LabelReader } from './company-on-chain.js';
 import { payslipKeyOfThisWallet } from './join-code-payslip-key.js';
 import { readerKeyOfThisWallet } from './join-code-reader-key.js';
@@ -73,6 +75,7 @@ const channelFor = (answers: unknown[]): Channel =>
   standIn<Channel>({
     answer: (a) => answers.push(a) > 0,
     refuse: (r) => answers.push({ refused: r }) > 0,
+    over: () => false,
     stop: () => undefined
   });
 const isCode = (answer: unknown): answer is JoinCode =>
@@ -84,13 +87,27 @@ const codeIn = (answers: readonly unknown[]): JoinCode => {
 };
 /** The payslip key this wallet gives for the company, by the one derivation the wallet hands in. */
 const OWN_PAYSLIP_KEY = payslipKeyOfThisWallet(identity, ask());
+/** Keeps what an answer gives, and how many answers had gone by then. */
+const givingTo = (kept: { readonly profile: Profile; readonly gone: number }[], answers: unknown[] = []): Giving => ({
+  keepProfile: async (change) => {
+    const profile = change(emptyProfile(NOW));
+    kept.push({ profile, gone: answers.length });
+    return { profile, failed: null };
+  },
+  setProblem: () => undefined,
+  setSentAt: () => undefined,
+  setChannelState: () => undefined,
+  answerOnce: (answer) => void answer()
+});
+const at = (addresses: readonly string[]) => addresses.map((address, account) => ({ account, address }));
 const draw = (
   answers: unknown[],
   request: JoinCodeRequest,
   receives: string[] = [],
   consent: Consent = { ok: true },
   ownPayslipKey: string | null = OWN_PAYSLIP_KEY,
-  readLabel: LabelReader = carries
+  readLabel: LabelReader = carries,
+  giving: Giving = givingTo([])
 ) =>
   render(
     <ApproveJoinCode
@@ -100,7 +117,9 @@ const draw = (
       consent={consent}
       whoIsAsking={<p>asker</p>}
       onDecline={() => answers.push('declined')}
-      receives={receives}
+      receives={at(receives)}
+      giving={giving}
+      ownReaderKey={null}
       ownPayslipKey={ownPayslipKey}
       fingerprintClass="text-xl"
       now={() => NOW}
@@ -364,8 +383,41 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
   });
 });
 
+describe('the address a payee puts in a code', () => {
+  const press = async (parts: unknown, giving: Giving, answers: unknown[] = []) => {
+    const drawn = draw(answers, ask(parts), ['mn_elsewhere', ADDRESS], { ok: true }, OWN_PAYSLIP_KEY, carries, giving);
+    await settle();
+    await act(async () => {
+      fireEvent.click(button(drawn.container));
+    });
+    await settle();
+    return drawn;
+  };
+
+  it('is written down as that site has it, under its own account, before the page has the code', async () => {
+    const kept: { readonly profile: Profile; readonly gone: number }[] = [];
+    const answers: unknown[] = [];
+    await press(payeeParts(), givingTo(kept, answers), answers);
+    /* RED WHEN: the code goes with no line of it kept, or before the line is. */
+    expect(answers).toHaveLength(1);
+    expect(kept.map(({ gone }) => gone)).toEqual([0]);
+    expect(kept[0]?.profile.grants.map((g) => [g.recipient.origin, g.subwallet, g.shown])).toEqual([
+      [ORIGIN, 1, [{ address: ADDRESS, first: NOW, last: NOW }]]
+    ]);
+  });
+
+  it('goes all the same when it could not be written down, and the person is told', async () => {
+    const answers: unknown[] = [];
+    const failing: Giving = { ...givingTo([]), keepProfile: async () => Promise.reject(new Error('full')) };
+    const { container } = await press(payeeParts(), failing, answers);
+    /* RED WHEN: a full disk stops the person joining, or nobody says the line is missing. */
+    expect(answers).toHaveLength(1);
+    expect(container.querySelector('[data-not-written-down]')).not.toBeNull();
+  });
+});
+
 describe('a join code approved before the passkey', () => {
-  const drawAtOnce = (answers: unknown[], request: JoinCodeRequest, receives: string[] = []) =>
+  const drawAtOnce = (answers: unknown[], request: JoinCodeRequest, receives: string[] = [], giving = givingTo([])) =>
     render(
       <ApproveJoinCode
         request={request}
@@ -374,7 +426,9 @@ describe('a join code approved before the passkey', () => {
         consent={{ ok: true }}
         whoIsAsking={<p>asker</p>}
         onDecline={() => answers.push('declined')}
-        receives={receives}
+        receives={at(receives)}
+        giving={giving}
+        ownReaderKey={null}
         ownPayslipKey={OWN_PAYSLIP_KEY}
         fingerprintClass="text-xl"
         now={() => NOW}

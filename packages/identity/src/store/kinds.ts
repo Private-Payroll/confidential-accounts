@@ -1,6 +1,25 @@
 /** What a kind of record says of itself, and the kinds the wallet itself keeps. */
+import { isWholeProfile, profilesTogether } from '../profile/together.js';
+import { isFields, isNamed } from '../value-checks.js';
+import { piecesTogether, planIn } from './plan-of-pieces.js';
 
-/** Every kind says all five, so one that leaves its end open does not compile. */
+/** The two ways records leave with a wallet: beside its root to another device, or in a file that only this wallet opens. */
+export type Ride = 'pairing' | 'file';
+
+/** How a kind's rows leave this browser. */
+export type Leaves =
+  | {
+      readonly by: Ride | 'both';
+      /** What goes of a row, and `undefined` for nothing of it; left out, the whole of it goes. */
+      readonly what?: (value: unknown) => unknown;
+    }
+  | {
+      readonly by: 'never';
+      /** Whether the person is told how many stay behind, since the wallet lacks them on another device. */
+      readonly isMissed: boolean;
+    };
+
+/** Every kind says all six, so one that leaves its end or its leaving open does not compile. */
 export interface Kind {
   /** Part of every row's key: renaming a kind loses its rows. A product's own kinds begin with its name and a slash. */
   readonly name: string;
@@ -15,12 +34,15 @@ export interface Kind {
   readonly drawn: boolean;
   /** What a forget does: removes its rows, keeps each until the day it carries, or keeps them until the wallet is back. */
   readonly atForget: 'goes' | 'until-its-day' | 'stays';
+  /** Whether its rows go with the wallet to another browser, and what of each. */
+  readonly leaves: Leaves;
+  /** Whether a value can be read; one that cannot neither leaves nor is taken from elsewhere. Left out, any value can. */
+  readonly isReadable?: (value: unknown) => boolean;
   /** The value to keep when a row arrives where one is; left out, what is here stays. */
   readonly meet?: (here: unknown, coming: unknown) => unknown;
 }
 
 type Fields = Readonly<Record<string, unknown>>;
-const isFields = (x: unknown): x is Fields => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 const countOf = (mark: unknown): number =>
   isFields(mark) && typeof mark.counter === 'number' && Number.isSafeInteger(mark.counter) ? mark.counter : -1;
@@ -33,144 +55,126 @@ function higherMark(here: unknown, coming: unknown): unknown {
   return countOf(newer) > countOf(other) || newer.digest === other.digest ? { ...newer, under: 2 } : newer;
 }
 
-interface Pieces extends Fields {
-  readonly rebuiltAt: number;
-  readonly pieces: readonly Fields[];
-}
-const isPieces = (x: unknown): x is Pieces =>
-  isFields(x) && typeof x.rebuiltAt === 'number' && Array.isArray(x.pieces) && x.pieces.every(isFields);
+const accountNames = ({ accounts }: Fields): Fields =>
+  Object.fromEntries(Object.entries(isFields(accounts) ? accounts : {}).filter(([, name]) => isNamed(name)));
 
-const holdersOf = (plan: Pieces): string => JSON.stringify(plan.pieces.map((p) => String(p.holder)).sort());
-const lastSeen = (piece: Fields): number => (typeof piece.lastVerified === 'number' ? piece.lastVerified : -1);
-const markedAt = ({ mark }: Fields): number => (isFields(mark) && typeof mark.at === 'number' ? mark.at : -1);
-
-/** Whether a person said that a piece is lost and it has not been seen since. */
-export const pieceIsLost = (piece: object): boolean => {
-  const of: Fields = { ...piece };
-  return isFields(of.mark) && of.mark.lost === true && markedAt(of) >= lastSeen(of);
-};
-
-/** Whether two are one set: by the cut each says it is from; a plan kept before sets said that, by its day and its places. */
-const isOneSet = (a: Pieces, b: Pieces): boolean =>
-  typeof a.setId === 'string' && typeof b.setId === 'string'
-    ? a.setId === b.setId
-    : a.setId === b.setId && a.rebuiltAt === b.rebuiltAt && holdersOf(a) === holdersOf(b);
-
-/** The name of a place, told from those that other pieces of the set have already. */
-function newName(holder: string, taken: ReadonlySet<string>): string {
-  let name = holder;
-  for (let n = 2; taken.has(name); n += 1) name = `${holder} (${n})`;
-  return name;
+/** Two rows of names become one, name by name: each that is here stays, and only one that is missing is taken. */
+function namesTogether(here: unknown, coming: unknown): unknown {
+  if (!isFields(coming)) return here;
+  if (!isFields(here)) return coming;
+  const [ours, theirs] = [accountNames(here), accountNames(coming)];
+  const takesWallet = !isNamed(here.wallet) && isNamed(coming.wallet);
+  if (!takesWallet && Object.keys(theirs).every((account) => Object.hasOwn(ours, account))) return here;
+  return { ...here, ...(takesWallet && { wallet: coming.wallet }), accounts: { ...theirs, ...ours } };
 }
 
-/** One set out of two that name pieces of it: each piece once, with the names of the fuller one and the later of its marks. */
-function joined(a: Pieces, b: Pieces): Pieces {
-  const [base, other] = a.partial === true && b.partial !== true ? [b, a] : [a, b];
-  const isOne = (p: Fields, q: Fields): boolean =>
-    p.which === undefined || q.which === undefined ? p.holder === q.holder : p.which === q.which;
-  const pieces = base.pieces.map((piece) => {
-    const there = other.pieces.find((p) => isOne(piece, p));
-    if (there === undefined) return piece;
-    return {
-      ...piece,
-      ...(lastSeen(there) > lastSeen(piece) && { lastVerified: there.lastVerified }),
-      ...(markedAt(there) > markedAt(piece) && { mark: there.mark })
-    };
-  });
-  for (const piece of other.pieces) {
-    if (pieces.some((p) => isOne(p, piece))) continue;
-    const holder = String(piece.holder);
-    const name = newName(holder, new Set(pieces.map((p) => String(p.holder))));
-    pieces.push(name === holder ? piece : { ...piece, holder: name, label: name });
-  }
-  const { partial: _, ...rest } = base;
-  return {
-    ...rest,
-    pieces,
-    rebuiltAt: Math.max(a.rebuiltAt, b.rebuiltAt),
-    ...(base.partial !== undefined && { partial: base.partial === true && other.partial === true })
-  };
+/** The names alone: which subwallet was used last is this browser's own. */
+function namesThatGo(value: unknown): unknown {
+  if (!isFields(value)) return undefined;
+  const accounts = accountNames(value);
+  const wallet = isNamed(value.wallet) ? value.wallet : null;
+  return wallet === null && Object.keys(accounts).length === 0 ? undefined : { wallet, accounts };
 }
 
-const olderSets = (plan: Pieces): readonly unknown[] => (Array.isArray(plan.superseded) ? plan.superseded : []);
-/** How many pieces of a set are not lost, as far as the person has said. */
-export const piecesLeft = ({ pieces }: { readonly pieces: readonly object[] }): number =>
-  pieces.filter((piece) => !pieceIsLost(piece)).length;
-/** Whether a set can still rebuild the wallet. */
-export const enoughLeft = (set: { readonly pieces: readonly object[]; readonly threshold?: unknown } | null): boolean =>
-  set !== null && typeof set.threshold === 'number' && piecesLeft(set) >= set.threshold;
-
-/** Which of the sets is in force: of those with enough left that say their cut the latest, a whole one first; else the latest. */
-function pickOf(sets: readonly Pieces[]): Pieces | undefined {
-  const latest = (among: readonly Pieces[]): Pieces | undefined =>
-    among.reduce<Pieces | undefined>((best, set) => (best && best.rebuiltAt >= set.rebuiltAt ? best : set), undefined);
-  const serve = sets.filter((set) => set.setId !== undefined && enoughLeft(set));
-  return latest(serve.filter((set) => set.partial !== true)) ?? latest(serve) ?? latest(sets);
-}
+/** A record of a payment that can be read; one that cannot may be of any payment, so it is counted and never passed over. */
+const isSend = (value: unknown): boolean =>
+  isFields(value) &&
+  (value.outcome === null || (isFields(value.outcome) && typeof value.outcome.name === 'string')) &&
+  typeof value.understood === 'boolean';
 
 /**
- * A plan with the set in force that should be, whatever was learned of its sets, and every other kept as one that still works.
- * Nothing else decides it: a plan that meets another, a piece marked lost and pieces that are gone all end here.
+ * A payment whose end is not known, whatever the clock says, or was not told to the person yet: it may have landed, or land
+ * still, so another device must know of it before the same is paid again.
  */
-export function setInForce(plan: object, at: number): object {
-  const whole: Fields = { ...plan };
-  if (!isPieces(whole)) return plan;
-  const { superseded: _, ...first } = whole;
-  const older = olderSets(whole);
-  const picked = pickOf([first, ...older.filter(isPieces)]);
-  if (picked === undefined || picked === first) return plan;
-  const { supersededAt: _at, ...takes } = picked;
-  return { ...takes, superseded: [...older.filter((set) => set !== picked), { ...first, supersededAt: at }] };
+function sendThatGoes(value: unknown): unknown {
+  if (!isFields(value)) return undefined;
+  const { outcome, understood } = value;
+  if (!isFields(outcome) || outcome.name === 'unconfirmed') return value;
+  const { name, unseen, overrules } = outcome;
+  const isOver = name === 'failed' || (name === 'sent' && unseen !== true && overrules !== true);
+  return isOver || understood === true ? undefined : value;
 }
 
-/** Two plans of pieces become one: each set once, with all that either knew of it. */
-function piecesTogether(here: unknown, coming: unknown): unknown {
-  if (!isPieces(coming)) return here;
-  if (!isPieces(here)) return coming;
-  const at = Math.max(here.rebuiltAt, coming.rebuiltAt);
-  const { superseded: _, ...arrived } = coming;
-  let kept: Pieces = here;
-  const older: unknown[] = [];
-  for (const set of [...olderSets(here), ...olderSets(coming), arrived]) {
-    if (!isPieces(set)) {
-      if (!older.some((there) => JSON.stringify(there) === JSON.stringify(set))) older.push(set);
-      continue;
-    }
-    const n = older.findIndex((there) => isPieces(there) && isOneSet(there, set));
-    const there = older[n];
-    if (isOneSet(kept, set)) kept = joined(kept, set);
-    else if (isPieces(there)) older[n] = joined(there, set);
-    else older.push({ supersededAt: at, ...set });
-  }
-  return setInForce({ ...kept, superseded: older }, at);
-}
+/** What belongs to this browser alone, or is worth nothing in another. */
+const NEVER = { by: 'never', isMissed: false } as const;
 
 /** The wallet's own kinds. One is never taken out while a browser may still hold a row of it. */
 export const WalletKinds = {
   /** What the person calls the wallet and its subwallets, and which was used last. */
-  names: { name: 'names', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  names: {
+    name: 'names',
+    version: 1,
+    kept: 'clear',
+    drawn: true,
+    atForget: 'goes',
+    meet: namesTogether,
+    leaves: { by: 'both', what: namesThatGo }
+  },
   /** What moves at each sign-in of a passkey: its counter, that it has signed, and whether a copy of it exists. */
-  passkeyUse: { name: 'passkey-use', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  passkeyUse: { name: 'passkey-use', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** Where the pieces are. */
-  pieces: { name: 'pieces', version: 1, kept: 'clear', drawn: true, atForget: 'goes', meet: piecesTogether },
+  pieces: {
+    name: 'pieces',
+    version: 1,
+    kept: 'clear',
+    drawn: true,
+    atForget: 'goes',
+    isReadable: (value) => planIn(value) !== null,
+    meet: piecesTogether,
+    leaves: { by: 'both' }
+  },
   /** When the person showed that they have the wallet's words. Never a word of them. */
-  words: { name: 'words', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  words: { name: 'words', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: { by: 'pairing' } },
   /** When recovery pieces brought the wallet to this browser. */
-  piecesUsed: { name: 'pieces-used', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  piecesUsed: {
+    name: 'pieces-used',
+    version: 1,
+    kept: 'clear',
+    drawn: true,
+    atForget: 'goes',
+    leaves: { by: 'pairing' }
+  },
   /** When the person was told, where they receive, that the wallet has no way back. */
-  toldNoWayBack: { name: 'told-no-way-back', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  toldNoWayBack: { name: 'told-no-way-back', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
+  /** When a file of the wallet's records was last offered for saving: whether it was kept is never known. */
+  recordsOffered: { name: 'records-offered', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** The terms this browser's person has seen. */
-  terms: { name: 'terms', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  terms: { name: 'terms', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** Which wallet last answered a page's sign-in. */
-  signedInTo: { name: 'signed-in-to', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  signedInTo: { name: 'signed-in-to', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** Which wallet the person picked for a page. */
-  pickedFor: { name: 'picked-for', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  pickedFor: { name: 'picked-for', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** The wallet that was open last. */
-  openLast: { name: 'open-last', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
+  openLast: { name: 'open-last', version: 1, kept: 'clear', drawn: true, atForget: 'goes', leaves: NEVER },
   /** The person's own details. */
-  profile: { name: 'profile', version: 1, kept: 'sealed', drawn: false, atForget: 'goes' },
+  profile: {
+    name: 'profile',
+    version: 1,
+    kept: 'sealed',
+    drawn: false,
+    atForget: 'goes',
+    isReadable: isWholeProfile,
+    meet: profilesTogether,
+    leaves: { by: 'both' }
+  },
   /** Payments on their way. */
-  sends: { name: 'sends', version: 2, kept: 'sealed', drawn: true, atForget: 'until-its-day' },
-  /** The newest copy of a person's saved keys this wallet has seen. */
-  marks: { name: 'marks', version: 1, kept: 'sealed', drawn: true, atForget: 'goes', meet: higherMark }
+  sends: {
+    name: 'sends',
+    version: 2,
+    kept: 'sealed',
+    drawn: true,
+    atForget: 'until-its-day',
+    isReadable: isSend,
+    leaves: { by: 'pairing', what: sendThatGoes }
+  },
+  /** The newest copy of a person's saved keys this wallet has seen. No file brings one: a mark put too high shuts its person out. */
+  marks: {
+    name: 'marks',
+    version: 1,
+    kept: 'sealed',
+    drawn: true,
+    atForget: 'goes',
+    meet: higherMark,
+    leaves: { by: 'pairing' }
+  }
 } as const satisfies Record<string, Kind>;

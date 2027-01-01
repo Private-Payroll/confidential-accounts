@@ -256,7 +256,7 @@ export function selfAssert(
     );
   }
   const checked = check(definition, typed);
-  if (!checked.ok) throw new ProfileError('value-refused', checked.says);
+  if ('says' in checked) throw new ProfileError('value-refused', checked.says);
 
   const already = profile.held.filter((h) => h.about === about);
   if (!definition.multiple && already.length > 0) {
@@ -314,7 +314,7 @@ export function recordIssued(
   /* A result has no text to check. */
   if (says.of === 'value') {
     const checked = check(definition, says.value);
-    if (!checked.ok) throw new ProfileError('value-refused', checked.says);
+    if ('says' in checked) throw new ProfileError('value-refused', checked.says);
   }
   const held: Held = Object.freeze({
     id: newId(),
@@ -345,7 +345,7 @@ export function editValue(profile: Profile, registry: Registry, id: string, type
   }
   const definition = definitionFor(registry, existing.about);
   const checked = check(definition, typed);
-  if (!checked.ok) throw new ProfileError('value-refused', checked.says);
+  if ('says' in checked) throw new ProfileError('value-refused', checked.says);
 
   const asserted: Assertion =
     existing.asserted.by === 'issuer'
@@ -401,7 +401,8 @@ export function forgetValue(profile: Profile, id: string, now: number): Profile 
   });
 }
 
-const sameRecipient = (a: Recipient, b: Recipient): boolean => a.origin === b.origin && a.rdns === b.rdns;
+/** Whether two are one site: the origin the browser saw, and the name the page gives itself. */
+export const sameRecipient = (a: Recipient, b: Recipient): boolean => a.origin === b.origin && a.rdns === b.rdns;
 
 const grantOf = (profile: Profile, recipient: Recipient, subwallet: number): Grant | undefined =>
   profile.grants.find((g) => sameRecipient(g.recipient, recipient) && g.subwallet === subwallet);

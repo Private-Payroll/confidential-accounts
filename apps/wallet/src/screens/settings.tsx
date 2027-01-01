@@ -1,6 +1,5 @@
 // The settings page.
 import type { Secret } from 'midnight-identity';
-import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 
 import { displayNameOf, MAIN_ACCOUNT } from '../accounts/subwallets.js';
@@ -23,7 +22,7 @@ export function Settings({ secret }: { readonly secret: Secret }): ReactNode {
       <h1 className="m-0">Settings</h1>
 
       <ThisWallet secret={secret} name={name} wallet={wallet} />
-      <IfYouLoseIt walletId={walletIdOf(secret)} />
+      <IfYouLoseIt secret={secret} />
       <Passkeys />
       <NetworkAndHosts />
       <AddressBookRow />

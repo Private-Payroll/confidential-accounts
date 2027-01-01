@@ -10,8 +10,11 @@ export const KNOWN = [
   'secure',
   'words',
   'recover',
+  /* On the device that wants a wallet, and on the one that has it. */
   'add-device',
+  'offer-device',
   'address-book',
+  'saved-records',
   'kit',
   'profile',
   'approve'

@@ -1,8 +1,10 @@
 /** One record of a wallet, of the browser or of a page: how it is named, sealed, read back and written. */
+import { sameBytes } from '../passkey/bytes.js';
+import { isFields, isObject } from '../value-checks.js';
 import { keysUnder, type Step, StorageError } from './database.js';
 import type { Kind } from './kinds.js';
-import { openRow, type RecordsKey, sealedName, sealRow } from './seal-row.js';
-import { isFields, isNewer, newerRow } from './wallet-row.js';
+import { isBytes, openRow, type RecordsKey, sealedName, sealRow } from './seal-row.js';
+import { isNewer, newerRow } from './wallet-row.js';
 
 export const WALLETS = 'wallets';
 export const RECORDS = 'records';
@@ -54,6 +56,8 @@ export interface Owner {
 const DAY_MS = 86_400_000;
 /** One day past the last time a thing can happen: how long what is kept of it still counts. */
 export const aDayPast = (ms: number): number => ms + DAY_MS;
+/** The last time a thing can happen, from the day what is kept of it counts until: up to a day later than it was. */
+export const aDayBefore = (ms: number): number => ms - DAY_MS;
 
 const keyFor = (owner: Owner, kind: Kind): RecordsKey => {
   if (owner.key === null)
@@ -61,7 +65,8 @@ const keyFor = (owner: Owner, kind: Kind): RecordsKey => {
   return owner.key;
 };
 
-const asStored = (parts: readonly string[]): StoredName =>
+/** Parts as the name of a row, for one that was found under them, here or in the browser it comes from. */
+export const asStored = (parts: readonly string[]): StoredName =>
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the brand exists only in the types, and this is where it is given
   parts as StoredName;
 
@@ -192,22 +197,75 @@ export function wasRead(owner: Owner, names: readonly Named[], name: Named): boo
   });
 }
 
+/** Whether two values as rows keep them are the same, bytes by their content. */
+function isSame(a: unknown, b: unknown): boolean {
+  if (isBytes(a) || isBytes(b)) return isBytes(a) && isBytes(b) && sameBytes(a, b);
+  if (!isObject(a) || !isObject(b)) return Object.is(a, b);
+  const [ours, theirs] = [Object.entries(a), new Map(Object.entries(b))];
+  return (
+    ours.length === theirs.size && ours.every(([name, value]) => theirs.has(name) && isSame(value, theirs.get(name)))
+  );
+}
+
 /**
- * Puts a row that arrives, by its kind's own rule where one is here already. A row here that a newer version wrote stays; one
- * that does not open is replaced.
+ * How a row that arrived met what was here: nothing was, it was joined to it, it brought nothing new, or it is not the same
+ * and what is here stayed.
  */
-export function meetRow<T>(step: Step<T>, owner: Owner, coming: RowToKeep, then: () => void): void {
-  const { kind } = coming;
-  findRows(step, owner, [coming], ([found]) => {
-    const here = found?.[0];
-    if (here === undefined || ('why' in here && here.why.code !== 'newer')) writeRow(step, owner, coming);
-    else if (here.whole && kind.meet !== undefined) {
-      const until = Math.max(wholeDay(coming.until) ?? 0, here.until ?? 0);
-      const value = kind.meet(here.value, coming.value);
-      writeRow(step, owner, { ...coming, value, until: until === 0 ? null : until });
+export type Met = 'new' | 'joined' | 'stayed' | 'differs';
+
+interface Written {
+  readonly value: unknown;
+  readonly until: number | null;
+}
+
+/**
+ * What a row that arrives leaves to be written, by its kind's own rule where one is here already. A row here that a newer
+ * version wrote stays; one that does not open is replaced.
+ */
+function met({ kind, value, until = null }: RowToKeep, here: FoundRow | undefined): { met: Met; write?: Written } {
+  if (here === undefined || ('why' in here && here.why.code !== 'newer'))
+    return { met: 'new', write: { value, until } };
+  if (!here.whole) return { met: 'differs' };
+  if (kind.meet === undefined) return { met: isSame(here.value, value) ? 'stayed' : 'differs' };
+  const both = kind.meet(here.value, value);
+  if (both === here.value) return { met: 'stayed' };
+  const later = Math.max(wholeDay(until) ?? 0, here.until ?? 0);
+  return { met: 'joined', write: { value: both, until: later === 0 ? null : later } };
+}
+
+/**
+ * Puts rows where each is to be kept, and tells how each met what was here. What is here is read once for each kind, so that
+ * thousands of rows are kept within the limit of one transaction.
+ */
+export function meetAll<T>(
+  step: Step<T>,
+  owner: Owner,
+  rows: readonly RowToKeep[],
+  then: (met: readonly Met[]) => void
+): void {
+  const kinds = [...new Set(rows.map(({ kind }) => kind))];
+  const nameOf = (kind: Kind, sub: readonly string[]): string => JSON.stringify([kind.name, sub]);
+  findRows(
+    step,
+    owner,
+    kinds.map((kind) => ({ kind, under: [] })),
+    (found) => {
+      const here = new Map(
+        kinds.flatMap((kind, i) => (found[i] ?? []).map((row) => [nameOf(kind, row.sub), row] as const))
+      );
+      const all = rows.map((row) => {
+        const sub = storedName(owner, row);
+        const name = nameOf(row.kind, sub);
+        const { met: how, write } = met(row, here.get(name));
+        if (write !== undefined) {
+          writeRow(step, owner, { kind: row.kind, stored: sub, ...write });
+          here.set(name, { whole: true, sub, ...write });
+        }
+        return how;
+      });
+      then(all);
     }
-    then();
-  });
+  );
 }
 
 /** Every row of one id, whatever its kind. */

@@ -65,10 +65,10 @@ describe('cutting a secret into pieces and putting it back', () => {
     const secret = secretFromWords(TEST_MNEMONIC);
     const set = await splitSecret(secret, THREE, 2);
     const rebuilt = await combinePieces([set.pieces[0]!.bytes, set.pieces[2]!.bytes]);
-    expect(hex(rebuilt)).toBe(hex(secret));
+    expect(hex(rebuilt) === hex(secret)).toBe(true);
 
     /* The thing that actually matters: the money comes back too. */
-    expect(identityFromSecret(rebuilt).money.zswap).toEqual(identityFromSecret(secret).money.zswap);
+    expect(hex(identityFromSecret(rebuilt).money.zswap) === hex(identityFromSecret(secret).money.zswap)).toBe(true);
   });
 
   it('gives back the WORDS, which is the whole reason the small number is split', async () => {
@@ -88,7 +88,7 @@ describe('cutting a secret into pieces and putting it back', () => {
       [b, c],
       [a, b, c]
     ]) {
-      expect(hex(await combinePieces(subset))).toBe(hex(secret));
+      expect(hex(await combinePieces(subset)) === hex(secret)).toBe(true);
     }
   });
 
@@ -99,7 +99,7 @@ describe('cutting a secret into pieces and putting it back', () => {
     await refusesAsync(() => combinePieces([set.pieces[0]!.bytes]), 'not-enough-pieces');
     await refusesAsync(() => combinePieces([set.pieces[0]!.bytes, set.pieces[1]!.bytes]), 'not-enough-pieces');
     /* All three, and it is right. */
-    expect(hex(await combinePieces(set.pieces.map((p) => p.bytes)))).toBe(hex(secret));
+    expect(hex(await combinePieces(set.pieces.map((p) => p.bytes))) === hex(secret)).toBe(true);
   });
 
   it('REFUSES PIECES FROM TWO DIFFERENT SETS', async () => {
@@ -131,10 +131,10 @@ describe('cutting a secret into pieces and putting it back', () => {
     const bytes = set.pieces.map((p) => p.bytes);
     const damaged = [damageShare(bytes[0]!), bytes[1]!, bytes[2]!, bytes[3]!];
 
-    expect(hex(await combinePieces(damaged))).toBe(hex(secret));
+    expect(hex(await combinePieces(damaged)) === hex(secret)).toBe(true);
     /* And in every order, because nothing here depends on one. */
-    expect(hex(await combinePieces([...damaged].reverse()))).toBe(hex(secret));
-    expect(hex(await combinePieces([damaged[3]!, damaged[1]!]))).toBe(hex(secret));
+    expect(hex(await combinePieces([...damaged].reverse())) === hex(secret)).toBe(true);
+    expect(hex(await combinePieces([damaged[3]!, damaged[1]!])) === hex(secret)).toBe(true);
 
     /* The search tries every pair, yet two pieces with one altered can never make the secret. */
     await refusesAsync(() => combinePieces([damaged[0]!, damaged[1]!]), 'wrong-secret');
@@ -180,7 +180,7 @@ describe('cutting a secret into pieces and putting it back', () => {
     expect(set.fingerprint).toBe(hex(fingerprintOf(secret)));
     expect(set.fingerprint).toHaveLength(16);
     /* Eight bytes, one-way, and nothing of the secret is in it. */
-    expect(hex(secret)).not.toContain(set.fingerprint);
+    expect(hex(secret).includes(set.fingerprint)).toBe(false);
     expect((await splitSecret(newSecret(), THREE, 2)).fingerprint).not.toBe(set.fingerprint);
     /* And the same secret always fingerprints the same, so a re-cut set is
      * recognisably the same account. */
@@ -232,8 +232,12 @@ describe('the rules, all of which refuse rather than warn', () => {
   });
 
   it('refuses a secret of the wrong length, including the 64-byte seed', async () => {
-    await expect(splitSecret(new Uint8Array(64), THREE, 2)).rejects.toMatchObject({ code: 'secret-wrong-length' });
-    await expect(splitSecret(new Uint8Array(16), THREE, 2)).rejects.toMatchObject({ code: 'secret-wrong-length' });
+    await expect(splitSecret(new Uint8Array(64), THREE, 2).then(() => 'split')).rejects.toMatchObject({
+      code: 'secret-wrong-length'
+    });
+    await expect(splitSecret(new Uint8Array(16), THREE, 2).then(() => 'split')).rejects.toMatchObject({
+      code: 'secret-wrong-length'
+    });
   });
 
   it("names N-of-N rather than refusing it, because it is somebody's own choice", () => {
@@ -340,7 +344,7 @@ describe('proving it works before saying it does', () => {
       pieces: set.pieces.map((p, i) => (i === 4 ? { ...p, bytes: damageShare(p.bytes, 11) } : p))
     };
     const good = [set.pieces[0]!.bytes, set.pieces[1]!.bytes, set.pieces[2]!.bytes];
-    expect(hex(await combinePieces(good))).toBe(hex(secret));
+    expect(hex(await combinePieces(good)) === hex(secret)).toBe(true);
     await expect(proveRecoverable(secret, damaged)).rejects.toThrow(RecoveryError);
   });
 });

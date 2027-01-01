@@ -713,14 +713,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/approve-join-code.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/approve-rows.ts": {
     "comments/at-most-two-lines": {
       "count": 6
@@ -2670,25 +2662,6 @@
   },
   "packages/identity/src/profile/seat-bar.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/recovery/session.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/recovery/split-proves.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },

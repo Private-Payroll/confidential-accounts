@@ -8,7 +8,7 @@ export const KINDS: Record<PlaceKind, { readonly label: string; readonly hint: s
   /* The hints ask who controls the place, never what it is: one login used in two ways is one holder. */
   cloud: { label: 'A cloud account of mine', hint: 'which account, such as “you@example.com”' },
   paper: { label: 'Printed on paper', hint: 'where it will live, such as “the safe at home”' },
-  device: { label: 'Another device of mine', hint: 'which machine, such as “the old laptop”' },
+  device: { label: 'Another device of mine', hint: 'which device, such as “the old laptop”' },
   key: { label: 'A hardware key', hint: 'which key, such as “yubikey in the drawer”' },
   person: { label: 'Somebody I trust', hint: 'who, such as “my sister”' },
   file: { label: 'A file I keep', hint: 'which account or disk holds it, such as “you@example.com”' }
@@ -33,7 +33,7 @@ export const labelOf = (row: { kind: PlaceKind; detail: string }): string =>
 
 export const toPlacement = (row: Row): Placement => ({ label: labelOf(row), holder: holderOf(row) });
 
-/** What the default is chosen from, this machine included, so that `suggestDefault` can be seen dropping it. */
+/** What the default is chosen from, this device included, so that `suggestDefault` can be seen dropping it. */
 export const DEFAULT_CANDIDATES: readonly Candidate[] = [
   { id: 1, kind: 'cloud', detail: 'my own cloud drive' },
   { id: 2, kind: 'paper', detail: 'a safe place at home' },

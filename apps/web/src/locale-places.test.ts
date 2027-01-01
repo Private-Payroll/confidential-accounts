@@ -80,7 +80,7 @@ describe('the words a screen loads', () => {
   /* RED WHEN: the walk finds no first download or no screens, so every rule below passes over an empty list; or a page is not named by the folder of its screen's own file. */
   it('finds the first download and every screen, each with the folder of its own name', () => {
     expect(FIRST.size).toBeGreaterThan(20);
-    expect(SCREENS.length).toBe(26);
+    expect(SCREENS.length).toBe(25);
     expect(SCREENS.filter((s) => basename(s.module, '.tsx') !== s.folder)).toEqual([]);
     expect([...CLOSURE.values()].every((c) => c.size > 0)).toBe(true);
     const pageFolders = readdirSync(join(LOCALES, 'pages'), { withFileTypes: true }).filter((e) => e.isDirectory());

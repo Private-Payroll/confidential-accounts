@@ -56,7 +56,7 @@ describe('24 words typed into an empty browser', () => {
   it('open the same wallet, kept with its passkey and the mark that its words are had', async () => {
     const now = aSession();
     wordsArrive(now);
-    expect(now().arriving).toEqual({ how: 'words', isHere: false, notMade: null });
+    expect(now().arriving).toEqual({ how: 'words', isHere: false, name: null, notMade: null });
     expect(walletStore().wallets()).toEqual([]);
     await act(() => now().finishArriving('Mine'));
     await reachesPhase(now, 'unlocked');

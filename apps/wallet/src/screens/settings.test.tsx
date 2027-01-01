@@ -200,7 +200,7 @@ describe('the theme is one control behind two doors', () => {
     /* Radix opens on `pointerdown`, which is what `rail.test.tsx` does too. */
     fireEvent.pointerDown(inSettings, { button: 0, ctrlKey: false });
     fireEvent.click(inSettings);
-    await screen.findByText('Follow this machine');
+    await screen.findByText('Follow this device');
     /* A CLOSED menu renders no content, so the only options in the document
      * are the open one's, Settings' own. */
     const light = document.querySelector('[data-theme-option="light"]');

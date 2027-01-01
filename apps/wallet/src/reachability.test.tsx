@@ -38,8 +38,8 @@ import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
  * so a specimen can never stand in for a real link. */
 const UNLINKED_BY_DECISION: readonly RouteName[] = ['kit'];
 
-/* `recover` does not open over an open wallet, so its doors are on the screens of a browser with nothing open. */
-const DOOR_IS_ELSEWHERE: readonly RouteName[] = ['recover'];
+/* Neither opens over an open wallet, so their doors are on the screens of a browser with nothing open. */
+const DOOR_IS_ELSEWHERE: readonly RouteName[] = ['recover', 'add-device'];
 
 const passkeyFixture = (credentialId: string): Passkey => ({
   credentialId,
@@ -162,6 +162,11 @@ describe('every place and every action has a door', () => {
     );
     fireEvent.click(screen.getByText('Unlock with your passkey'));
     await screen.findByText('Every wallet');
+    /* A page that loads when it is asked for is drawn at once from the second time on, as the walk needs it. */
+    enter('settings');
+    await screen.findByRole('heading', { name: 'Settings' });
+    enter('home');
+    await screen.findByText('Every wallet');
   }
 
   /** What an UNLOCKED WALLET can reach, starting on Home. */
@@ -198,7 +203,7 @@ describe('every place and every action has a door', () => {
   // RED WHEN: a route is added to an exempt list without this test changing with it.
   it('the exempt lists are exactly what was decided, and no longer', () => {
     expect(UNLINKED_BY_DECISION).toEqual(['kit']);
-    expect(DOOR_IS_ELSEWHERE).toEqual(['recover']);
+    expect(DOOR_IS_ELSEWHERE).toEqual(['recover', 'add-device']);
   });
 
   // RED WHEN: the harvester stops seeing links and the walk passes on an empty set.

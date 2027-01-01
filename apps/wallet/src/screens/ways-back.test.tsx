@@ -65,41 +65,40 @@ describe('Home', () => {
     await waitFor(() => expect(says(NONE)).toBe(false));
   });
 
-  it('asks nothing of a wallet from another device, which may know of a way back, and does not guess', async () => {
+  it('warns of a wallet from another device that came with no way back', async () => {
     const { secret } = await here('paired');
     home(secret);
-    expect(says(NONE)).toBe(false);
-    expect(says('This wallet arrived from another device on')).toBe(true);
-    expect(says('write down its 24 words here')).toBe(true);
+    expect(screen.getByText(NONE)).toBeTruthy();
+    expect(says('arrived from another device')).toBe(false);
   });
 });
 
 describe('Settings, if you lose your passkey or this device', () => {
-  const settings = (id: string) => {
-    render(<IfYouLoseIt walletId={id} />);
+  const settings = (secret: Secret) => {
+    render(<IfYouLoseIt secret={secret} />);
     return within(screen.getByRole('region', { name: 'If you lose your passkey or this device' }));
   };
 
   it('names every way, with none of them yet, and that another device is not one', async () => {
-    const { id } = await here();
-    const section = settings(id);
+    const { secret, id } = await here();
+    const section = settings(secret);
     expect(section.getByText(NONE)).toBeTruthy();
     expect(section.getByText('Not written down yet')).toBeTruthy();
     expect(section.getByText('None. People and places you choose each keep one')).toBeTruthy();
-    expect(section.getByText('It gets this wallet')).toBeTruthy();
+    expect(section.getByText('It gets this wallet and most of its records')).toBeTruthy();
     expect(['Write down my words', 'Make recovery pieces', 'Add'].map(linkTo)).toEqual([
       `#/words/${id}`,
       '#/secure',
-      '#/add-device'
+      '#/offer-device'
     ]);
     expect(says('Another device does not count as a way back')).toBe(true);
     expect(says('Nothing can take a wallet off a device that has it.')).toBe(true);
   });
 
   it('says the day the words were checked, and what to do when the paper is lost or was seen', async () => {
-    const { id } = await here();
+    const { secret, id } = await here();
     await rowPut(id, WalletKinds.words, { at: AT });
-    const section = settings(id);
+    const section = settings(secret);
     expect(section.getByText('You can get this wallet back with your 24 words.')).toBeTruthy();
     expect(says(`Checked on ${day(AT)}`)).toBe(true);
     expect(section.getAllByText(/Checked on/u)).toHaveLength(1);
@@ -110,16 +109,16 @@ describe('Settings, if you lose your passkey or this device', () => {
   });
 
   it('says how many pieces bring it back', async () => {
-    const { secret, id } = await here();
+    const { secret } = await here();
     await threePieces(secret);
-    const section = settings(id);
+    const section = settings(secret);
     expect(section.getByText('You can get this wallet back with any 2 of your 3 recovery pieces.')).toBeTruthy();
   });
 
   it('says the day pieces brought it here, until the person no longer has them', async () => {
-    const { id } = await here('recovered');
+    const { secret, id } = await here('recovered');
     await rowPut(id, WalletKinds.piecesUsed, { at: AT });
-    const section = settings(id);
+    const section = settings(secret);
     expect(section.getByText(`Pieces brought this wallet here on ${day(AT)}`)).toBeTruthy();
     fireEvent.click(section.getByRole('button', { name: 'I no longer have them' }));
     /* RED WHEN: pieces that are gone keep a wallet from ever being said to have no way back. */
@@ -139,9 +138,9 @@ describe('a piece that is lost', () => {
   };
 
   it('is said by its place with no passkey, and takes the way back away once too few are left', async () => {
-    const { secret, id } = await here();
+    const { secret } = await here();
     await threePieces(secret);
-    render(<IfYouLoseIt walletId={id} />);
+    render(<IfYouLoseIt secret={secret} />);
     press('paper', 'This piece is lost');
     expect(await rowOf('paper').findByText(`Marked lost on ${day(Date.now())}`)).toBeTruthy();
     /* RED WHEN: the green line counts a piece that the row under it says is lost. */
@@ -156,6 +155,22 @@ describe('a piece that is lost', () => {
     press('cloud', 'I found it');
     await waitFor(() => expect(says(NONE)).toBe(false));
     expect(rowOf('cloud').getByText(`Found on ${day(Date.now())}`)).toBeTruthy();
+  });
+
+  it('of a set that was put away has the button to say that it was found, and only a lost one has it', async () => {
+    const { secret, id } = await here();
+    await threePieces(secret);
+    const [paper] = piecesOf(id)?.pieces ?? [];
+    if (paper === undefined) throw new Error('no pieces were written down');
+    await markPiece(id, paper, true);
+    const places = ['bank', 'aunt'].map((holder) => ({ label: holder, holder }));
+    await placePieces(secret, await splitSecret(secret, places, 2), { bank: null, aunt: 'never' });
+    render(<IfYouLoseIt secret={secret} />);
+    /* RED WHEN: a lost piece of an older set can never be said to be found. */
+    expect(screen.getAllByRole('button', { name: 'I found it' })).toHaveLength(1);
+    press('paper', 'I found it');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'I found it' })).toBeNull());
+    expect(piecesOf(id)?.superseded[0]?.pieces[0]?.mark?.lost).toBe(false);
   });
 
   it('is shown as lost at Home too, which warns again', async () => {
@@ -178,7 +193,7 @@ describe('a piece that is lost', () => {
     await placePieces(secret, set, { paper: AT, cloud: AT }, { partial: true });
     const which = piecesOf(id)?.pieces.map((piece) => piece.which);
     await rowPut(id, WalletKinds.piecesUsed, { at: AT, setId: set.setId, which });
-    render(<IfYouLoseIt walletId={id} />);
+    render(<IfYouLoseIt secret={secret} />);
     expect(canComeBack(waysBackOf(id))).toBe('yes');
     fireEvent.click(screen.getByRole('button', { name: 'I no longer have them' }));
     expect(await screen.findByText(NONE)).toBeTruthy();
@@ -203,7 +218,7 @@ describe('before a wallet is forgotten', () => {
     const other = await here();
     await threePieces(other.secret);
     expect(note(other.id)).toContain('Your recovery pieces bring this wallet back');
-    expect(note((await here('paired')).id)).toContain('This browser cannot tell');
+    expect(note((await here('paired')).id)).toContain('This browser has no record that you kept this wallet’s words');
   });
 });
 

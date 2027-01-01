@@ -1,278 +1,352 @@
-// Adding a device, on the machine that has the wallet; the other machine's side is `receive-device.tsx`.
+/** Adding a device, on the one that has the wallet; the other one's side is `receive-device.tsx`. */
 import type { PendingOffer, Reveal, Secret } from 'midnight-identity';
 import { beginOffer, revealAndShow } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, useText } from 'vaults-ui';
 
+import { useDrawn } from '../accounts/drawn.js';
+import { followSendsBeingMade, isMakingOne } from '../chain/sends-being-made.js';
+import { ScanInput } from '../components/code-reader.js';
+import { CodeRun } from '../components/code-run.js';
 import { PasskeyNotUsed } from '../components/passkey-not-used.js';
-import { QrPanel, ScanInput } from '../components/qr.js';
-import { ErrorNote, Moon } from '../components/ui.js';
-import { describeFailure } from '../lib/failure-text.js';
-import { hrefOf } from '../routes.js';
+import { StatusAlert } from '../components/status.js';
+import { StaysHere } from '../components/stays-behind.js';
+import { ErrorNote } from '../components/ui.js';
+import { isOutOfTime, useRefusals, useTimeOut, whyNotAdded } from '../lib/refusals.js';
+import { hrefOf, parseRoute } from '../routes.js';
 import { useSession } from '../session.js';
-import { walletSealedFor } from '../session/asked-first.js';
+import { nameOfSend, type SealedToGo, walletSealedFor } from '../session/sealed-for.js';
 
-type OfferStep = 'scan' | 'commitment' | 'digits' | 'sealed' | 'stopped';
-
-// Component state only, so navigating away abandons the pairing and nothing of it is ever written.
-function useOffering() {
-  const [step, setStep] = useState<OfferStep>('scan');
-  const [error, setError] = useState<string | null>(null);
-  const pendingRef = useRef<PendingOffer | null>(null);
-  const [commitment, setCommitment] = useState<string | null>(null);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
-  const [sealed, setSealed] = useState<string | null>(null);
-
-  const startAgain = (): void => {
-    pendingRef.current = null;
-    setCommitment(null);
-    setReveal(null);
-    setSealed(null);
-    setError(null);
-    setStep('scan');
-  };
-  return {
-    step,
-    setStep,
-    error,
-    setError,
-    pendingRef,
-    commitment,
-    setCommitment,
-    reveal,
-    setReveal,
-    sealed,
-    setSealed,
-    startAgain
-  };
+/** A wallet that was sealed, and whether for a second time, since a payment left after the codes made first. */
+interface Sent {
+  readonly sent: SealedToGo;
+  readonly isAgain: boolean;
 }
 
-type Offering = ReturnType<typeof useOffering>;
+/** Where this side stands. It is state of this screen alone: to leave it ends the pairing, and nothing of it is written. */
+type Step =
+  | { readonly of: 'scan' }
+  | { readonly of: 'commitment'; readonly pending: PendingOffer }
+  | { readonly of: 'digits'; readonly pending: PendingOffer; readonly reveal: Reveal }
+  | (Sent & { readonly of: 'sealed'; readonly pending: PendingOffer })
+  | (Sent & { readonly of: 'done' })
+  | { readonly of: 'stopped' | 'locked' }
+  | { readonly of: 'out-of-time'; readonly isAgain: boolean };
 
-function offerStopped({ startAgain }: Offering): ReactNode {
+type Go = (next: Step) => void;
+
+/** The wallet that was locked in the middle of this, so that its person is told when it is open again. */
+let lockedInTheMiddle: string | null = null;
+
+/** The first step, or that a lock stopped the last try. A page that is left by its links was left on purpose. */
+function useSteps(walletId: string): readonly [Step, Go] {
+  const [step, go] = useState<Step>(() => ({ of: lockedInTheMiddle === walletId ? 'locked' : 'scan' }));
+  const now = useRef(step);
+  useEffect(() => {
+    now.current = step;
+  }, [step]);
+  useEffect(() => {
+    lockedInTheMiddle = null;
+    return () => {
+      const isHere = parseRoute(window.location.hash).name === 'offer-device';
+      if (isHere && 'pending' in now.current) lockedInTheMiddle = walletId;
+    };
+  }, [walletId]);
+  return [step, go];
+}
+
+/** The screen on the device that has the wallet: read the new device's key, compare the numbers, send. */
+export function OfferDevice({ secret }: { readonly secret: Secret }): ReactNode {
+  const say = useText();
+  const [step, go] = useSteps(walletIdOf(secret));
+  // The last codes stay: whether they still open is for the new device to say, by a clock of its own.
+  useTimeOut(step.of === 'commitment' || step.of === 'digits' ? step.pending : null, () =>
+    go({ of: 'out-of-time', isAgain: false })
+  );
+  switch (step.of) {
+    case 'scan':
+      return <Scan go={go} />;
+    case 'commitment':
+      return <Committed pending={step.pending} go={go} />;
+    case 'digits':
+      return <Digits {...step} secret={secret} go={go} />;
+    case 'sealed':
+      return <Sealed key={step.sent.sealed} {...step} secret={secret} go={go} />;
+    case 'done':
+      return <NowFinishThere {...step} walletId={walletIdOf(secret)} />;
+    case 'stopped':
+      return <Stopped title="offer.stopped" says={['offer.stopped-what', 'pair.stopped-how']} go={go} />;
+    case 'locked':
+      return <Stopped title="offer.locked" says={['offer.locked-what']} go={go} />;
+    case 'out-of-time':
+      return (
+        <Stopped title="pair.out-of-time" says={['pair.out-of-time-how']} go={go}>
+          {step.isAgain && <StatusAlert tone="warning" role={null} title={say('offer.first-codes')} />}
+        </Stopped>
+      );
+  }
+}
+
+function BackToTheWallet({ name }: { readonly name: string }): ReactNode {
   return (
-    <>
-      <div className="hero">
-        <Moon large />
-        <h1>Stopped. Nothing was sent.</h1>
-        <p className="lede">
-          Two screens showing different numbers is what somebody sitting between the machines has to cause, or a mistake
-          in reading, which costs nothing to rule out. The wallet here is untouched and the other machine has received
-          nothing it can open.
-        </p>
-      </div>
-      <p className="muted small">
-        Start again from the beginning on both machines. If the numbers differ a second time, stop trusting the
-        connection between them: pair the devices somewhere else, on a network you trust.
-      </p>
-      <p>
-        <button type="button" onClick={startAgain}>
-          Start again
-        </button>{' '}
-        <a href={hrefOf('home')}>
-          <button type="button" className="quiet">
-            Back to your wallet
-          </button>
-        </a>
-      </p>
-    </>
+    <div>
+      <Button asChild variant="ghost">
+        <a href={hrefOf('home')}>{name}</a>
+      </Button>
+    </div>
   );
 }
 
-function offerSealed(sealed: string): ReactNode {
+function Scan({ go }: { readonly go: Go }): ReactNode {
+  const say = useText();
+  const [why, tried] = useRefusals(() => go({ of: 'out-of-time', isAgain: false }));
   return (
-    <>
-      <h1>Last step: show this to the new machine.</h1>
-      <p className="lede">
-        This is the wallet, sealed so that only the machine whose code you scanned can open it. When the new machine
-        reads it, the wallet opens there.
-      </p>
-      <QrPanel payload={sealed} caption="The sealed wallet: scan it on the new machine" testId="offer-sealed" />
-      <p className="muted small">
-        It is safe to leave this showing while you carry it across: it opens only on the machine whose code you scanned,
-        and photographing it is worth nothing to anybody else.
-      </p>
-      <p className="muted small">
-        Nothing changes on this machine: the wallet stays here, and the new machine now has its own sealed copy behind
-        its own passkey. You cannot remove a wallet from a device later. If you stop trusting that machine, move your
-        money to a wallet it does not have.
-      </p>
-      <p>
-        <a href={hrefOf('home')}>← Back to your wallet</a>
-      </p>
-    </>
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say('offer.title')}</h1>
+      <p className="m-0 text-muted-foreground">{say('offer.how')}</p>
+      <ScanInput
+        label={say('offer.their-key')}
+        actionLabel={say('pair.use-it')}
+        onPayload={(code) => tried(() => go({ of: 'commitment', pending: beginOffer(code, Date.now()).pending }))}
+      />
+      <ErrorNote message={why} />
+      <BackToTheWallet name={say('pair.back')} />
+    </div>
   );
 }
 
-/** The two numbers, and the wallet sealed only once the person says they match and uses their passkey. */
-function Digits({
-  offering,
-  reveal,
-  secret
-}: {
-  readonly offering: Offering;
-  readonly reveal: Reveal;
-  readonly secret: Secret;
-}): ReactNode {
-  const { error, setError, pendingRef, setStep, setSealed } = offering;
+function Committed({ pending, go }: { readonly pending: PendingOffer; readonly go: Go }): ReactNode {
+  const say = useText();
+  const [why, tried] = useRefusals(() => go({ of: 'out-of-time', isAgain: false }));
+  return (
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say('offer.first-code')}</h1>
+      <CodeRun payload={pending.commitment} caption={say('offer.point-theirs')} testId="offer-commitment" />
+      <h2 className="m-0">{say('offer.then-read')}</h2>
+      <ScanInput
+        label={say('offer.their-answer')}
+        actionLabel={say('pair.use-it')}
+        onPayload={(nonce) =>
+          tried(() => go({ of: 'digits', pending, reveal: revealAndShow(pending, nonce, Date.now()) }))
+        }
+      />
+      <ErrorNote message={why} />
+      <BackToTheWallet name={say('pair.leave')} />
+    </div>
+  );
+}
+
+/** Asks for the passkey, then seals the wallet with its records as they are at that moment. */
+function useSending(pending: PendingOffer, secret: Secret, go: Go) {
+  const say = useText();
   const { askAgain } = useSession();
-  const [asking, setAsking] = useState(false);
-  const [notUsed, setNotUsed] = useState(false);
-
-  const send = async (pending: PendingOffer): Promise<void> => {
-    setAsking(true);
-    setNotUsed(false);
-    setError(null);
+  const [state, setState] = useState<'ready' | 'asking' | 'not-used'>('ready');
+  const [why, setWhy] = useState<string | null>(null);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const walletId = walletIdOf(secret);
+  const isPaying = useSyncExternalStore(followSendsBeingMade, () => isMakingOne(walletId));
+  const send = async (): Promise<void> => {
+    setState('asking');
+    setWhy(null);
     try {
+      pending.saidToMatch(Date.now());
       const proved = await askAgain('add-device');
+      if (!here.current) return;
       if (proved === null) {
-        setNotUsed(true);
+        setState('not-used');
         return;
       }
-      // Sealed only from this press, after the person has compared the numbers, and for the pairing they compared.
-      if (pendingRef.current !== pending) return;
-      setSealed(walletSealedFor(proved, pending, secret));
-      setStep('sealed');
-    } catch (e) {
-      setError(describeFailure(e));
-    } finally {
-      setAsking(false);
+      setState('ready');
+      // Records made while a payment leaves could go without it, and the new device would let it be made again.
+      if (isMakingOne(walletId)) setWhy(say('offer.paying'));
+      else {
+        const sent = await walletSealedFor(proved, pending, secret);
+        if (here.current) go({ of: 'sealed', pending, sent, isAgain: false });
+      }
+    } catch (cause) {
+      if (!here.current) return;
+      setState('ready');
+      if (isOutOfTime(cause)) go({ of: 'out-of-time', isAgain: false });
+      else setWhy(whyNotAdded(say, cause));
     }
   };
+  return { state, why, isPaying, send };
+}
 
+/** The number, and the wallet sealed only once the person says that both screens show it and uses their passkey. */
+function Digits({
+  pending,
+  reveal,
+  secret,
+  go
+}: {
+  readonly pending: PendingOffer;
+  readonly reveal: Reveal;
+  readonly secret: Secret;
+  readonly go: Go;
+}): ReactNode {
+  const say = useText();
+  const { state, why, isPaying, send } = useSending(pending, secret, go);
+  const walletId = walletIdOf(secret);
   return (
-    <>
-      <h1>Compare the two numbers.</h1>
-      <p className="lede">
-        This machine says the number below. The new machine shows its own, computed there and never sent. Look at both
-        screens yourself.
-      </p>
-      <div className="digits-big" data-testid="offer-digits" aria-label="This machine's number">
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say('offer.second-codes')}</h1>
+      <CodeRun payload={reveal.answer} caption={say('offer.point-theirs')} testId="offer-reveal" />
+      <p className="m-0">{say('offer.type-there')}</p>
+      <div className="digits-big" data-testid="offer-digits" aria-label={say('pair.this-number')}>
         {reveal.digits}
       </div>
-      <QrPanel
-        payload={reveal.ephemeralPublic}
-        caption="First, show this to the new machine: it needs it to compute its own number"
-        testId="offer-reveal"
-      />
+      <StatusAlert tone="warning" role={null} title={say('offer.only-yours')}>
+        {say('offer.only-yours-why')}
+      </StatusAlert>
+      <StaysHere walletId={walletId} />
+      <p className="m-0 text-muted-foreground">{say('offer.other-tab')}</p>
+      {isPaying && <StatusAlert role="status" title={say('offer.paying')} />}
+      {state === 'not-used' && <PasskeyNotUsed nothingWas="sent" walletId={walletId} />}
+      <ErrorNote message={why} />
+      <h2 className="m-0">{say('offer.same-number')}</h2>
       <div className="match-actions">
-        <button
-          type="button"
-          className="danger big"
-          onClick={() => {
-            pendingRef.current = null;
-            setStep('stopped');
-          }}
-        >
-          They do NOT match: stop
-        </button>
-        <button
-          type="button"
-          className="primary big"
-          disabled={asking}
-          onClick={() => {
-            if (pendingRef.current !== null) void send(pendingRef.current);
-          }}
-        >
-          They match: send the wallet
-        </button>
+        <Button type="button" disabled={state === 'asking' || isPaying} onClick={() => void send()}>
+          {say('offer.yes')}
+        </Button>
+        <Button type="button" variant="destructive" onClick={() => go({ of: 'stopped' })}>
+          {say('offer.no')}
+        </Button>
       </div>
-      <p className="muted small" style={{ marginTop: '0.75rem' }}>
-        Different numbers mean the machines are not talking to each other. To stop is the safe answer and costs one
-        restart.
-      </p>
-      {notUsed && <PasskeyNotUsed nothingWas="sent" walletId={walletIdOf(secret)} />}
-      <ErrorNote message={error} />
-    </>
+    </div>
   );
 }
 
-function offerCommitment(o: Offering, commitment: string): ReactNode {
-  const { error, setError, pendingRef, setReveal, setStep } = o;
+/** Whether a payment was written down since the wallet was sealed, by this tab or by another. */
+function useLeftSince(walletId: string, { sendsSeen }: SealedToGo): boolean {
+  const sends = useDrawn(walletId, 'sends') ?? [];
+  return sends.some((row) => !sendsSeen.has(nameOfSend(row)));
+}
 
+/** A payment that the new device cannot know of. @param children what can still be done about it. */
+function LeftSince({ children }: { readonly children?: ReactNode }): ReactNode {
+  const say = useText();
   return (
-    <>
-      <h1>Now show this back, then read its answer.</h1>
-      <p className="lede">
-        This code commits this machine to its half of the pairing before the number exists, which is what makes the
-        number worth comparing at all.
-      </p>
-      <QrPanel payload={commitment} caption="Scan this on the new machine" testId="offer-commitment" />
-      <section className="card">
-        <h2>Then the new machine answers with a code of its own</h2>
-        <ScanInput
-          label="The new machine's answer"
-          actionLabel="Use this answer"
-          onPayload={(nonce) => {
-            const pending = pendingRef.current;
-            if (!pending) return;
-            setError(null);
-            try {
-              setReveal(revealAndShow(pending, nonce, Date.now()));
-              setStep('digits');
-            } catch (e) {
-              setError(describeFailure(e));
-            }
-          }}
-        />
-      </section>
-      <ErrorNote message={error} />
-      <p>
-        <a href={hrefOf('home')}>← Back (abandons this pairing)</a>
-      </p>
-    </>
+    <StatusAlert tone="warning" role="alert" title={say('offer.left-since')}>
+      <p className="m-0">{say('offer.left-since-what')}</p>
+      {children}
+    </StatusAlert>
   );
 }
 
-function offerScan(o: Offering): ReactNode {
-  const { error, setError, pendingRef, setCommitment, setStep } = o;
-
+function Sealed({
+  sent,
+  isAgain,
+  pending,
+  secret,
+  go
+}: Sent & {
+  readonly pending: PendingOffer;
+  readonly secret: Secret;
+  readonly go: Go;
+}): ReactNode {
+  const say = useText();
+  const walletId = walletIdOf(secret);
+  const { state, why, isPaying, send } = useSending(pending, secret, (next) =>
+    go('isAgain' in next ? { ...next, isAgain: true } : next)
+  );
+  const leftSince = useLeftSince(walletId, sent);
   return (
-    <>
-      <h1>Add another device.</h1>
-      <p className="lede">
-        Puts this wallet on a second machine. On the new machine, open <em>&ldquo;Move it onto this machine&rdquo;</em>{' '}
-        and it shows a code. Read that code here.
-      </p>
-      <p className="muted small">
-        Codes last a few minutes on purpose. You will compare a two-digit number across both screens before anything
-        moves, and nothing is sent until you say the numbers match.
-      </p>
-      <section className="card">
-        <h2>The new machine&rsquo;s code</h2>
-        <ScanInput
-          label="The code the new machine shows"
-          actionLabel="Use this code"
-          onPayload={(code) => {
-            setError(null);
-            try {
-              const begun = beginOffer(code, Date.now());
-              pendingRef.current = begun.pending;
-              setCommitment(begun.message.commitment);
-              setStep('commitment');
-            } catch (e) {
-              setError(describeFailure(e));
-            }
-          }}
-        />
-      </section>
-      <ErrorNote message={error} />
-      <p>
-        <a href={hrefOf('home')}>← Back to your wallet</a>
-      </p>
-    </>
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say('offer.last-codes')}</h1>
+      <p className="m-0 text-muted-foreground">{say('offer.last-what')}</p>
+      {leftSince && (
+        <LeftSince>
+          <p className="m-0 mt-1">{say('offer.make-again-if')}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-3"
+            disabled={state === 'asking' || isPaying}
+            onClick={() => void send()}
+          >
+            {say('offer.make-again')}
+          </Button>
+        </LeftSince>
+      )}
+      {isPaying && <StatusAlert role="status" title={say('offer.paying-again')} />}
+      {state === 'not-used' && (
+        <PasskeyNotUsed nothingWas="made-again" walletId={walletId}>
+          <p className="m-0">{say('offer.codes-as-before')}</p>
+        </PasskeyNotUsed>
+      )}
+      <ErrorNote message={why} />
+      <CodeRun payload={sent.sealed} caption={say('offer.point-theirs')} testId="offer-sealed" />
+      {sent.isWithoutDetails && <StatusAlert role={null} title={say('offer.no-details')} />}
+      <StatusAlert tone="warning" role={null} title={say('offer.do-not-send')}>
+        {say('offer.do-not-send-why')}
+      </StatusAlert>
+      <StaysHere walletId={walletId} />
+      <p className="m-0 text-sm text-muted-foreground">{say('pair.closes')}</p>
+      <div>
+        <Button type="button" onClick={() => go({ of: 'done', sent, isAgain })}>
+          {say('offer.has-them')}
+        </Button>
+      </div>
+    </div>
   );
 }
 
-/** The screen on the device that has the wallet: read the new device's code, compare numbers, send. */
-export function OfferDevice({ secret }: { readonly secret: Secret }): ReactNode {
-  const offering = useOffering();
-  const { step, sealed, reveal, commitment } = offering;
+function NowFinishThere({ sent, isAgain, walletId }: Sent & { readonly walletId: string }): ReactNode {
+  const say = useText();
+  const leftSince = useLeftSince(walletId, sent);
+  return (
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say('offer.finish')}</h1>
+      <p className="m-0 text-muted-foreground">{say('offer.finish-how')}</p>
+      {leftSince && <LeftSince />}
+      {isAgain && <StatusAlert tone="warning" role={null} title={say('offer.first-codes')} />}
+      <StatusAlert tone="warning" role={null} title={say('offer.do-not-clear')}>
+        {say('offer.do-not-clear-why')}
+      </StatusAlert>
+      <StaysHere walletId={walletId} />
+      <BackToTheWallet name={say('words.to-wallet')} />
+    </div>
+  );
+}
 
-  if (step === 'stopped') return offerStopped(offering);
-  if (step === 'sealed' && sealed !== null) return offerSealed(sealed);
-  if (step === 'digits' && reveal !== null) return <Digits offering={offering} reveal={reveal} secret={secret} />;
-  if (step === 'commitment' && commitment !== null) return offerCommitment(offering, commitment);
-  return offerScan(offering);
+/** It ended with nothing sent. @param says why, and what to do. */
+function Stopped({
+  title,
+  says,
+  go,
+  children
+}: {
+  readonly title: string;
+  readonly says: readonly string[];
+  readonly go: Go;
+  readonly children?: ReactNode;
+}): ReactNode {
+  const say = useText();
+  return (
+    <div className="flex flex-col gap-5">
+      <h1 className="m-0">{say(title)}</h1>
+      {says.map((key) => (
+        <p key={key} className="m-0 text-muted-foreground">
+          {say(key)}
+        </p>
+      ))}
+      {children}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" onClick={() => go({ of: 'scan' })}>
+          {say('pair.start-again')}
+        </Button>
+        <BackToTheWallet name={say('pair.back')} />
+      </div>
+    </div>
+  );
 }

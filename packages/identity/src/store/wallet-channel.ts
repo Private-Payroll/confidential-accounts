@@ -1,5 +1,5 @@
 /** The channel over which every page and worker of this browser hears what another did to the wallet's records. */
-import { isFields } from './wallet-row.js';
+import { isFields } from '../value-checks.js';
 
 /** Opens the channel. What is said on it reaches every other holder in this browser, workers and this tab's own included. */
 export const openWalletChannel = (): BroadcastChannel => new BroadcastChannel('midnight-wallet');

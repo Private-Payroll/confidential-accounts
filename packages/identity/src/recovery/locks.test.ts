@@ -40,7 +40,7 @@ describe('a piece locked to another wallet', () => {
     const piece = crypto.getRandomValues(new Uint8Array(43));
 
     const locked = lockPiece(piece, THEIRS, MINE);
-    expect(hex(unlockPiece(locked, theirs))).toBe(hex(piece));
+    expect(hex(unlockPiece(locked, theirs)) === hex(piece)).toBe(true);
     refuses(() => unlockPiece(locked, recoveryKeypair(me)), 'wrong-key');
   });
 
@@ -48,7 +48,7 @@ describe('a piece locked to another wallet', () => {
     /* The key is made from the identity each time, so a rebuilt wallet opens the piece with nothing kept. */
     const locked = lockPiece(new Uint8Array([1, 2, 3, 4]), MINE, THEIRS);
     const rebuilt = recoveryKeypair(identityFromWords(TEST_MNEMONIC));
-    expect(hex(unlockPiece(locked, rebuilt))).toBe(hex(new Uint8Array([1, 2, 3, 4])));
+    expect(hex(unlockPiece(locked, rebuilt)) === hex(new Uint8Array([1, 2, 3, 4]))).toBe(true);
   });
 
   it('produces a DIFFERENT sealed value every time, from the same piece and key', () => {
@@ -102,7 +102,7 @@ describe('the recovery key that gets published', () => {
     const address = addressFor(me.money.zswap, 'preprod');
     expect(recoveryKeyOf(me)).not.toContain('mn_shield');
     refuses(() => lockPiece(new Uint8Array(43), address.bech32, MINE), 'not-a-recovery-key');
-    expect(recoveryKeyOf(me)).not.toBe(toBase64Url(me.money.zswap));
+    expect(recoveryKeyOf(me) === toBase64Url(me.money.zswap)).toBe(false);
   });
 
   it('refuses a key of the wrong length rather than locking to nothing', () => {
@@ -129,7 +129,7 @@ describe('a locked piece is still a piece', () => {
 
     const stored = guardians.map((g, i) => lockPiece(set.pieces[i]!.bytes, recoveryKeyOf(g), MINE));
     const opened = stored.map((locked, i) => unlockPiece(locked, recoveryKeypair(guardians[i]!)));
-    expect(hex(await combinePieces(opened))).toBe(hex(secret));
+    expect(hex(await combinePieces(opened)) === hex(secret)).toBe(true);
   });
 });
 

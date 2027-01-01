@@ -110,6 +110,29 @@ export interface Page {
   holdsLinkToken?: true;
 }
 
+/* A section a company's settings and a person's own both list is written once, and each gives it its address. */
+const IN_BOTH_SETTINGS = {
+  appearance: {
+    name: (t) => t('page.settingsAppearance.name'),
+    words: (t) => t('page.settingsAppearance.words'),
+    icon: PaintBoardIcon,
+    shows: { screen: onDemand(() => import('./screens/appearance.js'), 'Appearance', 'appearance') }
+  },
+  language: {
+    name: (t) => t('page.settingsLanguage.name'),
+    words: (t) => t('page.settingsLanguage.words'),
+    icon: LanguageSquareIcon,
+    shows: { screen: onDemand(() => import('./screens/language.js'), 'LanguageSettings', 'language') }
+  },
+  account: {
+    name: (t) => t('page.settingsAccount.name'),
+    icon: UserAccountIcon,
+    shows: {
+      screen: onDemand(() => import('./screens/account-and-devices.js'), 'AccountAndDevices', 'account-and-devices')
+    }
+  }
+} satisfies Record<string, Pick<Page, 'name' | 'words' | 'icon' | 'shows'>>;
+
 /** The list, in the menu's order within each group and the order a section lists its pages in. */
 export const PAGES = {
   landing: {
@@ -356,32 +379,24 @@ export const PAGES = {
   },
   settingsAppearance: {
     path: '/settings/appearance',
-    name: (t) => t('page.settingsAppearance.name'),
-    words: (t) => t('page.settingsAppearance.words'),
-    icon: PaintBoardIcon,
+    ...IN_BOTH_SETTINGS.appearance,
     group: null,
     inside: 'settings',
-    audience: 'company',
-    shows: { screen: onDemand(() => import('./screens/appearance.js'), 'Appearance', 'appearance') }
+    audience: 'company'
   },
   settingsLanguage: {
     path: '/settings/language',
-    name: (t) => t('page.settingsLanguage.name'),
-    words: (t) => t('page.settingsLanguage.words'),
-    icon: LanguageSquareIcon,
+    ...IN_BOTH_SETTINGS.language,
     group: null,
     inside: 'settings',
-    audience: 'company',
-    shows: { screen: onDemand(() => import('./screens/language.js'), 'LanguageSettings', 'language') }
+    audience: 'company'
   },
   settingsAccount: {
     path: '/settings/account',
-    name: (t) => t('page.settingsAccount.name'),
-    icon: UserAccountIcon,
+    ...IN_BOTH_SETTINGS.account,
     group: null,
     inside: 'settings',
-    audience: 'company',
-    shows: { comingSoon: (t) => t('page.settingsAccount.soon') }
+    audience: 'company'
   },
   settingsNotifications: {
     path: '/settings/notifications',
@@ -452,32 +467,24 @@ export const PAGES = {
   },
   payAppearance: {
     path: '/pay/settings/appearance',
-    name: (t) => t('page.settingsAppearance.name'),
-    words: (t) => t('page.settingsAppearance.words'),
-    icon: PaintBoardIcon,
+    ...IN_BOTH_SETTINGS.appearance,
     group: null,
     inside: 'paySettings',
-    audience: 'employee',
-    shows: { screen: onDemand(() => import('./screens/appearance.js'), 'Appearance', 'appearance') }
+    audience: 'employee'
   },
   payLanguage: {
     path: '/pay/settings/language',
-    name: (t) => t('page.settingsLanguage.name'),
-    words: (t) => t('page.settingsLanguage.words'),
-    icon: LanguageSquareIcon,
+    ...IN_BOTH_SETTINGS.language,
     group: null,
     inside: 'paySettings',
-    audience: 'employee',
-    shows: { screen: onDemand(() => import('./screens/language.js'), 'LanguageSettings', 'language') }
+    audience: 'employee'
   },
   payAccount: {
     path: '/pay/settings/account',
-    name: (t) => t('page.settingsAccount.name'),
-    icon: UserAccountIcon,
+    ...IN_BOTH_SETTINGS.account,
     group: null,
     inside: 'paySettings',
-    audience: 'employee',
-    shows: { comingSoon: (t) => t('page.settingsAccount.soon') }
+    audience: 'employee'
   },
   payNotifications: {
     path: '/pay/settings/notifications',

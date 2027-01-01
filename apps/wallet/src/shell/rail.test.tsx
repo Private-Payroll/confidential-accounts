@@ -222,7 +222,7 @@ describe('the theme picker is the list, not a toggle', () => {
     expect(trigger).not.toBeNull();
     fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
     fireEvent.click(found(trigger));
-    await screen.findByText('Follow this machine');
+    await screen.findByText('Follow this device');
     const offered = [...document.querySelectorAll('[data-theme-option]')].map((item) =>
       item.getAttribute('data-theme-option')
     );
@@ -234,7 +234,7 @@ describe('the theme picker is the list, not a toggle', () => {
     const trigger = document.querySelector('[data-theme-choice]');
     fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
     fireEvent.click(found(trigger));
-    await screen.findByText('Follow this machine');
+    await screen.findByText('Follow this device');
     fireEvent.click(screen.getByText('Light'));
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('light');
@@ -250,13 +250,13 @@ describe('the theme picker is the list, not a toggle', () => {
       const trigger = document.querySelector('[data-theme-choice]');
       fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
       fireEvent.click(found(trigger));
-      await screen.findByText('Follow this machine');
+      await screen.findByText('Follow this device');
     };
     await open();
     fireEvent.click(screen.getByText('Light'));
     await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('light'));
     await open();
-    fireEvent.click(screen.getByText('Follow this machine'));
+    fireEvent.click(screen.getByText('Follow this device'));
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     });

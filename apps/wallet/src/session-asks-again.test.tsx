@@ -3,11 +3,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { askToPair, beginOffer, newSecret, revealAndShow, type Secret } from 'midnight-identity';
+import { toBase64Url } from 'midnight-identity/passkey/bytes';
 import { testPasskey } from 'midnight-identity/store/browser-store.test-support';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AskWhy } from './session/proved.js';
+import type { AskWhy, Proved } from './session/proved.js';
+import { walletSealedFor } from './session/sealed-for.js';
 import { anOpenSession, reachesPhase } from './testing/open-session.js';
 import { act, cleanup } from './testing/render.js';
 import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
@@ -27,7 +30,7 @@ describe('a passkey asked again', () => {
     await aWalletHere({ name: 'Another', passkeys: [testPasskey('cred-other')] });
     const { now, prompt } = await anOpenSession();
     await act(() => now().askAgain('send'));
-    /* RED WHEN: another wallet’s passkey, or a phone in place of this machine, is offered. */
+    /* RED WHEN: another wallet’s passkey, or a phone in place of this device, is offered. */
     expect(prompt).toHaveBeenCalledOnce();
     expect(prompt.mock.lastCall?.[0].publicKey.allowCredentials).toMatchObject([{ transports: ['internal'] }]);
     expect(prompt.mock.lastCall?.[0].publicKey.allowCredentials).toHaveLength(1);
@@ -55,12 +58,30 @@ describe('a passkey asked again', () => {
     expect(() => pieces?.use('make-pieces', walletId)).toThrow(/nothing was done/u);
   });
 
+  it('seals the open wallet for another device once, and no other wallet', async () => {
+    const secret = newSecret();
+    const { now } = await anOpenSession({ secret });
+    const { pending } = beginOffer(askToPair(Date.now()).code, Date.now());
+    revealAndShow(pending, toBase64Url(new Uint8Array(16)), Date.now());
+    pending.saidToMatch(Date.now());
+    const seals = async (which: Secret, kept?: Proved<'add-device'>): Promise<Proved<'add-device'>> => {
+      const proved = kept ?? (await act(() => now().askAgain('add-device')));
+      if (proved === null) throw new Error('the passkey was not used');
+      await walletSealedFor(proved, pending, which);
+      return proved;
+    };
+    const used = await seals(secret);
+    /* RED WHEN: one passkey sends the wallet to a second device, or sends a wallet that it was not asked for. */
+    await expect(seals(secret, used).then(() => 'sealed')).rejects.toThrow(/nothing was done/u);
+    await expect(seals(newSecret()).then(() => 'sealed')).rejects.toThrow(/nothing was done/u);
+  });
+
   it('that is not used changes nothing', async () => {
     const { now, prompt } = await anOpenSession();
     const { phase } = now();
     prompt.mockImplementationOnce(cancelled);
     expect(await act(() => now().askAgain('send'))).toBeNull();
-    expect(now().phase).toBe(phase);
+    expect(now().phase === phase).toBe(true);
     expect(now().error).toBeNull();
   });
 
@@ -108,5 +129,5 @@ it('is taken by the one place that cuts a wallet into pieces, seals it for a dev
     .filter((name) => /\.tsx?$/u.test(name) && !/\.test(-support)?\./u.test(name))
     .filter((name) => /\b(?:splitSecret|sealKeys|wordsFromSecret)\b/u.test(readFileSync(join(src, name), 'utf8')));
   /* RED WHEN: a later screen hands the wallet over without its passkey asked for it. */
-  expect(does).toEqual(['session/asked-first.ts']);
+  expect(does.sort()).toEqual(['session/asked-first.ts', 'session/sealed-for.ts']);
 });

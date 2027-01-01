@@ -48,7 +48,7 @@ describe('landing a wallet', () => {
     expect(values(other.of(id).drawn(names))).toEqual(['Mine']);
     expect(values(other.of(OF_THE_BROWSER).drawn(openLast))).toEqual([id]);
     expect(other.passkeysOf(id)).toEqual([passkey]);
-    expect(await other.openRoot(id)).toEqual(root);
+    expect(Buffer.from(await other.openRoot(id)).equals(root)).toBe(true);
   });
 
   it('keeps one of two first wallets made at once, and refuses the other', async () => {
@@ -64,7 +64,7 @@ describe('landing a wallet', () => {
     expect(landings.find((l) => l.status === 'rejected')).toMatchObject({ reason: { code: 'unseen' } });
     const [kept] = one.wallets();
     expect(one.wallets()).toHaveLength(1);
-    await expect(browser.tab().openRoot(kept?.id ?? '')).resolves.toHaveLength(32);
+    expect((await browser.tab().openRoot(kept?.id ?? '')).length).toBe(32);
   });
 
   it('lands the same root from two tabs at once, and it still opens', async () => {
@@ -75,7 +75,7 @@ describe('landing a wallet', () => {
     );
     /* RED WHEN: a root and a key of two different landings meet in one row. */
     expect(new Set(ids)).toEqual(new Set([walletIdOf(root)]));
-    expect(await browser.tab().openRoot(walletIdOf(root))).toEqual(root);
+    expect(Buffer.from(await browser.tab().openRoot(walletIdOf(root))).equals(root)).toBe(true);
   });
 
   it('comes back over a wallet that no longer opens, under a new key and with every other record', async () => {
@@ -85,11 +85,11 @@ describe('landing a wallet', () => {
     const id = await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('old')], records, seen: [] });
     await editRow(id, { key: undefined });
     const later = browser.tab();
-    await expect(later.openRoot(id)).rejects.toMatchObject({ code: 'unopenable' });
+    await expect(later.openRoot(id).then(() => 'opened')).rejects.toMatchObject({ code: 'unopenable' });
     /* RED WHEN: a read that finds no key makes one, and what the old one sealed is lost for good. */
     expect(await rowOf(id)).not.toHaveProperty('key');
     await later.landWallet({ root, arrived: 'recovered', passkeys: [testPasskey('new')], seen: [] });
-    expect(await later.openRoot(id)).toEqual(root);
+    expect(Buffer.from(await later.openRoot(id)).equals(root)).toBe(true);
     /* RED WHEN: a wallet brought back is given a new passkey in the place of those that still open it. */
     expect(later.passkeysOf(id).map((p) => p.credentialId)).toEqual(['old', 'new']);
     expect(later.wallets()).toMatchObject([{ arrived: 'made' }]);
@@ -108,7 +108,12 @@ describe('landing a wallet', () => {
     });
     expect((await rowOf(id)).root).toEqual(before.root);
     /* RED WHEN: a root whose fingerprint is not the id it is kept under is handed out as that wallet. */
-    await expect(browser.tab().openRoot(id)).rejects.toMatchObject({ code: 'damaged' });
+    await expect(
+      browser
+        .tab()
+        .openRoot(id)
+        .then(() => 'opened')
+    ).rejects.toMatchObject({ code: 'damaged' });
   });
 
   it('writes over no row of a newer version', async () => {
@@ -117,7 +122,7 @@ describe('landing a wallet', () => {
     const id = await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await editRow(id, { v: 2 });
     await expect(tab.landWallet({ root, arrived: 'made', seen: [id] })).rejects.toMatchObject({ code: 'newer' });
-    await expect(tab.openRoot(id)).rejects.toMatchObject({ code: 'newer' });
+    await expect(tab.openRoot(id).then(() => 'opened')).rejects.toMatchObject({ code: 'newer' });
     await expect(tab.keepPasskey(id, testPasskey('a'))).rejects.toMatchObject({ code: 'newer' });
     await expect(tab.forgetWallet(id)).rejects.toMatchObject({ code: 'newer' });
     expect((await rowOf(id)).v).toBe(2);
@@ -127,9 +132,9 @@ describe('landing a wallet', () => {
     const tab = browser.tab();
     const root = newSecret();
     const plan = (rebuiltAt: number, holder: string) => ({
-      threshold: 1,
+      threshold: 2,
       rebuiltAt,
-      pieces: [{ holder, label: holder, lastVerified: null }]
+      pieces: [holder, `${holder} too`].map((place) => ({ holder: place, label: place, lastVerified: null }))
     });
     const mark = (counter: number) => ({ kind: marks, sub: ['me'], value: { counter, digest: String(counter) } });
     const name = (value: string) => ({ kind: names, sub: ['wallet'], value });
@@ -232,7 +237,7 @@ describe('landing a wallet', () => {
       replaces: old
     });
     expect(tab.wallets().find((w) => w.id === old)?.replacedBy).toBe(id);
-    await expect(tab.openRoot(old)).resolves.toHaveLength(32);
+    expect((await tab.openRoot(old)).length).toBe(32);
   });
 });
 
@@ -273,7 +278,7 @@ describe('a wallet open in a tab whose row was spoiled', () => {
     expect(tab.passkeysOf(id)).toMatchObject([{ credentialId: 'a' }]);
     await tab.landWallet({ root, arrived: 'made', seen: [] });
     const later = browser.tab();
-    expect(await later.openRoot(id)).toEqual(root);
+    expect(Buffer.from(await later.openRoot(id)).equals(root)).toBe(true);
     /* RED WHEN: a wallet is kept again as its spoiled row says, with no passkey that opens it. */
     expect(later.passkeysOf(id)).toMatchObject([{ credentialId: 'a' }]);
   });
@@ -335,7 +340,7 @@ describe('adding a passkey', () => {
     ]);
     /* RED WHEN: a passkey is added by writing back a whole row read earlier. */
     await one.keepPasskey(id, testPasskey('a', { signCount: 4 }));
-    expect(await browser.tab().openRoot(id)).toEqual(root);
+    expect(Buffer.from(await browser.tab().openRoot(id)).equals(root)).toBe(true);
     expect(one.passkeysOf(id)).toMatchObject([{ credentialId: 'first' }, { credentialId: 'a', signCount: 4 }]);
   });
 
@@ -356,7 +361,7 @@ describe('adding a passkey', () => {
     /* RED WHEN: one unreadable passkey makes the wallet read as damaged, or vanishes unsaid. */
     expect(later.wallets()).toMatchObject([{ state: 'whole', passkeysDamaged: 1 }]);
     expect(later.passkeysOf(id).map((p) => p.credentialId)).toEqual(['good']);
-    expect(await later.openRoot(id)).toEqual(root);
+    expect(Buffer.from(await later.openRoot(id)).equals(root)).toBe(true);
     await later.keepPasskey(id, testPasskey('more'));
     expect((await rowOf(id)).passkeys).toHaveLength(3);
   });
@@ -379,7 +384,7 @@ describe('adding a passkey', () => {
     const keys = await browser.raw(DB, 'records', 'readonly', (s) => s.getAllKeys());
     for (const key of keys) await browser.raw(DB, 'records', 'readwrite', (s) => s.put('nonsense', key));
     const later = browser.tab();
-    expect(await later.openRoot(id)).toEqual(root);
+    expect(Buffer.from(await later.openRoot(id)).equals(root)).toBe(true);
     expect(later.passkeysOf(id)).toHaveLength(1);
     /* RED WHEN: a row that cannot be read is told as no row. */
     expect(later.of(id).drawn(sends)).toMatchObject([{ whole: false, why: { code: 'damaged' } }]);

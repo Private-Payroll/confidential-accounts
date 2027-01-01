@@ -85,16 +85,16 @@ export function ThisWallet({
 
       <StatusAlert tone="info" role={null} title="There is no way to throw a device off.">
         <p className="m-0">
-          A device that has this account keeps it. Pairing hands the account to another machine and the two are then
+          A device that has this account keeps it. Pairing hands the account to another device and the two are then
           strangers: there is no register of them, no channel between them, and nothing in this wallet can take an
-          account back off a machine that already holds it.
+          account back off a device that already holds it.
         </p>
         <p className="mt-2 mb-0">
           So the answer to a lost or stolen device is not to revoke it. It is to{' '}
           <a className="text-primary underline-offset-4 hover:underline" href={hrefOf('send')}>
             move the money
           </a>{' '}
-          to a wallet that machine does not have.
+          to a wallet that device does not have.
         </p>
       </StatusAlert>
     </Section>

@@ -6,21 +6,13 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, useText } from 'vaults-ui';
 
 import { useDrawn } from '../accounts/drawn.js';
-import { nightFromStars } from '../chain/amount.js';
 import { letGoOfUnread, sendRecordsFor, understoodSend } from '../chain/pending.js';
 import { isAskedAbout, type PendingOutcome, type PendingSend, sendsIn, type UnreadSend } from '../chain/send-record.js';
 import { followSendsBeingMade, seenStopped, type StoppedUnseen, stoppedUnseen } from '../chain/sends-being-made.js';
 import { askedOf, followedByTheWorker, type FollowsSends } from '../chain/sends-followed-here.js';
 import type { WalletAsks } from '../chain/wallet-asks.js';
 import { ErrorNote } from '../components/ui.js';
-
-const paidIn = ({
-  stars,
-  recipientBech32
-}: {
-  readonly stars: string | bigint;
-  readonly recipientBech32: string;
-}): string => `${nightFromStars(BigInt(stars))} tNIGHT to ${recipientBech32.slice(0, 20)}…${recipientBech32.slice(-8)}`;
+import { paymentWords } from '../lib/payment-words.js';
 
 /** One payment not settled yet, with what identifies it elsewhere. */
 function StillConfirming({ sent }: { readonly sent: PendingSend }): ReactNode {
@@ -29,8 +21,8 @@ function StillConfirming({ sent }: { readonly sent: PendingSend }): ReactNode {
     <section className="warn-banner" role="status" aria-label="A payment is still confirming">
       <h2>A payment is still confirming.</h2>
       <p className="small">
-        {paidIn(sent)}, handed to the network {new Date(sent.submittedAt).toLocaleString()}. Whether it went through is
-        not known yet. This wallet is watching the chain while it is open, and shows the result here.{' '}
+        {paymentWords(sent)}, handed to the network {new Date(sent.submittedAt).toLocaleString()}. Whether it went
+        through is not known yet. This wallet is watching the chain while it is open, and shows the result here.{' '}
         <strong>Do not send this payment again</strong>; the send screen refuses it while this one is unresolved.
       </p>
       {sent.unsaved === true && <p className="small">{say('home.sends.unsaved')}</p>}
@@ -77,7 +69,7 @@ function Sent({
           )}
         </CardTitle>
         <CardDescription>
-          {paidIn(sent)}, submitted {when}.{' '}
+          {paymentWords(sent)}, submitted {when}.{' '}
           {isSeen ? 'Confirmed on the chain by its identifier.' : say('send.unseen.says')}
         </CardDescription>
       </CardHeader>
@@ -108,7 +100,7 @@ function Failed({
           A payment did not go through.
         </CardTitle>
         <CardDescription>
-          {paidIn(sent)}, submitted {new Date(sent.submittedAt).toLocaleString()}.
+          {paymentWords(sent)}, submitted {new Date(sent.submittedAt).toLocaleString()}.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -138,7 +130,7 @@ function NotShown({
           {title}
         </CardTitle>
         <CardDescription>
-          {paidIn(sent)}. {says}
+          {paymentWords(sent)}. {says}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -163,7 +155,7 @@ function Stopped({ stopped }: { readonly stopped: StoppedUnseen }): ReactNode {
         <CardTitle role="heading" aria-level={3}>
           A payment did not go through.
         </CardTitle>
-        <CardDescription>{paidIn(payment)}.</CardDescription>
+        <CardDescription>{paymentWords(payment)}.</CardDescription>
       </CardHeader>
       <CardContent>
         <div className="error">{why.code === undefined ? why.message : say(`send.refused.${why.code}`)}</div>

@@ -5,6 +5,8 @@ import { accountPath } from 'vaults-core/midnight/account-paths.js';
 /** The path that answers who is signed in now. */
 export const WHO_IS_SIGNED_IN = '/api/me';
 
+const SIGN_INS = '/api/me/sessions';
+
 /** A request as a page's asks send it: a path, and how to ask it. */
 export type PathAsk<R> = (
   path: string,
@@ -22,6 +24,9 @@ export interface PersonAsks<R> {
   keepSavedKeys(kept: unknown): Promise<R>;
   companies(): Promise<R>;
   companyNamed(company: string): Promise<R>;
+  signIns(): Promise<R>;
+  endSignIn(id: string, signal: AbortSignal): Promise<R>;
+  endOtherSignIns(signal: AbortSignal): Promise<R>;
 }
 
 /** How an ask that posts is sent: as a POST, with `body` as its JSON when there is one. */
@@ -40,5 +45,8 @@ export const personAsks = <R>(call: PathAsk<R>): PersonAsks<R> =>
     savedKeys: () => call('/api/me/keys'),
     keepSavedKeys: (kept) => call('/api/me/keys', { method: 'PUT', body: JSON.stringify(kept) }),
     companies: () => call('/api/accounts'),
-    companyNamed: (company) => call(accountPath(company, '/unlock'), posted())
+    companyNamed: (company) => call(accountPath(company, '/unlock'), posted()),
+    signIns: () => call(SIGN_INS),
+    endSignIn: (id, signal) => call(`${SIGN_INS}/${encodeURIComponent(id)}/revoke`, { ...posted(), signal }),
+    endOtherSignIns: (signal) => call(`${SIGN_INS}/others/revoke`, { ...posted(), signal })
   });

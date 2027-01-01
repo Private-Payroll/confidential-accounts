@@ -6,10 +6,5 @@ import { type WaysBack, waysIn } from '../accounts/can-come-back.js';
 
 export function waysBackOf(walletId: string): WaysBack {
   const rows = walletStore().of(walletId);
-  return waysIn(
-    walletId,
-    rows.drawn(WalletKinds.words),
-    rows.drawn(WalletKinds.pieces),
-    rows.drawn(WalletKinds.piecesUsed)
-  );
+  return waysIn(rows.drawn(WalletKinds.words), rows.drawn(WalletKinds.pieces), rows.drawn(WalletKinds.piecesUsed));
 }

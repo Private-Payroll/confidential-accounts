@@ -186,6 +186,7 @@
   .lede {
     color: var(--muted-foreground);
     font-size: 1.05rem;
+    overflow-wrap: anywhere;
   }
   .muted {
     color: var(--muted-foreground);
@@ -726,13 +727,19 @@
 
   .qr-block {
     margin: 1rem 0;
+    text-align: center;
   }
   .qr-panel {
     background: #fff;
     border-radius: calc(var(--radius) * 0.8);
     padding: 0.9rem;
+    margin-inline: auto;
     width: 15rem;
     max-width: 100%;
+  }
+  /* A run is read across a table in a few seconds, so its codes are drawn larger. */
+  [data-code-run] .qr-panel {
+    width: 20rem;
   }
   .qr-panel svg {
     display: block;
@@ -746,6 +753,7 @@
     font-family: var(--font-mono);
     font-size: 0.78rem;
     word-break: break-all;
+    text-align: start;
     background: var(--muted);
     border: 1px solid var(--border);
     border-radius: calc(var(--radius) * 0.8);
@@ -780,7 +788,7 @@
     margin: 1rem 0 0.5rem;
   }
   .match-actions > button {
-    flex: 1 1 14rem;
+    flex: 1 1 auto;
   }
   .match-confirm {
     flex: 1 1 14rem;
@@ -806,6 +814,9 @@
     display: block;
     width: 100%;
     max-width: 22rem;
+    /* The square that is read, and no more. */
+    aspect-ratio: 1;
+    object-fit: cover;
     border-radius: calc(var(--radius) * 0.8);
     border: 1px solid var(--input);
     margin-bottom: 0.5rem;
@@ -865,7 +876,6 @@
       letter-spacing: 0.3em;
       padding-left: 0.3em;
     }
-    .match-actions > button,
     .match-confirm {
       flex-basis: 100%;
     }

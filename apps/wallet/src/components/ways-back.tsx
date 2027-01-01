@@ -41,7 +41,8 @@ export function WaysBackRows({
   walletId,
   ways,
   leads = false,
-  isSaid = false
+  isSaid = false,
+  children
 }: {
   readonly walletId: string;
   readonly ways: WaysBack;
@@ -49,6 +50,8 @@ export function WaysBackRows({
   readonly leads?: boolean;
   /** Whether a notice on the same page has the two buttons that make a way back. */
   readonly isSaid?: boolean;
+  /** What else is said of losing it, before another device. */
+  readonly children?: ReactNode;
 }): ReactNode {
   const say = useText();
   const { words, pieces } = ways;
@@ -91,11 +94,12 @@ export function WaysBackRows({
               )
         }
       />
+      {children}
       <RowItem
         leading={<Glyph icon={GLYPH.wallet} className="size-5 text-muted-foreground" />}
         title={say('way-back.device')}
         subtitle={say('way-back.device-what')}
-        trailing={door(hrefOf('add-device'), say('way-back.device-add'))}
+        trailing={door(hrefOf('offer-device'), say('way-back.device-add'))}
       />
     </RowItems>
   );

@@ -1,4 +1,5 @@
 /** What a wallet's records-key and holders answers share: the refusal, the committee keys, who holds the account. */
+import { isFields, isObject } from '../value-checks.js';
 import { readCommitteeKey } from './committee-key.js';
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -23,11 +24,7 @@ export class RecordsKeyRefused extends Error {
 export const frozenKeys = (keys: readonly { readonly tag: string; readonly value: string }[]) =>
   Object.freeze(keys.map((k) => Object.freeze({ tag: k.tag, value: k.value.toLowerCase() })));
 
-/** Whether a value read off a message is an object, so its fields can be read one by one. */
-export const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null;
-/** Whether `value` is an object of named fields, not an array. */
-export const isFields = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  isRecord(value) && !Array.isArray(value);
+export { isFields, isObject as isRecord };
 
 /** Whether a value read off a message is a whole number of at least `least`. */
 export const wholeAtLeast = (v: unknown, least: number): v is number =>
@@ -39,7 +36,7 @@ export const isHex64 = (v: unknown): v is string => typeof v === 'string' && HEX
 /** Who holds the account, as an answer carries it, or null for a shape no wallet writes. */
 export const readSeats = (value: unknown): AccountSeats | null => {
   const v = value;
-  if (!isRecord(v) || !Array.isArray(v.committee) || !Array.isArray(v.seats) || !wholeAtLeast(v.threshold, 0))
+  if (!isObject(v) || !Array.isArray(v.committee) || !Array.isArray(v.seats) || !wholeAtLeast(v.threshold, 0))
     return null;
   const committee: { tag: string; value: string }[] = [];
   for (const k of v.committee) {

@@ -1,35 +1,16 @@
 /** What home says about whether the wallet is secured. */
 import type { Secret } from 'midnight-identity';
+import type { SecuredSetup } from 'midnight-identity/store';
 import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, useText } from 'vaults-ui';
 
 import type { WaysBack } from '../accounts/can-come-back.js';
-import type { SecuredSetup } from '../accounts/pieces.js';
 import { beganAs } from '../accounts/wallets-held.js';
 import { OldSets, PieceRows } from '../components/piece-map.js';
 import { WaysBackRows } from '../components/ways-back.js';
 import { GLYPH, Glyph } from '../glyphs.js';
 import { day } from '../lib/day.js';
-
-/** This wallet is on another device too. Whether it has pieces is written there, so neither a tick nor a warning
- * would be true. */
-export function PairedUnknownCard({ at }: { readonly at: number }): ReactNode {
-  const say = useText();
-  return (
-    <Card aria-label={say('home.paired.label')}>
-      <CardHeader>
-        <CardTitle role="heading" aria-level={3}>
-          {say('way-back.not-known', { day: day(at) })}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <p className="m-0 text-sm text-muted-foreground">{say('home.paired.why')}</p>
-        <p className="m-0 mt-3 text-xs text-muted-foreground">{say('way-back.paired-how')}</p>
-      </CardContent>
-    </Card>
-  );
-}
 
 /** It says dated facts alone: a cut that was proved and read back, or a recovery from real pieces, which may not be
  * all of them. */

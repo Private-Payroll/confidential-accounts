@@ -1,11 +1,11 @@
 /** The screen for a wallet that nobody can open here, which no retry changes. */
-import type { StorageFailure } from 'midnight-identity/store';
+import type { SecuredSetup, StorageFailure } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { useText } from 'vaults-ui';
 
-import { piecesOf, type SecuredSetup } from '../accounts/pieces.js';
-import { PieceMap } from '../components/piece-map.js';
+import { piecesOf } from '../accounts/pieces.js';
+import { PieceMap, TakeTheMap } from '../components/piece-map.js';
 import { ErrorNote, Moon } from '../components/ui.js';
 import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
@@ -28,7 +28,11 @@ export function Broken({ walletId, code }: { readonly walletId: string; readonly
       {/* One damaged wallet never hides the others that are here. */}
       <WalletsHere />
 
-      {setup && <PieceMap setup={setup} />}
+      {setup && (
+        <PieceMap setup={setup}>
+          <TakeTheMap setup={setup} />
+        </PieceMap>
+      )}
 
       <section className="card">
         <h2>

@@ -219,6 +219,9 @@
     "./browser/assert-shim": {
       "midnight-accounts-source": "./src/browser/assert-shim.ts"
     },
+    "./value-checks": {
+      "midnight-accounts-source": "./src/value-checks.ts"
+    },
     "./store": {
       "midnight-accounts-source": "./src/store/index.ts"
     },

@@ -11,6 +11,7 @@
   "./profile/seal",
   "./profile/store",
   "./recovery/pieces",
+  "./value-checks",
   "./store",
   "./store/browser-store.test-support",
   "./wallet/address"

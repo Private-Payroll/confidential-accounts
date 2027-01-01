@@ -18,6 +18,7 @@ import type { CameBack } from '../session/recovering.js';
 import type { OpenedWallet, WalletBalanceRow } from '../shell/money-walk.js';
 import { holdsMoney, lookFor } from '../shell/money-walk.js';
 import { MoneyWords, rowFor, useLooked } from '../shell/wallet-balances.js';
+import { CameWithTheWallet } from './came-with-it.js';
 import { CompaniesFoundAgain } from './companies-found-again.js';
 import { Unlock } from './unlock.js';
 
@@ -36,21 +37,30 @@ export function CameBackHere({
   if (walletIdOf(phase.secret) !== cameBack.walletId) return null;
   return (
     <div className="flex flex-col gap-5" data-came-back={cameBack.how}>
-      <ItIsBack />
+      <ItIsBack how={cameBack.how} />
+      {cameBack.cameWithIt !== undefined && <CameWithTheWallet came={cameBack.cameWithIt} wasHere={cameBack.wasHere} />}
       <MoneyFound walletId={cameBack.walletId} open={phase} />
       <CompaniesFoundAgain identity={phase.identity} find={find} />
-      {!cameBack.wasHere && (
+      {!cameBack.wasHere && cameBack.how !== 'device' && (
         <section className="flex flex-col gap-1">
           <h2 className="m-0">{say('came-back.not')}</h2>
           <p className="m-0 text-muted-foreground">
             {say(cameBack.how === 'pieces' ? 'came-back.not-with-pieces' : 'came-back.not-what')}
           </p>
+          <p className="m-0 text-muted-foreground">{say('came-back.saved')}</p>
           <p className="m-0 text-muted-foreground">{say('came-back.on-their-way')}</p>
+          <p className="m-0 mt-2">
+            <Button asChild variant="outline">
+              <a href={hrefOf('saved-records')}>{say('records.open')}</a>
+            </Button>
+          </p>
         </section>
       )}
-      <StatusAlert tone="warning" role={null} title={say('came-back.sent-lately')}>
-        {say('came-back.sent-lately-how')}
-      </StatusAlert>
+      {cameBack.how !== 'device' && (
+        <StatusAlert tone="warning" role={null} title={say('came-back.sent-lately')}>
+          {say('came-back.sent-lately-how')}
+        </StatusAlert>
+      )}
       <StatusAlert role={null} title={say('came-back.company')}>
         {say('words.close-this')}
       </StatusAlert>
@@ -65,12 +75,18 @@ export function CameBackHere({
   );
 }
 
-function ItIsBack(): ReactNode {
+function ItIsBack({ how }: Pick<CameBack, 'how'>): ReactNode {
   const say = useText();
   const here = useFocusHere<HTMLDivElement>();
   return (
     <div className="outline-none" {...here}>
-      <StatusAlert tone="success" role="status" title={say('came-back.title')} />
+      {how === 'device' ? (
+        <StatusAlert tone="success" role="status" title={say('came-with.here')}>
+          {say('came-with.here-how')}
+        </StatusAlert>
+      ) : (
+        <StatusAlert tone="success" role="status" title={say('came-back.title')} />
+      )}
     </div>
   );
 }

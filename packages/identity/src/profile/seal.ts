@@ -9,7 +9,8 @@ export type Opened =
   | { readonly of: 'profile'; readonly profile: Profile }
   | { readonly of: 'unopenable'; readonly code: StorageFailure };
 
-const isProfile = (kept: unknown): kept is Profile =>
+/** Whether a kept value is a profile at all. */
+export const isProfile = (kept: unknown): kept is Profile =>
   typeof kept === 'object' &&
   kept !== null &&
   'schema' in kept &&
@@ -22,6 +23,6 @@ const isProfile = (kept: unknown): kept is Profile =>
 /** Reads the row a profile is kept in. */
 export function openedFrom(row: FoundRow | undefined): Opened {
   if (row === undefined) return { of: 'none' };
-  if (!row.whole) return { of: 'unopenable', code: row.why.code };
+  if ('why' in row) return { of: 'unopenable', code: row.why.code };
   return isProfile(row.value) ? { of: 'profile', profile: row.value } : { of: 'unopenable', code: 'damaged' };
 }

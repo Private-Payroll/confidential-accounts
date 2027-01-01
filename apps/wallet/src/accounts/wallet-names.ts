@@ -1,5 +1,6 @@
 /** What a person calls a wallet and its accounts, and which account is open: labels, so a damaged row reads as no names. */
 import { type FoundRow, WalletKinds, type WalletStore, type Worth } from 'midnight-identity/store';
+import type { useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { isFields, isNamed } from './record-checks.js';
@@ -16,11 +17,10 @@ export interface WalletNames {
 const row = { kind: WalletKinds.names };
 const NO_NAMES: WalletNames = Object.freeze({ wallet: null, accounts: Object.freeze({}), lastUsed: MAIN_ACCOUNT });
 
-/** The names in the rows of a wallet, as `drawn` or a change hands them over. */
-export function namesIn(rows: readonly FoundRow[] | null | undefined): WalletNames {
-  const kept = rows?.[0];
-  if (kept?.whole !== true || !isFields(kept.value)) return NO_NAMES;
-  const { wallet, accounts, lastUsed } = kept.value;
+/** The names as a row keeps them. */
+export function namesGiven(value: unknown): WalletNames {
+  if (!isFields(value)) return NO_NAMES;
+  const { wallet, accounts, lastUsed } = value;
   const names = isFields(accounts) ? Object.entries(accounts) : [];
   return {
     wallet: isNamed(wallet) ? wallet : null,
@@ -28,6 +28,18 @@ export function namesIn(rows: readonly FoundRow[] | null | undefined): WalletNam
     lastUsed: typeof lastUsed === 'number' && isWalletAccount(lastUsed) ? lastUsed : MAIN_ACCOUNT
   };
 }
+
+/** Names that came from elsewhere, as "This wallet and 3 accounts". */
+export function namesWords(say: ReturnType<typeof useText>, value: unknown): string {
+  const { wallet, accounts } = namesGiven(value);
+  const count = Object.keys(accounts).length;
+  if (count === 0) return say('saved.names-wallet');
+  return say(wallet === null ? 'saved.names-accounts' : 'saved.names-both', { count });
+}
+
+/** The names in the rows of a wallet, as `drawn` or a change hands them over. */
+export const namesIn = (rows: readonly FoundRow[] | null | undefined): WalletNames =>
+  rows?.[0]?.whole === true ? namesGiven(rows[0].value) : NO_NAMES;
 
 /** The names kept for a wallet, open or locked. */
 export const namesOf = (walletId: string): WalletNames => namesIn(walletStore().of(walletId).drawn(row.kind));

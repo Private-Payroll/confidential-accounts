@@ -381,39 +381,37 @@ describe('the sheet is a snapshot, and renaming says so, the honest half (a)', (
     expect(screen.queryByText(/out of date/)).toBeNull();
   });
 
-  /** The list as its button copies it. */
-  const copied = async (id: string, names = {}): Promise<string> => {
+  /** The sheet as it is printed. */
+  const printed = (id: string, names = {}): string => {
     const plan = piecesOf(id);
     if (plan === null) throw new Error('no plan was written down');
-    const written = vi.fn(async (_text: string) => undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } });
     render(<PieceMap setup={plan} names={names} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy this list' }));
-    await waitFor(() => expect(written).toHaveBeenCalledOnce());
-    return written.mock.calls[0]?.[0] ?? '';
+    return document.body.textContent;
   };
 
-  it('the copied list carries the names, their fixed slots, and that it is a snapshot', async () => {
+  it('the sheet carries the names, their fixed slots, and that it is a snapshot', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     await nameAccount(walletIdOf(secret), 1, 'Client money');
     await nameAccount(walletIdOf(secret), 0, 'Everything');
-    const sheet = await copied(walletIdOf(secret), namesOf(walletIdOf(secret)).accounts);
+    const sheet = printed(walletIdOf(secret), namesOf(walletIdOf(secret)).accounts);
     expect(sheet).toContain('Wallet names on this account');
-    expect(sheet).toContain('- Main wallet: “Everything”');
-    expect(sheet).toContain('- Subwallet 1: “Client money”');
+    expect(sheet).toContain('Main wallet“Everything”');
+    expect(sheet).toContain('Subwallet 1“Client money”');
     expect(sheet).toContain('This sheet is a snapshot');
     expect(sheet).toContain('print it again');
     /* And piece bytes are still nowhere near it. */
     expect(sheet).not.toMatch(/[A-Za-z0-9_-]{40,}/);
+    /* RED WHEN: a list for paper can be copied to where anything on this computer reads it, though a sealed file is offered. */
+    expect(screen.queryByRole('button', { name: /copy|download/iu })).toBeNull();
   });
 
-  it('the copied list says nothing about names where none were given', async () => {
+  it('the sheet says nothing about names where none were given', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
-    expect(await copied(walletIdOf(secret))).not.toContain('Wallet names');
+    expect(printed(walletIdOf(secret))).not.toContain('Wallet names');
   });
 });
 

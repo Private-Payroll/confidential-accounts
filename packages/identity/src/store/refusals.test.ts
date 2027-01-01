@@ -273,7 +273,7 @@ describe('data cleared under an open wallet', () => {
       /* RED WHEN: a wallet kept here again no longer knows of the payment it sent. */
       await tab.landWallet({ root, arrived: 'made', seen: [] });
       const later = browser.tab();
-      expect(await later.openRoot(id)).toEqual(root);
+      expect(Buffer.from(await later.openRoot(id)).equals(root)).toBe(true);
       expect(later.of(id).drawn(sends)).toMatchObject([{ value: 'on its way' }]);
       expect(later.of(id).drawn(marks)).toMatchObject([{ value: { counter: 4 } }]);
       expect(later.passkeysOf(id)).toMatchObject([{ credentialId: 'mine', signCount: 3 }]);
