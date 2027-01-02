@@ -1,6 +1,6 @@
 /**
- * Where the company's payments are proved, as this device reads it: a proving service only while the newest recorded
- * choice names it and holds every condition below, else this device, and why. Never an older choice in a newer one's place.
+ * Where the company's payments are proved, as this device reads it: by a service only while the newest recorded choice,
+ * never an older one, names it and meets every condition below; otherwise by this device, which says why.
  */
 import { canonical, type Hex } from 'vaults-core/core/crypto.js';
 import {
@@ -19,7 +19,7 @@ import {
   type SealedCompanyRecord,
   verifiedCompanyFiler
 } from 'vaults-core/midnight/sealed-record-wire.js';
-import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+import { companyRecordKey, notOnTheChainNow } from 'vaults-core/midnight/seat-directory.js';
 
 import type { ServiceReach } from './company-service-here.js';
 import { versionsWithheldIn } from './signed-record-here.js';
@@ -39,7 +39,7 @@ interface ChosenBy<C extends CompanyProver = CompanyProver> {
 }
 
 /** Why the newest recorded choice, a service, is not used: an admin chooses again to use it. */
-type ServiceNotUsed = 'recorded-too-late' | 'before-a-recovery' | 'over-another-choice';
+type ServiceNotUsed = 'recorded-too-late' | 'before-a-recovery' | 'before-a-removal' | 'over-another-choice';
 
 /** What the next version is filed with: its number, the digest it is chosen over, and the directory it was read in. */
 export interface NextProverVersion {
@@ -58,7 +58,10 @@ interface ProverHere {
   readonly unread: string | null;
   /** The newest recorded choice where it is a service that is not used, and no newer choice waits over it. */
   readonly notUsed: (ChosenBy<ProvingService> & { readonly why: ServiceNotUsed }) | null;
-  /** The newest choice still to be recorded, and until when a service may be; the device's is obeyed where it is seen. */
+  /**
+   * The newest choice not recorded yet. `until` is the last moment a service may still be recorded; it is null for the
+   * device, which is used as soon as that choice is seen.
+   */
   readonly waiting: (ChosenBy & { readonly digest: Hex; readonly until: number | null }) | null;
   /** Null while no next version may be filed: the company was not read, or a named version was held back. */
   readonly next: NextProverVersion | null;
@@ -112,7 +115,7 @@ const readerOf =
       rec.keyEpoch
     );
     if (refused !== null) throw new Error(refused.says);
-    /* A recorded choice stands on the role its seat had then, so an admin who left since does not undo it. */
+    /* Who may file is asked of the seats as they were then; whether that seat is still held is asked of the newest choice. */
     const dir = at === null ? here.dir : here.at(at.dirVersion, here.records.held)?.dir;
     const seat = dir?.seats.find((x) => x.signingKey === filer?.toLowerCase());
     if (seat === undefined || !mayFileTheRecord(seat, RECORD.kind, FILED_UNDER))
@@ -120,13 +123,19 @@ const readerOf =
     return { said: openCompanyProver(rec, opener), seat: seat.seat };
   };
 
-/** Whether a seat of the company signed a version, so an honest service may hold its number though no record names it. */
+/**
+ * Whether a seat of the company signed a version. An honest service may keep such a version at its number even though
+ * no record names it.
+ */
 const signedByASeat = (here: DirectoryHere, rec: SealedCompanyRecord): boolean => {
   const filer = verifiedCompanyFiler(rec)?.toLowerCase();
   return filer !== undefined && here.dir.seats.some((x) => x.signingKey === filer);
 };
 
-/** The number after `newest`, past each one a seat signed in turn: a number with none before it is the service's own. */
+/**
+ * The next free number after `newest`, skipping each following number that a seat signed. A number that leaves a gap
+ * was made up by the service and is ignored.
+ */
 const numberAfter = (here: DirectoryHere, served: readonly SealedCompanyRecord[], newest: number): number => {
   const held = new Set(served.filter((r) => signedByASeat(here, r)).map((r) => r.version));
   let next = newest + 1;
@@ -134,20 +143,54 @@ const numberAfter = (here: DirectoryHere, served: readonly SealedCompanyRecord[]
   return next;
 };
 
-/** Why a recorded service does not count, or null when it does: recorded near its signing, over the version it names. */
+/**
+ * Why a recorded service does not count, or null when it does: it must be recorded soon after it was signed, and
+ * directly over the version it names.
+ */
 const lapsedWhy = async (
   here: DirectoryHere,
   said: ProverChoice,
   at: HeldVersion,
   before: HeldVersion | undefined
-): Promise<{ readonly why: ServiceNotUsed | null; readonly recoveredSince: boolean }> => {
-  if (said.over !== (before?.digest ?? null)) return { why: 'over-another-choice', recoveredSince: false };
+): Promise<{
+  readonly why: ServiceNotUsed | null;
+  readonly recoveredSince: boolean;
+  readonly landedAt: number | null;
+}> => {
+  if (said.over !== (before?.digest ?? null))
+    return { why: 'over-another-choice', recoveredSince: false, landedAt: null };
   /* A choice signed at the recovery's own block was made by a wallet that had seen the recovery. */
   const signedBefore = said.signedAt < (here.records.lastRecovery ?? 0);
   const landed = (await here.records.landedOf?.(at.batch)) ?? null;
   if (landed === null) throw new Error(NOT_LANDED(at.version));
   const near = Math.abs(landed.at - said.signedAt) <= RECORDED_WITHIN_MS;
-  return { why: near ? null : 'recorded-too-late', recoveredSince: landed.recoveredSince || signedBefore };
+  return {
+    why: near ? null : 'recorded-too-late',
+    recoveredSince: landed.recoveredSince || signedBefore,
+    landedAt: landed.at
+  };
+};
+
+const REMOVALS_UNREAD =
+  'when a signer was last removed from the company could not be read, so the service chosen for its proofs is not used';
+
+/**
+ * Whether a removal undid the choice of a service: the seat that chose it is held no more, or it is the company's own
+ * address, which somebody who left may run, and it was not both signed and recorded after the last removal.
+ */
+const undoneByARemoval = (
+  here: DirectoryHere,
+  { choice, signedAt }: { readonly choice: ProvingService; readonly signedAt: number },
+  seat: string,
+  landedAt: number | null
+): boolean => {
+  const chooser = here.dir.seats.find((x) => x.seat === seat);
+  if (chooser === undefined || notOnTheChainNow(chooser, here.holders) !== null) return true;
+  if (choice.prover !== 'own') return false;
+  const { lastRemoval } = here.records;
+  if (lastRemoval === undefined) throw new Error(REMOVALS_UNREAD);
+  /* A choice in the removal's own block is taken as made before it, since the order within a block is not read. */
+  return lastRemoval !== null && (landedAt === null || landedAt <= lastRemoval || signedAt < lastRemoval);
 };
 
 /** The newest recorded choice, judged: in force, or a service that is not used. */
@@ -161,8 +204,13 @@ async function recordedIn(
   const { said, seat } = read(top, top);
   const { choice } = said;
   if (!isService(choice)) return { inForce: { choice, seat }, notUsed: null };
-  const { why, recoveredSince } = await lapsedWhy(here, said, top, history.at(-2));
-  const not = why ?? (recoveredSince ? 'before-a-recovery' : null);
+  const { why, recoveredSince, landedAt } = await lapsedWhy(here, said, top, history.at(-2));
+  const notUsedWhy = (): ServiceNotUsed | null => {
+    if (why !== null) return why;
+    if (recoveredSince) return 'before-a-recovery';
+    return undoneByARemoval(here, { choice, signedAt: said.signedAt }, seat, landedAt) ? 'before-a-removal' : null;
+  };
+  const not = notUsedWhy();
   return not === null
     ? { inForce: { choice, seat }, notUsed: null }
     : { inForce: null, notUsed: { choice, seat, why: not } };
@@ -227,8 +275,8 @@ const namesAChoice = ({ records }: DirectoryHere): boolean =>
   (records.history.get(KEY) ?? []).length > 0 || records.notYetAnchored.some((e) => recordKeyOf(e) === KEY);
 
 /**
- * Where the company's payments are proved, read afresh. A company whose records name no choice is asked for nothing more,
- * unless `toFile`: a version a seat signed and no record names still takes its number.
+ * Reads where the company's payments are proved. When the records name no choice, the service is asked nothing more,
+ * unless `toFile` is set: a version that a seat signed and no record names still uses up its number.
  */
 export async function companyProverHere(r: ServiceReach, o: { readonly toFile?: boolean } = {}): Promise<ProverHere> {
   try {
@@ -296,8 +344,8 @@ async function servicesUsed(
 }
 
 /**
- * The services the company's payments were proved at before what is `inForce` now, read afresh: a question for each version
- * ever recorded, so it is asked where the past is shown and never to pay.
+ * The services that proved the company's payments before the choice in force now (`inForce`). It reads every version
+ * ever recorded, so it is asked only where the past is shown, never to pay.
  */
 export async function companyProversBefore(r: ServiceReach, inForce: CompanyProver | null): Promise<ProversBefore> {
   try {

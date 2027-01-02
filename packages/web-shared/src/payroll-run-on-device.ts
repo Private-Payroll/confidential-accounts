@@ -174,8 +174,8 @@ export interface RaiseDoors extends GovernedCallDoors {
 const DIGITS = /^[0-9]+$/u;
 
 /*
- * Whether the vault can pay this leg, privately or publicly, asked here before anything is sent: the one place it is
- * answered for both forms. A refusal writes and spends nothing; returns the digest of the payments checked.
+ * Checks that the vault can pay this leg, privately and publicly, before anything is sent; the one place this is
+ * answered. A refusal writes and spends nothing. Returns the digest of the payments checked.
  */
 async function refuseALegTheVaultCannotPay(
   doors: RaiseDoors,
@@ -265,8 +265,8 @@ async function refusePaymentsTheVaultCannotPay(
 }
 
 /**
- * Raises one leg of a run from this device and waits for the chain; filed with the proven raise, so a device that stops
- * part way leaves a proposal `sendRaiseFromDevice` sends again, never a second one over the same people.
+ * Raises one leg of a run from this device and waits for the chain. The proposal is filed with the proven raise, so if
+ * the device stops part way, `sendRaiseFromDevice` sends that one again, never a second over the same people.
  */
 export async function raiseRunOnDevice(
   doors: LegRaiseDoors,

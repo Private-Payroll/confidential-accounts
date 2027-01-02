@@ -233,8 +233,8 @@ export class WalletFeeSponsor implements FeePayer {
   }
 
   /**
-   * A rebuilt wallet takes over between two payments, once the old one awaits no answer for anything it sent, and keeps
-   * waiting for the last payment the old view had not shown. While it waits, the old one gives no new fee to wait for.
+   * Switches to a rebuilt wallet between two payments, once the old one awaits no answer for what it sent; the new one
+   * waits on for its last payment not yet seen. Until then the old gives no new fee, as that would be awaited too.
    */
   private async takeHandOver(): Promise<void> {
     if (!this.held) return;
@@ -299,7 +299,10 @@ export class WalletFeeSponsor implements FeePayer {
     await this.takeHandOver();
     await this.waitForTheView();
     const handle = this.wallet.handleOf(customerFinalised);
-    /* Read before anything is booked: an estimate that does not come back stops nothing, the committed amount decides. */
+    /*
+     * Read before any coins are booked. A failed estimate stops nothing, because the amount actually committed is
+     * checked afterwards.
+     */
     this.estimated = await this.wallet.estimateFee(handle, ttl).catch(() => null);
     const tooDear = refusalForExpected(this.estimated, this.ceiling);
     if (tooDear) throw new FeeRefused(tooDear);

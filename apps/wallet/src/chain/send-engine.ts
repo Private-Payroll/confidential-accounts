@@ -21,7 +21,7 @@ export function runSend(
       if (proven === null) return;
       await submittedAndWatched(run, doors, confirmed, proven);
     } catch (e) {
-      /* Any failure before the middle: nothing signed, proved or sent. */
+      /* A failure before the payment was submitted: nothing was sent. The last step tells every ending after that itself. */
       leaveStages();
       tell({
         name: 'refused',

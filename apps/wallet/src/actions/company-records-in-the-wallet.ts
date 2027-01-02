@@ -1,6 +1,6 @@
 /*
- * THE COMPANY'S RECORDS EVERY PAYMENT ACTION READS, IN THE WALLET, with the pure circuits it computes with and which
- * of a run's leaves the account already records as paid.
+ * The company's records that every payment action in the wallet reads, the pure circuits it computes with, and which
+ * payments of a run the account already records as paid.
  */
 import { NETWORK } from 'midnight-identity/network';
 import { type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
@@ -49,7 +49,9 @@ export const pureCircuits = (): Promise<PureCircuits> => {
   return pureLoaded;
 };
 
-/** What the records door is read with beyond the company: the currencies and the network payees' addresses are read on. */
+/**
+ * What the records are read with besides the company: the known currencies, and the network that addresses belong to.
+ */
 export interface RecordsReach {
   readonly assets?: AssetRegistry;
   readonly network?: NetworkName;
@@ -61,8 +63,10 @@ export type CompanyRecordsInTheWallet = CompanyRecordsHere & {
   readonly proposals: () => Promise<readonly SealedProposal[]>;
 };
 
-/** The one records door of every payment action in the wallet: what a check or a payment decides on is read through this
- * wallet's own indexer, or judged as every device judges the service's records, never taken on the service's word. */
+/**
+ * The one way every payment action in the wallet reads the company's records. Each is read from this wallet's own
+ * indexer or checked as every device checks it, and never believed because the service said so.
+ */
 export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: PureCircuits): CompanyRecordsInTheWallet {
   const registry = reach.assets ?? theAssets;
   const network = reach.network ?? NETWORK;

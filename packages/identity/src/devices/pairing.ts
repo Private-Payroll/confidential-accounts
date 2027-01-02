@@ -36,10 +36,13 @@ export interface PairingRequest {
   readonly isMatched: boolean;
 }
 
-/** The secret keys that have opened a wallet: one opens no other, whatever copy of its request a caller kept. */
+/**
+ * The secret keys that have already opened a wallet. Such a key opens no other, even from a copy of its request that a
+ * caller kept.
+ */
 const spent = new WeakSet<Uint8Array>();
 
-/** A label with the whole answer and the whole key after it: the library's shared secret does not cover them by itself. */
+/** A label, then the whole answer and the whole key: the library's shared secret does not cover those two by itself. */
 const over = (label: string, answer: Uint8Array, key: Uint8Array): Uint8Array =>
   concatBytes(utf8ToBytes(`midnight-identity/${label}/v${VERSION}/`), answer, key);
 const commitmentTo = (answer: Uint8Array, key: Uint8Array): string =>

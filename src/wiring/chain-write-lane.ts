@@ -8,7 +8,10 @@ export interface LaneClock {
   readonly now: () => number;
   readonly overdueAfterMs: number;
 }
-/* Overdue when its person stops waiting for it: whoever is behind it would only wait as long in turn. */
+/*
+ * A fee is overdue when the person waiting for it stops waiting, because anybody behind it would only wait as long
+ * again.
+ */
 export const REAL_CLOCK: LaneClock = { now: () => Date.now(), overdueAfterMs: OUR_PAYER_ANSWERS_WITHIN_MS };
 
 /** The fee a payer is busy with. */
@@ -33,7 +36,10 @@ interface Lane {
   readonly queued: Set<Queued>;
 }
 
-/** The lane each payer's fees go through (`ChainLedger.inItsTurn` says why); weak, so an unheld fee payer is not kept. */
+/**
+ * The lane each payer's fees go through (`ChainLedger.inItsTurn` says why). The map is weak, so a payer that is no
+ * longer used is not kept in memory.
+ */
 export const lanes = new WeakMap<FeePayer, Lane>();
 
 export const laneOf = (payer: FeePayer): Lane => {
@@ -49,7 +55,7 @@ export const isOverdue = (r: Running): boolean => r.overdue || r.clock.now() - r
 
 export const secondsOf = (r: Running): number => Math.max(0, Math.floor((r.clock.now() - r.startedAt) / 1000));
 
-/** Told to whoever asked for the later fee; it names no company, and nothing of theirs was started. */
+/** The message for whoever asked for the later fee. It names no company, and nothing of theirs was started. */
 export const busyWithAnotherFee = (r: Running): string =>
   `the fee payer is busy with another fee, asked for ${secondsOf(r)} seconds ago, longer than a fee should take. ` +
   'No fee was paid and nothing was sent. Try again in a minute.';

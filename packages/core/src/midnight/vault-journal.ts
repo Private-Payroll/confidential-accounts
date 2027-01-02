@@ -28,8 +28,10 @@ export interface JournalOpener {
 /** How many times a write that lost its version to another writer is tried again against a fresh read. */
 export const JOURNAL_WRITE_ATTEMPTS = 5;
 
-/** A journal opened while holding a line this build does not read: nothing is concluded from the rest, since that line
- * may be the one that answers; a new line is still journalled, the unread one carried as filed. */
+/**
+ * Thrown when a journal holds a line this build cannot read. Nothing is concluded from the other lines, since the
+ * unread one may be the one that matters. New lines can still be added, and the unread one is kept as filed.
+ */
 export class JournalNotWhollyRead extends Error {
   constructor(
     called: string,
@@ -60,8 +62,10 @@ interface JournalPage<K extends JournalKind, Line> {
 const PAYMENT_STEPS = { payment: 'payment', batch: 'batch', merge: 'merge' } as const satisfies {
   readonly [S in NonNullable<PaymentAttempt['step']>]: S;
 };
-/** A payment journal line read as the step it attempted; loose, so a field this build does not read survives the next
- * version of the journal. */
+/**
+ * A payment journal line, read as the step it attempted. The check is loose, so a field this build does not know is
+ * kept in the next version of the journal.
+ */
 export const paymentStep = z.looseObject({
   spent: sealedCoin,
   further: z.array(sealedCoin).optional(),
@@ -83,8 +87,10 @@ export class SealedJournal<K extends JournalKind, Line> {
     private readonly page: JournalPage<K, Line>
   ) {}
 
-  /** Every line as filed, carried as it is into the next version, with the version, who it is wrapped for and how many
-   * versions above it a departed seat filed; an absent record is an empty journal at version 0. */
+  /**
+   * Every line as filed, kept unchanged in the next version, with the version, who it is wrapped for, and how many
+   * later versions a seat that has left filed. A record that does not exist reads as an empty journal at version 0.
+   */
   private async filed(): Promise<{
     lines: readonly unknown[];
     version: number;
@@ -158,7 +164,10 @@ export class SealedJournal<K extends JournalKind, Line> {
         );
         return { line, version };
       } catch (cause) {
-        /* By name, not by `instanceof`: a store in another bundle raises the same refusal from another class object. */
+        /*
+         * Matched by name rather than `instanceof`, because a store in another bundle throws the same error from a
+         * different class.
+         */
         if (!(cause instanceof Error && cause.name === 'VaultPoolVersionAlreadyFiled')) throw cause;
         lost = cause;
       }
@@ -172,8 +181,10 @@ export class SealedJournal<K extends JournalKind, Line> {
     );
   }
 
-  /** Files the lines `change` makes of the lines as filed, asked again after every lost race; null writes nothing.
-   * Answers whether a version was filed, and refuses as `append` does. */
+  /**
+   * Files the lines that `change` makes from the lines as filed, and calls it again after every lost race; when it
+   * gives null nothing is written. Returns whether a version was filed. It refuses for the same reasons as `append`.
+   */
   async rewrite(change: (lines: readonly unknown[]) => readonly unknown[] | null): Promise<boolean> {
     let lost: unknown;
     for (let i = 1; i <= JOURNAL_WRITE_ATTEMPTS; i += 1) {
@@ -292,8 +303,10 @@ export class DepositJournalInStore implements DepositJournal {
   }
 }
 
-/** Marks ended the newest line naming a coin whose deposit was never handed over to be sent; an ended line or no
- * line writes nothing. Answers whether a version was filed, and throws when the line could not be marked. */
+/**
+ * Marks the newest line for a coin as ended, when its deposit was never handed over to be sent. Writes nothing if there
+ * is none or it is ended. Returns whether a version was filed; throws when it could not be marked.
+ */
 export async function endDepositNeverHandedOver(
   store: SealedPoolStore,
   vault: string,
@@ -311,8 +324,10 @@ export async function endDepositNeverHandedOver(
   });
 }
 
-/** One step a journal says was attempted: every note it was about to spend, the first as `spent`, and what was
- * leaving; a merge sends nothing out and keeps one coin worth all of them. */
+/**
+ * One step a journal says was attempted: every note it was about to spend, the first as `spent`, and how much was
+ * leaving. A merge sends nothing out and keeps one coin worth all of them.
+ */
 export interface AttemptedStep {
   readonly spent: VaultCoin;
   readonly further?: readonly VaultCoin[];

@@ -1,5 +1,7 @@
-/** Changes a vault's secret where the chain says a change is owed, or where a signer asked for one; raising needs
- * `may: 'raise'`, a person's press, and `'finish'` only sets an approved run and writes its copies. */
+/**
+ * Changes a vault's secret where the chain shows a change is owed, or where a signer asked for one. Only a person's
+ * press (`may: 'raise'`) raises a run; `'finish'` only sets the secret of a run already approved and writes its copies.
+ */
 import { type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
@@ -69,7 +71,7 @@ interface TreeHere {
   readonly secret: Hex;
   readonly readers: readonly Hex[];
   readonly previous: Hex;
-  /** Everyone any run of this secret this wallet kept sealed it to: who can open it. */
+  /** Every seat that any run of this secret kept in this wallet was sealed to: all who can open it. */
   readonly everReaders: readonly Hex[];
 }
 
@@ -79,7 +81,7 @@ interface Newest {
   readonly opened: OpenedNonceSecrets;
 }
 
-/** What the owed function read, chain first. */
+/** Everything read to decide what a vault's secret still needs. */
 interface RotationRead {
   readonly state: string;
   readonly commitment: Hex;
@@ -101,7 +103,10 @@ type SecretOwed =
 const lower = (x: string): Hex => String(x).toLowerCase() as Hex;
 const allOn = (keys: readonly string[], list: readonly Hex[]): boolean => keys.every((k) => list.includes(lower(k)));
 
-/** This signer's own copy in a kept tree, opened: null when the tree is not this vault's or holds no copy that opens. */
+/**
+ * The kept copies with this signer's own copy opened. Null when they are for another vault, or none of them opens with
+ * this signer's key.
+ */
 function treeOpened(doors: CreateVaultDoors, vault: Hex, kept: RunKept | null): Omit<TreeHere, 'everReaders'> | null {
   if (
     kept === null ||
@@ -119,7 +124,7 @@ function treeOpened(doors: CreateVaultDoors, vault: Hex, kept: RunKept | null): 
 
 /** Every run of `commitment` this wallet kept, oldest first; none when one of them cannot be read. */
 async function runsOf(doors: CreateVaultDoors, vault: Hex, commitment: Hex): Promise<readonly RunKept[]> {
-  // With one unread, who holds the secret is not known, so it is treated as one no run of which was kept here.
+  // When one kept run cannot be read, nobody can say who holds the secret, so it is treated as if no run was kept here.
   return (await doors.secretKeptHere?.runsHeld?.(vault, commitment)) ?? [];
 }
 
@@ -227,7 +232,10 @@ async function copiesWrittenHere(doors: CreateVaultDoors, vault: Hex, read: Rota
   await everyCopyWritten(doors, vault, at, at.run, run);
 }
 
-/** Files the secret the chain holds as the next epoch, wrapped to every reader of a kept run, or only to the seats that stay without one. */
+/**
+ * Files the secret the chain holds as the vault's next one: sealed to every reader of the runs kept here, or, when none
+ * was kept, to the seats that stay.
+ */
 async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<string | null> {
   const own = read.tree?.secret ?? (await ownChainSecret(doors, vault, read.state, 'commitment')).secret;
   if (own === null || !(await doors.builder.secretIsTheVaults({ vault, state: read.state, secret: own }))) {
@@ -244,7 +252,10 @@ async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: 
   return null;
 }
 
-/** The new secret this wallet already keeps for the next epoch, sealed only to signers who stay; one given to a leaver is never raised. */
+/**
+ * The next secret this wallet already made and keeps, if every run of it was sealed only to signers who stay. One that
+ * a leaver was given is never raised.
+ */
 async function keptNextSecret(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Hex | null> {
   const base = read.newest;
   if (base === null) return null;
@@ -410,8 +421,8 @@ async function keptRunCarried(doors: CreateVaultDoors, vault: Hex, read: Rotatio
 }
 
 /**
- * Raises the vault's next secret run, then carries it when its approvals are met on this press. The wallet's next
- * record is kept again wrapped to the readers the run was raised with, which are read again at the raise.
+ * Raises the run for the vault's next secret, and carries it out when this press meets its approvals. This wallet's
+ * record is then kept again, sealed to the run's readers, since they are read afresh at the raise.
  */
 async function raisedAndCarried(
   doors: CreateVaultDoors,
@@ -425,7 +436,10 @@ async function raisedAndCarried(
   return carriedWhenMet(doors, vault, raised.at, raised.run, 'raise', timeFor);
 }
 
-/** Finishes a change nothing requires once it is approved; one that waits, has closed or cannot be read is left, and owes nothing. */
+/**
+ * Finishes a change that nothing requires, once it is approved. One that still waits, has closed or cannot be read is
+ * left alone, and the vault owes nothing for it.
+ */
 async function notRequiredFinished(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -442,7 +456,10 @@ async function notRequiredFinished(
   return carriedWhenMet(doors, vault, kept.at, kept.run, 'finish');
 }
 
-/** Raises the new secret a signer asked for, or goes on with the one this wallet raised. A change open already is looked for before a secret is made. */
+/**
+ * Raises the new secret a signer asked for, or carries on with the one this wallet raised earlier. It first refuses if
+ * another change is open, before any secret is made.
+ */
 async function askedForHere(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -545,7 +562,7 @@ async function oneVaultRotatedHere(
   }
 }
 
-/** The removal's waits for a vault's secret: the company key's change comes first. Null when the rotation may go on. */
+/** Why a vault's secret cannot change yet, or null when it can. After a removal, the company's key changes first. */
 async function waitsHere(
   doors: VaultRotationDoors,
   leaf: string | undefined
@@ -572,7 +589,10 @@ async function waitsHere(
   return null;
 }
 
-/** The doors a retired vault's secret is changed through: each retired vault is admitted as an adopted one, for this change alone. */
+/**
+ * The same doors, with each retired vault treated as an adopted one, so that its secret can be changed. For this change
+ * only.
+ */
 export const heldForItsSecret = <D extends VaultOnChainDoors>(doors: D, retired: readonly Hex[]): D =>
   retired.length === 0 ? doors : { ...doors, retiredAdmitted: retired.map(lower) };
 

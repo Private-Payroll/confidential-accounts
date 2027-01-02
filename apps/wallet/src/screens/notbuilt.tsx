@@ -16,8 +16,7 @@ const COMING: Partial<Record<RouteName, Coming>> = {
     milestone: 'a future release',
     body: (
       <p className="muted">
-        Every payment this wallet has made and received. The wallet SDK already answers for it (this is a screen to
-        build, not a capability to invent), and like the balances it reads from the indexer only when you ask. Payments
+        Every payment this wallet has made and received, read from the indexer your balances are read from. Payments
         still waiting for an answer will appear here as well as on your wallet.
       </p>
     )

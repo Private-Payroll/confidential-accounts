@@ -9,8 +9,10 @@ export interface Serializable {
   serialize(): Uint8Array;
 }
 
-/** The finalised ledger transaction `tx` is or carries, or null when it is neither. It answers at once, so the ledger is
- * loaded with it; `readFinishedTransaction` loads the ledger late, for a service that starts without it. */
+/**
+ * The finalised ledger transaction that `tx` is or carries, or null. It answers at once, so importing it loads the
+ * ledger; a service that starts without the ledger uses `readFinishedTransaction`, which loads it later.
+ */
 export const finalisedTransactionOf = (tx: unknown): FinalizedTransaction | null => {
   if (tx instanceof Transaction) return tx;
   try {

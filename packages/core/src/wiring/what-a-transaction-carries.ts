@@ -72,7 +72,10 @@ export const balancedIn = (tx: SubmittedTransaction, segments: readonly number[]
     [...tx.imbalances(segment)].every(([token, amount]) => token.tag === 'dust' || amount === 0n)
   );
 
-/** What a transaction does beside calling contracts: moves a coin, spends or registers DUST, or acts without calling. */
+/**
+ * What a transaction does besides calling contracts: it moves a coin, spends or registers DUST, or takes an action that
+ * is not a call.
+ */
 export type MoreThanCalls = 'public-money' | 'dust' | 'private-coins' | 'not-a-call';
 
 /** The calls a transaction makes, over every intent, each as `address/circuit`, or the first thing it does beside them. */

@@ -83,8 +83,8 @@ class Kept {
 class RoleNotNamed extends Error {}
 
 /**
- * The account's roles asked, each key's answer kept on its own and the keys not kept asked in one read; an answer not
- * naming every key asked, in order, keeps none and is given back with no roles, so the caller refuses it.
+ * The account's roles: only keys not kept yet are asked, in one read, and each answer is kept on its own. An answer not
+ * naming every key asked, in order, is not kept and gives no roles, so the caller refuses it.
  */
 export const rolesKept = async <H>(st: ViewState<H>, asked: readonly string[]): Promise<RolesRead> => {
   const keyOf = (k: string): string => `roles:${k}`;
@@ -239,8 +239,8 @@ export const servedNow = <H>(st: ViewState<H>, names: readonly RecordName[]): Pr
   st.newest.many(names).then((versions) => names.forEach((n, i) => st.base.served(n, versions[i]!)));
 
 /**
- * A list as answered, its facts kept where they are compared (`LIST_FACT`) and each record it names kept as served at the
- * older of its listed and newest entered version, so another signer's newer entry stops the next write.
+ * A list as answered. Its facts are kept where they are compared (`LIST_FACT`), and each record it names is kept at the
+ * lower of its listed and newest version, so another signer's newer entry stops the next write.
  */
 export const listServed = async <H>(st: ViewState<H>, kind: ListKind, answer: unknown): Promise<unknown> => {
   const fact = LIST_FACT[kind];
@@ -253,8 +253,8 @@ export const listServed = async <H>(st: ViewState<H>, kind: ListKind, answer: un
 };
 
 /**
- * Adds `more` to what is declared and gives what a held read is asked for, with its key; a record of a kind already
- * declared is given back (`ofKinds`) to be kept as served from the kind's read instead.
+ * Adds `more` to what is declared, and gives what a held read is asked for, with its key. Records of a kind already
+ * declared come back in `ofKinds`, to be kept as served from that kind's read.
  */
 export const heldAskedOf = <H>(
   st: ViewState<H>,
@@ -286,8 +286,8 @@ export const heldAskedOf = <H>(
 };
 
 /**
- * Keeps as served each record `names` holds at the newest version the held read saw of it, anchored or waiting, so an
- * entry made after the read stops the next write; a held answer carrying no records is refused.
+ * Keeps each record in `names` as served, at the newest version the held read saw of it, anchored or waiting, so an
+ * entry made after the read stops the next write. A held answer that carries no records is refused.
  */
 export const servedFromHeld = <H>(st: ViewState<H>, read: ReadHere, names: readonly RecordName[]): void => {
   if (names.length === 0) return;

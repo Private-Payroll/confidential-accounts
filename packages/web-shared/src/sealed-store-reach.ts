@@ -38,8 +38,8 @@ export type FilingJudge = ((
    */
   readonly pastItsBoundary?: (filer: Hex | null, recordKey: string, version: number) => boolean;
   /**
-   * Whether this version was filed under `own`, may still be entered by it, and is newer than any the company's records
-   * name though they name it nowhere: read from the records, never from a refusal's words.
+   * Whether `own` filed this version, may still enter it, and it is newer than any the company's records name though
+   * they never name it. Read from the records, never from a refusal's words.
    */
   readonly ownUnentered?: (
     own: Hex,
@@ -57,7 +57,10 @@ export type FilingJudge = ((
   ) => Promise<string | null>;
   /** Which of these seats were removed from the company's account, as the person's own wallet read the chain. */
   readonly offTheAccount?: (seats: readonly string[]) => readonly string[];
-  /** Whether a held read made again could answer a refusal otherwise; a judge that says nothing never has its read made again. */
+  /**
+   * Whether making the held read again could change this refusal. When a judge does not have this, its read is never
+   * made again.
+   */
   readonly heldBehind?: (refused: FilingRefusal) => boolean;
 };
 

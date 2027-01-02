@@ -101,8 +101,8 @@ export interface VaultBuilderClient extends PayoutBuilder {
   /** The one coin a journalled step kept, worked out with the vault's own functions under `secret`; null when it kept none. */
   stepKept(input: { vault: string; secret: string; step: StepOnTheWire }): Promise<NoteOnTheWire | null>;
   /**
-   * The vault's notes rebuilt from the records handed in, the walk over the company's amounts and the chain's split
-   * journal; with `copyFor`, this signer's sealed copy of the vault's secret read off `state`.
+   * The vault's notes, rebuilt from the records handed in by following the company's amounts and the chain's split
+   * journal. With `copyFor`, also this signer's sealed copy of the vault's secret, read from `state`.
    */
   vaultRebuilt?(input: VaultRebuildAsked): Promise<VaultRebuilt>;
   /** The vault as the chain holds it, read in this worker at the wallet's indexer only; with `account`, whether its circuits are this app's; with `atABlock`, as the newest block holds it, and that block's time. */
@@ -255,8 +255,8 @@ export interface VaultBuilderClient extends PayoutBuilder {
   /** The head the latest recovery carried out wrote (hex; zero bytes before any), read off the account's state. Reads no chain. */
   lastRecovery(input: { accountState: string }): Promise<string>;
   /**
-   * The head after each batch asked about, by the account's own functions, and the seats its holders' leaves name where
-   * they make the root named (null where not); the same seats for each of `holders`. Reads no chain.
+   * For each batch, the head after it, by the account's own functions, and the seats its holders' leaves name, null
+   * when those do not make the root it names. The same seats for each of `holders`. Reads no chain.
    */
   anchorHeads(input: {
     after: readonly HeadStepAsked[];
@@ -268,8 +268,8 @@ export interface VaultBuilderClient extends PayoutBuilder {
    */
   anchorTag(input: { account: string; material: SignerMaterial }): Promise<string>;
   /**
-   * What each seat's opening opens - the leaf its public key, blinding and scope make, null for one that is not one - and
-   * the tag that seat anchors under in `account`; with `own`, this signer's own opening, leaf and tag. Hex. Reads no chain.
+   * For each seat's opening, the leaf its public key, blinding and scope make, null when it is none, and its anchoring
+   * tag in `account`; with `own`, this signer's public key, leaf and tag. All in hex. Reads no chain.
    */
   seatOpenings(input: {
     account: string;
@@ -457,7 +457,10 @@ export function vaultBuilderOnWorkers(
   return clientFrom(askOver(reachOver(start), network, now));
 }
 
-/** The name the wallet gives its own vault builder's worker, in which the page's builder does not start itself. */
+/**
+ * The name the wallet gives its own vault worker. The page's vault builder does not start inside a worker with this
+ * name.
+ */
 export const WALLET_VAULT_BUILDER = 'wallet-vault-builder';
 
 /** The page's client, once its first worker has said it is ready; a later worker is started when an ask needs one. */
@@ -541,7 +544,8 @@ function clientFrom(asked: ReturnType<typeof askOver>): VaultBuilderClient {
         seatsNow: a.seatsNow,
         deployed: a.deployed,
         vouching: a.vouching,
-        removals: a.removals
+        removals: a.removals,
+        lastRemoval: a.lastRemoval
       };
     },
     roundsOnChain: async (input) => (await ask({ ask: 'rounds-on-chain', ...input })).rounds,

@@ -154,8 +154,8 @@ const raisedFromItsRecord = (
 };
 
 /**
- * What raising one leg asks its vault to pay, a kind, token and amount per payment in the leg's order: what was written
- * down when raised from its record, otherwise each person's pay as this device works it out.
+ * What raising one leg asks its vault to pay: a kind, token and amount for each payment, in the leg's order. Taken from
+ * the record when the leg is raised from it, otherwise from each person's pay as this device works it out.
  */
 export async function legPaymentsHere(
   records: CompanyRecordsHere,
@@ -236,7 +236,10 @@ const NOTHING_WAITING =
   'This run has no proposal written down that is waiting to be sent to the chain: it has been sent ' +
   'already, or withdrawn. Reload the run to see where it stands.';
 
-/** What a proposal written down commits to paying, from its filing; a payroll proposal with none yields nothing to hold a send to. */
+/**
+ * What a written-down proposal commits to paying, read from its filing. Throws when the filing does not say, because
+ * there is then nothing to hold the send to.
+ */
 const writtenDownPays = (rec: SealedProposal): string => {
   if (typeof rec.pays !== 'string' || !/^[0-9a-f]{64}$/iu.test(rec.pays)) {
     throw new NotMadeHere(
@@ -247,7 +250,10 @@ const writtenDownPays = (rec: SealedProposal): string => {
   return rec.pays.toLowerCase();
 };
 
-/** What a signer's device builds one leg's proposal from while it is written down and not yet sent: the run and the account's half of the call. */
+/**
+ * What a signer's device builds one leg's proposal from, when the proposal is written down but not yet sent: the run,
+ * and the account's half of the call.
+ */
 export async function raiseOrderHere(
   records: CompanyRecordsHere,
   accountId: string,
@@ -284,8 +290,8 @@ export async function raiseOrderHere(
 }
 
 /**
- * What a signer's device builds a retry's proposal from while it is written down and not yet sent: the retry among the
- * leg's own, its run, and the people it pays as positions in the leg.
+ * What a signer's device builds a retry's proposal from, when the retry is written down but not yet sent: the retry
+ * itself, its run, and the people it pays, as positions in the leg.
  */
 export async function retryOrderHere(
   records: CompanyRecordsHere,

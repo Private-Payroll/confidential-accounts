@@ -15,8 +15,8 @@ import { keyringParentFor, keyringSealKeyFor } from '../keyring/seal-key.js';
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { runAction } from './run.js';
 
-// No secret of the saved keys reaches the page, however the message got hold of it: one holding a secret's bytes is
-// not sent. Each secret below is put in by value, as no check of names could see it.
+// No secret of the saved keys reaches the page: a message that holds a secret's bytes is not sent, however it got them.
+// Each secret below is known by its value, because a check of names could not see it.
 
 const leak = vi.hoisted(() => ({ atTheEnd: false }));
 vi.mock('../keyring/read-for-the-page.js', async (importOriginal) => {

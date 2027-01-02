@@ -84,7 +84,7 @@ const WORKER_LIMITS = { startsWithinMs: 60_000, stopsWithinMs: 5_000 } as const;
 const startTheWorker = (): WalletWorkerLike =>
   new Worker(new URL('./wallet-worker-entry.ts', import.meta.url), { type: 'module' });
 
-/** What it says once it listens: everything but that it does. */
+/** Every message from the worker except the one that says it is ready. */
 const isFromTheWorker = (data: unknown): data is Exclude<FromTheWorker, { kind: 'ready' }> =>
   typeof data === 'object' && data !== null && 'kind' in data;
 
@@ -103,7 +103,10 @@ interface Waiting {
   asked(question: QuestionOf<QuestionName>): Promise<WalletQuestions[QuestionName]['answer']>;
   mayLeave(): boolean;
   yesGiven: boolean;
-  /** From the question whether it may leave until a no: one yes is given for one ask, and used once. */
+  /**
+   * True from the question whether the send may leave until the answer is no. One yes is given for one ask, and is used
+   * once.
+   */
   leaving: boolean;
 }
 
@@ -223,7 +226,10 @@ class Started {
     const asker = this.waiting.get(word.id);
     if (asker === undefined) return refused(new Error('nobody asks for this any more'));
     const isLeave = word.name === 'leave';
-    /* Not kept as thrown here: an ask that ends on it is judged by its own yes, since the first may have left. */
+    /*
+     * This refusal is not stored as thrown here. The first yes may already have let the send leave, so the ask is
+     * judged by that yes.
+     */
     if (isLeave && asker.leaving) return saidNo(acrossAs(new Error('this was already asked, and a yes is used once')));
     const mayLeave = (): boolean => !this.#over && this.waiting.get(word.id) === asker && asker.mayLeave();
     if (isLeave) asker.leaving = true;
@@ -308,7 +314,7 @@ export function walletWorker(
       const its = started();
       await its.ready;
       if (its.over) throw new WalletWorkerGone('it ended as it was asked', false);
-      /* A saved figure is told with public keys alone. */
+      /* Reading a saved balance needs only public keys, so no secret keys are posted for it. */
       const account = 'account' in what && !('keys' in what) ? what.account : null;
       if (account !== null && !its.given.has(account)) {
         its.post({ kind: 'account', account, money: wallet.moneyAt(account) });

@@ -167,8 +167,8 @@ export interface CompanyKeyHereOptions {
 }
 
 /**
- * The rotations the anchor holds, oldest first, each with its own filing: the anchored ones up to the first that is
- * not, each filing held to the digest the anchor holds for its version.
+ * The key changes the anchor holds, oldest first, each with its own filing. Each filing must match the digest the
+ * anchor holds for its version; the list stops before the first one that is not anchored.
  */
 export const anchoredRotationsIn = (
   here: DirectoryHere,
@@ -202,8 +202,8 @@ export const anchoredRotationsIn = (
 export const triedHere = new Map<string, KeyRotated>();
 
 /**
- * Why nothing new is sealed: a retirement anchored after the newest anchored rotation, or a seat the chain removed with
- * none filed that the newest key reached, so a leaver holds the newest key; with why this device's try failed. Else null.
+ * Why nothing new is sealed, or null: a signer who left may hold the newest key, by a retirement anchored after the
+ * newest key change, or a removal nobody filed. Says too why this device could not change the key.
  */
 const pauseIn = (
   here: DirectoryHere,
@@ -236,8 +236,8 @@ const REVOKED_PAUSE =
   'still holds the key in force and this device seals nothing new. The next action a signer who stays makes in their wallet changes it first';
 
 /**
- * Why nothing new is sealed for the company's read grants: one was taken away and the key has not changed past the epoch
- * it was filed at, or the grants could not be read, so whether one was is not known. Null when neither.
+ * Why the read grants stop new sealing, or null: a grant was taken away and the key has not changed since the epoch it
+ * was filed at, or the grants could not be read, so nobody knows.
  */
 const grantsPauseOf = async (doors: Pick<CompanyKeyDoors, 'revoked'>, newest: number): Promise<string | null> => {
   let revokedAt: number | null;
@@ -261,8 +261,8 @@ export const ownSeatIn = (here: DirectoryHere, material: CompanyKeyDoors['materi
 };
 
 /**
- * Each rotation's key walked back to the one it replaces, held only where it matches the check of the epoch it names; an
- * epoch whose key does not lead back, or repeats an earlier one, is dropped with why.
+ * Walks each key change's key back to the one it replaces, and keeps a key only where it matches the check of its
+ * epoch. An epoch whose key does not lead back, or repeats an earlier key, is dropped with the reason.
  */
 const keysBelievedIn = (
   accountId: string,
@@ -305,8 +305,8 @@ const keysBelievedIn = (
 };
 
 /**
- * Each pay key held walked back through its change's link, taken only where it derives the key that change replaced; a
- * change whose link leads elsewhere is not believed.
+ * Walks each pay key held back through the link its change carries, and takes the older one only where it derives the
+ * key that change replaced. A change whose link leads elsewhere is not believed.
  */
 const payKeysLinkedIn = async (
   circuits: PayKeyCircuitsAsked,
@@ -333,8 +333,8 @@ const payKeysLinkedIn = async (
 };
 
 /**
- * The keys the chain's pay keys derive, each set at the epoch whose key check it matches (the first at epoch 0); a pay key
- * no anchored change names yet is passed over. Answers the epochs set: their changes have landed on the chain.
+ * Derives a company key from each of the chain's pay keys and sets it at the epoch whose check it matches (the first at
+ * epoch 0); one no anchored change names yet is skipped. Returns the epochs set: those changes landed.
  */
 async function chainKeysIn(
   doors: Pick<CompanyKeyDoors, 'accountId' | 'chainPayKeys'>,
@@ -364,7 +364,10 @@ async function chainKeysIn(
   return landed;
 }
 
-/** The key the service serves, set in `keys` at the epoch it checks against; answered only as the first epoch's key. */
+/**
+ * Sets the key the service serves in `keys`, at the epoch whose check it matches. Returns it only when that is the
+ * first epoch.
+ */
 async function servedKeyIn(
   doors: CompanyKeyDoors,
   rotations: ReturnType<typeof anchoredRotationsIn>,
@@ -402,8 +405,8 @@ async function servedKeyIn(
 }
 
 /**
- * Where the newest key believed came down a link, not this seat's own copy, the pay key it derives from opened from this
- * seat's copy in that epoch's change, and every older one reached from it.
+ * When the newest key believed came down a link and not from this seat's own copy, opens its pay key from this seat's
+ * copy in that epoch's change, and then every older pay key reached from it.
  */
 async function payKeyInForceOpened(
   doors: Pick<CompanyKeyDoors, 'payKeyOpened' | 'payKeyCircuits'>,
@@ -432,7 +435,10 @@ async function payKeyInForceOpened(
   await payKeysLinkedIn(doors.payKeyCircuits, o.unlanded, o.keys, o.payKeys, o.notBelieved);
 }
 
-/** Each change whose copies are not its key sealed to each seat, which a device holding that key checks, is not believed. */
+/**
+ * Stops believing a change whose copies are not its key sealed to each seat. A device that holds the key can check
+ * this.
+ */
 async function copiesCheckedIn(
   doors: Pick<CompanyKeyDoors, 'account' | 'onChain'>,
   rotations: ReturnType<typeof anchoredRotationsIn>,

@@ -16,7 +16,14 @@ import type { FirstSecretRunParts } from 'vaults-core/midnight/vault-start.js';
 
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
 import { raiseTold } from './governed-call-on-device.js';
-import { handedOver, RECORDED_ALREADY, refusedBeforeSending, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
+import {
+  handedOver,
+  ONLY_BY_ITS_IDENTIFIERS,
+  RECORDED_ALREADY,
+  refusedBeforeSending,
+  type ShownAlready,
+  THE_CHAIN_IS_THE_RECORD
+} from './hand-over.js';
 import { mayNotFileSaid, seatMayFileIn } from './may-file-here.js';
 import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS } from './read-bound.js';
 import { believedFilerHere } from './round-opened-here.js';
@@ -49,8 +56,10 @@ export const RAN_OUT: unique symbol = Symbol('the read ran out of time');
 /** What a wait says when every read in it ran out of time: the chain was never read, so nothing is said of what it holds. */
 export const NOT_READ_IN_TIME = `this device could not read the chain in time: no read answered within ${SERVICE_READ_BOUND_SECONDS} seconds.`;
 
-/** Where a vault's start stands, read off both contracts at one block on this device; null while the chain does not
- * hold them yet, `RAN_OUT` when the read did not answer in time, and anything else the start not finished at once. */
+/**
+ * Where a vault's start stands, read from both contracts at one block. Null while the chain does not hold them yet, and
+ * `RAN_OUT` when the read did not answer in time; any other failure ends the start at once.
+ */
 export async function standingIfRead(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -107,8 +116,10 @@ export async function standingIfRead(
 
 export type StartStanding = Exclude<NonNullable<Awaited<ReturnType<typeof standingIfRead>>>, typeof RAN_OUT>;
 
-/** Asks `ask` until it answers, counting a read that ran out of time as the time it waited, so the wait ends within
- * `waitMs`; `RAN_OUT` when every read in it ran out. */
+/**
+ * Asks `ask` until it answers. A read that ran out of time counts as the time it waited, so the whole wait ends within
+ * `waitMs`. Returns `RAN_OUT` when every read ran out.
+ */
 export async function untilReadHere<T>(
   pacing: Pacing,
   ask: () => Promise<T | null | typeof RAN_OUT>
@@ -141,6 +152,27 @@ export async function standingNow(
     throw new VaultStartOwed(vault, "the chain your wallet reads has not shown it and your company's account yet.");
   return got;
 }
+
+/** Whether the vault is adopted. */
+export const isAdopted = (n: StartStanding): boolean => n.standing.adopted;
+/** Whether its adoption is raised, or past needing it. */
+export const adoptionRaised = (n: StartStanding): boolean => n.standing.adoption.open || n.standing.adopted;
+/** Whether its adoption counts this seat's approval, or is past needing it. */
+export const adoptionApproved = (n: StartStanding): boolean =>
+  n.standing.adopted || n.standing.adoption.approvedHere === true;
+
+/** One look at whether the chain shows `seen`, by the read `untilTheChainShows` waits on. */
+export const shownNow =
+  (
+    doors: CreateVaultDoors,
+    vault: Hex,
+    seen: (now: StartStanding) => boolean,
+    ...run: readonly [secret?: RunSecret, window?: { opensAt: bigint; closesAt: bigint }]
+  ): ShownAlready =>
+  async () => {
+    const now = await standingIfRead(doors, vault, ...run);
+    return now !== null && now !== RAN_OUT && seen(now);
+  };
 
 /**
  * Asks the chain until `seen` says yes, reading a secret run under `window` when one is named, so the run read is that
@@ -190,7 +222,8 @@ export async function accountStep(
   chain: ChainAtTheStart,
   order: GovernedCallOrder & { readonly circuit: 'approve' | 'adopt' },
   opened: OpenedRound,
-  what: string
+  what: string,
+  shown: ShownAlready
 ): Promise<void> {
   let tx: string;
   try {
@@ -206,7 +239,7 @@ export async function accountStep(
       new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
-  await sentToTheAccount(doors, vault, order.circuit, tx, what);
+  await sentToTheAccount(doors, vault, order.circuit, tx, what, shown);
 }
 
 /** One call to the account built here, handed over to be sent. */
@@ -215,7 +248,8 @@ async function sentToTheAccount(
   vault: Hex,
   circuit: 'approve' | 'adopt' | 'closeDeadProposal',
   tx: string,
-  what: string
+  what: string,
+  shown: ShownAlready
 ): Promise<void> {
   await sent(vault, what, () =>
     handedOver(doors.handOver, {
@@ -226,7 +260,8 @@ async function sentToTheAccount(
         circuit,
         ...(circuit === 'adopt' ? { adopts: vault } : {})
       },
-      before: THE_CHAIN_IS_THE_RECORD
+      before: THE_CHAIN_IS_THE_RECORD,
+      shown
     })
   );
 }
@@ -237,7 +272,8 @@ export async function closedStep(
   vault: Hex,
   chain: ChainAtTheStart,
   proposal: string,
-  what: string
+  what: string,
+  shown: ShownAlready
 ): Promise<void> {
   const close = doors.builder.closeExpired;
   if (close === undefined) {
@@ -256,7 +292,7 @@ export async function closedStep(
       new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
-  await sentToTheAccount(doors, vault, 'closeDeadProposal', tx, what);
+  await sentToTheAccount(doors, vault, 'closeDeadProposal', tx, what, shown);
 }
 
 /**
@@ -321,8 +357,10 @@ export interface StartRound {
   readonly parts?: FirstSecretRunParts;
 }
 
-/** Each open record of the vault's adoption or secret run the chain carried out, asked of the service as carried out.
- * @returns null when done or nothing is open, else a sentence of why, and the start carries on */
+/**
+ * Asks the service to mark as carried out each open record of the vault's adoption or secret run that the chain carried
+ * out. @returns null when done or nothing is open, else a sentence saying why not; the start carries on
+ */
 export async function carriedOutWrittenDown(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -419,6 +457,8 @@ interface StartRaise {
   readonly order: GovernedCallOrder;
   readonly opened: OpenedRound;
   readonly heldNow: () => Promise<boolean>;
+  /** One look at the same. */
+  readonly shown: ShownAlready;
   /** Told the id of the record the raise was sent under. */
   readonly sentUnder?: (id: string) => void;
 }
@@ -493,7 +533,12 @@ export async function proposedAndWrittenDown(
     ).tx;
   }
   if (found === undefined) {
-    const written = await writtenDownAfresh(doors, vault, round, { writtenAt, tx, notWrittenDown });
+    const written = await writtenDownAfresh(doors, vault, round, {
+      writtenAt,
+      tx,
+      notWrittenDown,
+      shown: raise?.shown ?? ONLY_BY_ITS_IDENTIFIERS
+    });
     if (typeof written === 'string') return written;
     raise?.sentUnder?.(written.id);
     return null;
@@ -504,7 +549,8 @@ export async function proposedAndWrittenDown(
       handedOver(doors.handOver, {
         tx: raised,
         call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
-        before: RECORDED_ALREADY
+        before: RECORDED_ALREADY,
+        shown: raise?.shown ?? ONLY_BY_ITS_IDENTIFIERS
       })
     );
     raise?.sentUnder?.(found.id);

@@ -40,7 +40,7 @@ interface Showed<Shown> {
   readonly at: number;
 }
 
-/** Sends the ask with what makes it one of the two, and gives the answer with what it is held to. */
+/** Sends the ask. Returns the wallet's answer, with the page's origin and the nonce that the answer must match. */
 async function answered(
   view: Openable,
   walletOrigin: string,

@@ -95,8 +95,8 @@ interface ForwardFrom {
 }
 
 /**
- * The head the account's functions make from each header, made for every header of a page in one call as the page is
- * given, and kept for the check that asks for them: the check asks only for a head no page gave.
+ * The head the account's own functions make from each header. Those of a whole page are made in one call when the page
+ * is given, and kept for the check, which asks for a head itself only when no page gave it.
  */
 const headsByPage = (doors: Pick<HeldDoors, 'builder'>) => {
   const kept = new Map<string, Hex>();

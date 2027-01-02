@@ -1,11 +1,16 @@
-/** What becomes of a filing of this page's own when the records take another in its place, and what the person is told of it. */
+/**
+ * Notes when the company's records take another filing in place of one this page made, so that the person can be told.
+ */
 import { entryIdOf, type ManifestEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 import { newestAnchored } from 'vaults-core/midnight/records-held.js';
 
 import { enteredHereByNumber, enteredOnThisPage, letGoOfEntered, numberOf } from './record-entered-here.js';
 import type { ReadHere } from './records-as-anchored.js';
 
-/* Per company, by record, each newest filing of this page's own that did not come to stand, until the person is told. */
+/*
+ * For each company and record, the newest filing of this page that was not the one recorded, kept until the person is
+ * told.
+ */
 const displaced = new Map<string, Map<string, ManifestEntry>>();
 
 const displacedOf = (company: string): Map<string, ManifestEntry> =>
@@ -19,8 +24,8 @@ export const displacedToTell = (company: string): readonly ManifestEntry[] => {
 };
 
 /**
- * Whether a version above `e`, this page's newest of its record, is by the same seat's key: one made on another device, or
- * an older one brought out now. A directory entry is signed by whoever witnesses it, so it says nothing of who filed it.
+ * Whether the same seat also signed a version above `e`, this page's newest of its record: on another device, or an old
+ * one brought out now. Directory entries do not count, as whoever witnesses one signs it, not its filer.
  */
 const ownStandsOver = ({ records }: ReadHere, e: ManifestEntry): boolean => {
   const key = recordKeyOf(e);
@@ -35,15 +40,18 @@ const ownStandsOver = ({ records }: ReadHere, e: ManifestEntry): boolean => {
 };
 
 /**
- * Settles every filing of this page's own against a read made to anchor: what the records hold is let go of, and the newest
- * of a record that never will be is noted for the person. `behind`: those the service says a newer version superseded.
+ * Settles this page's filings against what was read for the anchor: drops one the records hold, and notes the newest of
+ * a record that will never be recorded. `behind`: those the service says were replaced.
  */
 export const ownFilingsSettled = (company: string, read: ReadHere, behind: readonly ManifestEntry[]): void => {
   const { records, pending } = read;
   const superseded = new Set(behind.map(entryIdOf));
   const waiting = new Set(records.notYetAnchored.map(entryIdOf));
   const reached = (e: ManifestEntry) => newestAnchored(records, e) >= e.version;
-  /* Listed and not taken: its seat may no longer file it. Not listed: only one superseded is given up here. */
+  /*
+   * A filing the service lists and this read did not accept: its seat may no longer file it. A filing not listed is
+   * given up here only when the service said it was replaced.
+   */
   const gone = (e: ManifestEntry) =>
     !waiting.has(entryIdOf(e)) && (pending.has(entryIdOf(e)) || superseded.has(entryIdOf(e)));
   const newest = new Map<string, ManifestEntry>();
@@ -73,8 +81,8 @@ export const ownLeftOutNoted = (company: string, left: readonly ManifestEntry[],
 };
 
 /**
- * Why this device does not anchor while other bytes wait at a number this page filed itself, noting for the person what was
- * left out; null when none do. A later filing of the page's own clears it, and two devices may honestly sign a run's number.
+ * Why this device does not anchor: the service gives other bytes at a number this page filed, or null. What was left
+ * out is noted until this page files later. Not for runs, where two devices may honestly sign one number.
  */
 export const ownNumberTakenNoted = (company: string, read: ReadHere): string | null => {
   const own = enteredHereByNumber(company);
@@ -90,7 +98,10 @@ export const ownNumberTakenNoted = (company: string, read: ReadHere): string | n
   if (taken === undefined) return null;
   return ownLeftOutNoted(
     company,
-    /* The one whose number is taken is among them: this page's own is never passed over for another while it is listed. */
+    /*
+     * The filing whose number was taken is always in this list, because a read never passes over this page's own filing
+     * while the service lists it.
+     */
     ownLeftOut(company, read),
     `the service gives other bytes at version ${taken.version} of ${taken.store} record ${taken.id}, which this device filed ` +
       'itself, and leaves the one this device filed out'

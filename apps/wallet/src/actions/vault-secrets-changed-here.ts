@@ -1,5 +1,7 @@
-/** A company's vault secrets changed from this wallet, where owed or asked for: a press raises, the upkeep only finishes; the
- * page is told how many vaults ended in each state, never which. */
+/**
+ * Changes the secrets of a company's vaults from this wallet, where a change is owed or asked for. A person's press may
+ * raise a change; the upkeep only finishes one. The page is told how many vaults ended in each state, never which.
+ */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type { RotationDoors } from 'vaults-web-shared/company-key-here.js';
 import { MINUTES_FOR_ONE_CALL } from 'vaults-web-shared/minutes-for-one-call.js';
@@ -10,8 +12,10 @@ import type { StepContext } from './definition.js';
 import { retiredVaultsKeptHere } from './retired-vaults-here.js';
 import { vaultDoorsFor, type VaultDoorsReach } from './vault-doors-here.js';
 
-/** What one transaction of a change is given to be proved and land, what is kept back for the rest of the action, and the
- * most a change waits to have: with many signers its last copies are written by the next action. */
+/**
+ * The time allowed for one transaction of a change, the time kept back for the rest of the action, and the most a
+ * change waits to have left. With many signers it takes longer, so the next action writes the last copies.
+ */
 const ONE_CALL_MS = MINUTES_FOR_ONE_CALL * 60_000;
 const KEPT_BACK_MS = 5 * 60_000;
 const MOST_WAITED_FOR_MS = 22 * 60_000;
@@ -44,9 +48,14 @@ export const toldOf = (changed: VaultsChanged): VaultsChangedTold => ({
   vaultsNotChanged: changed.filter((v) => v.state === 'not-rotated' || v.state === 'already-open').length
 });
 
+/** How a change of vault secrets ended, where a vault is still owed one: `needs-approvals` when that is all any waits for. */
+export const endOfTheChange = (told: VaultsChangedTold): 'needs-approvals' | 'not-finished' | null => {
+  if (told.vaultsOwed + told.vaultsWaiting + told.vaultsNotChanged > 0) return 'not-finished';
+  return told.vaultsAwaiting > 0 ? 'needs-approvals' : null;
+};
+
 /** True when a vault still owes its change: anything but a vault on its new secret or one that owed nothing. */
-export const stillOwed = (changed: VaultsChanged): boolean =>
-  changed.some((v) => v.state !== 'rotated' && v.state !== 'not-owed');
+export const stillOwed = (changed: VaultsChanged): boolean => endOfTheChange(toldOf(changed)) !== null;
 
 /**
  * Changes `o.vault`'s secret, or every adopted vault's and each retired one that may hold money, as `may` allows; the

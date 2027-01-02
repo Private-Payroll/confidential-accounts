@@ -1,4 +1,5 @@
-// The token converter's keys for whoever serves them, the wallet or the converter's page, which come compiled in its library's package and not from this repository's compile.
+// Copies the token converter's keys for whoever serves them: the wallet, or the converter's page. The keys come
+// ready-made in the converter library's package, not from a compile in this repository.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

@@ -1,4 +1,7 @@
-/** What a call this wallet sends straight to the chain must be: the one call, the registry put or the vault call asked for. */
+/**
+ * Checks a transaction before this wallet sends it to the chain: that it is the one call, deploy, committee change,
+ * deposit or payment it is said to be, and nothing more.
+ */
 import {
   bare,
   type DeployVerdict,
@@ -25,7 +28,7 @@ import { type ChainCall } from 'vaults-web-shared/hand-over.js';
 const owesMoreThanItsFee = (tx: SubmittedTransaction): string | null =>
   balancedIn(tx, segmentsOf(tx, true)) ? null : 'it owes or leaves over money that is not its fee';
 
-/** What the wallet says of a call that does more than call. */
+/** How the refusal words each thing a transaction does besides calling a contract. */
 const DOES_MORE: Readonly<Record<MoreThanCalls, string>> = {
   'public-money': 'it moves public money',
   dust: 'it already spends or registers DUST',
@@ -34,8 +37,8 @@ const DOES_MORE: Readonly<Record<MoreThanCalls, string>> = {
 };
 
 /**
- * Why this is not one call to `circuit` on the contract at `account` (`to` names it in the refusal) that moves no coin,
- * or null when it is: read off the proven call before the wallet adds anything to it.
+ * Why this is not one call to `circuit` on the contract at `account` that moves no coin, or null when it is. It is read
+ * from the proven call, before the wallet adds its fee. `to` names the contract in the refusal.
  */
 export function notOneCallRefusal(
   tx: SubmittedTransaction,
@@ -53,7 +56,10 @@ export function notOneCallRefusal(
   return owesMoreThanItsFee(tx);
 }
 
-/** The kinds that reach the send finished already: money signed for by this wallet, and a step out whose very bytes are kept. */
+/**
+ * The kinds that arrive already finished: money this wallet signed for, and a payment out of a vault whose exact bytes
+ * are saved.
+ */
 const FINISHED: readonly ChainCall['kind'][] = ['deposit', 'public-deposit', 'payout', 'merge'];
 
 /** Whether this kind reaches the send finished already, rather than only proven. */
@@ -62,8 +68,8 @@ export const arrivesFinished = (expected: ChainCall): boolean => FINISHED.includ
 const refusalIn = (verdict: DeployVerdict): string | null => ('refusal' in verdict ? verdict.refusal : null);
 
 /**
- * Why the transaction is not what `expected` says is sent, or null when it is: each kind held to the same check the
- * fee payer's service holds it to.
+ * Why the transaction is not what `expected` says, or null when it is. Each kind gets the same check the fee payer's
+ * service makes.
  */
 export function notWhatIsSentRefusal(tx: SubmittedTransaction, expected: ChainCall): string | null {
   switch (expected.kind) {

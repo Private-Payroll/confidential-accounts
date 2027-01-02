@@ -1,4 +1,7 @@
-/** A fee added to a transaction its owner sends: how long the payer may take, until when it can land, and how it settles. */
+/**
+ * A fee added to a transaction that its owner sends: how long the payer may take, until when the transaction can land,
+ * and when the payer's DUST is released.
+ */
 import type { FeeAdded } from 'vaults-core/core/ledger.js';
 import { NothingWasSent, saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
@@ -10,11 +13,11 @@ import { serializedOf } from 'vaults-core/midnight/serialized-bytes.js';
 import { FeeMayBeSetAside, FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
 import { readFinishedTransaction } from 'vaults-core/wiring/proven-submission.js';
 
-/** How far ahead a transaction handed back to be submitted elsewhere may land: whoever is handed it submits at once. */
+/** How far ahead a transaction handed back with its fee may land. It is short because its owner sends it at once. */
 export const HANDED_BACK_FOR_MS = 4 * 60_000;
 
-// A handed-back booking is settled by the chain, never by the clock: released only when the fee payer's read says it can
-// no longer land, dropped when it shows, so DUST a transaction may yet spend is never marked free.
+// The DUST booked for a handed-back transaction is settled by what the chain shows, not by the clock: released only
+// when the payer's own read says it can no longer land, so DUST it may still spend is never marked free.
 export const settledByTheChain = (payer: FeePayer, finalised: unknown, deadline: Date): void => {
   const { landed, release } = payer;
   if (landed === undefined || release === undefined) return;
@@ -47,7 +50,10 @@ export const settledByTheChain = (payer: FeePayer, finalised: unknown, deadline:
   ask(deadline.getTime() - Date.now());
 };
 
-/* What a payer answered, written out and read back: only bytes the ledger reads as a finished transaction go on. */
+/*
+ * The payer's answer, written out and read back, so that only bytes the ledger reads as a finished transaction are
+ * passed on.
+ */
 const answered = async (finalised: unknown): Promise<FeeAdded> => {
   const tx = serializedOf(finalised);
   if (tx === null) throw new Error('the fee payer answered something that is not a transaction');
@@ -56,14 +62,20 @@ const answered = async (finalised: unknown): Promise<FeeAdded> => {
   return { tx, submitBy };
 };
 
-/** Until when a fee asked for now holds good: a short while, and never past the transaction it pays for. */
+/**
+ * Until when a fee asked for now stays valid: a short while, and never past the deadline of the transaction it pays
+ * for.
+ */
 export const feeDeadlineFor = (finished: SubmittedTransaction, now: number): Date => {
   const landsBy = deadlineOf(finished) ?? now;
   if (landsBy <= now) throw new NothingWasSent('this transaction is past its deadline, so no fee was added to it.');
   return new Date(Math.min(now + HANDED_BACK_FOR_MS, landsBy));
 };
 
-/** Asks a payer and waits no longer than its time, telling the asking when nobody waits any more. */
+/**
+ * Asks a payer and waits no longer than the payer's own time limit. When the wait ends first, the request is told that
+ * nobody is waiting any more.
+ */
 export const askedInItsTime = async <T>(
   payer: FeePayer,
   deadline: Date,
@@ -78,8 +90,8 @@ export const askedInItsTime = async <T>(
 };
 
 /**
- * One finished transaction with a payer's fee added, whose DUST the chain settles whether or not anybody still waits.
- * @throws marked as nothing sent, since nothing here submits.
+ * One finished transaction with a payer's fee added. The DUST booked for it is settled by the chain even if nobody is
+ * waiting any more. @throws marked as nothing sent, since nothing here submits.
  */
 export async function feePaidBy(
   payer: FeePayer,

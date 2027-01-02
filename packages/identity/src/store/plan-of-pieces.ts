@@ -1,4 +1,7 @@
-/** Where a wallet's recovery pieces are, as a row keeps it: whether that can be read, how two meet, and which set is in force. */
+/**
+ * Where a wallet's recovery pieces are, as a row keeps it: whether the row can be read, how two such rows are joined,
+ * and which set of pieces is in force.
+ */
 import { whyNotAPlan } from '../recovery/pieces.js';
 import { isFields, isNamed, isRealNumber } from '../value-checks.js';
 
@@ -77,7 +80,7 @@ export function planIn(value: unknown): SecuredSetup | null {
   return { ...(setId !== undefined && { setId }), threshold, pieces, rebuiltAt, superseded, partial: partial === true };
 }
 
-/** A set as a plan has it: in force, with those put away before it still unread, or one of those. */
+/** A set as a plan holds it: either the one in force, with its older sets not read yet, or one of those older sets. */
 type OneSet = PlacedSet & Partial<Pick<SupersededSet, 'supersededAt' | 'partial'>> & { readonly superseded?: unknown };
 
 const holdersOf = (plan: OneSet): string => JSON.stringify(plan.pieces.map(({ holder }) => holder).sort());
@@ -88,7 +91,10 @@ const markedAt = ({ mark }: PlacedPiece): number => mark?.at ?? -1;
 export const pieceIsLost = (piece: PlacedPiece): boolean =>
   piece.mark?.lost === true && markedAt(piece) >= lastSeen(piece);
 
-/** Whether two are one set: by the cut each says it is from; a plan kept before sets said that, by its day and its places. */
+/**
+ * Whether two are the same set: by the id each carries of its cut or, in plans kept before sets had one, by their day
+ * and their places.
+ */
 const isOneSet = (a: OneSet, b: OneSet): boolean =>
   typeof a.setId === 'string' && typeof b.setId === 'string'
     ? a.setId === b.setId
@@ -142,7 +148,10 @@ export const piecesLeft = ({ pieces }: Pick<PlacedSet, 'pieces'>): number =>
 export const enoughLeft = (set: Pick<PlacedSet, 'pieces' | 'threshold'> | null): boolean =>
   set !== null && piecesLeft(set) >= set.threshold;
 
-/** Which of the sets is in force: of those with enough left that say their cut the latest, a whole one first; else the latest. */
+/**
+ * Which set is in force: the latest of those that name their cut and have enough pieces left, a complete one before a
+ * partial one. If there is none, the latest of all.
+ */
 function pickOf(sets: readonly OneSet[]): OneSet | undefined {
   const latest = (among: readonly OneSet[]): OneSet | undefined =>
     among.reduce<OneSet | undefined>((best, set) => (best && best.rebuiltAt >= set.rebuiltAt ? best : set), undefined);
@@ -151,8 +160,8 @@ function pickOf(sets: readonly OneSet[]): OneSet | undefined {
 }
 
 /**
- * A plan with the set in force that should be, whatever was learned of its sets, and every other kept as one that still works.
- * Nothing else decides it: a plan that meets another, a piece marked lost and pieces that are gone all end here.
+ * Puts the right set in force and keeps every other as one that still works. Only this function decides it: joining two
+ * plans, marking a piece lost and using pieces up all come through here.
  */
 export function setInForce(plan: object, at: number): object {
   const whole: object = { ...plan };

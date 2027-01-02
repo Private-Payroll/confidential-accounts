@@ -74,7 +74,7 @@ function publishTheLane(): void {
   lane.pressing = presses.size === 0 ? null : Promise.allSettled([...presses.values()]);
 }
 
-/* A standing whose account was sent and owes the chain a step the wallet takes without this tab holding the saved keys. */
+/* True when the account was sent and its next step needs no saved keys in this tab. */
 const sentAndCarriedOnWithoutTheKeys = (standing: CompanyCreationState): boolean =>
   CREATION_STANDINGS[standing].owesTheChain && !CREATION_STANDINGS[standing].needsTheKeys;
 
@@ -82,8 +82,8 @@ const stageOf = (standing: CompanyCreationState | null): Stage =>
   standing === null ? STAGE.read : CREATION_STANDINGS[standing].stage;
 
 /**
- * THE STEP THE SERVICE'S STANDING SAYS THE ACTION REACHED, for the screen only: 1 the account sent, 2 the account
- * finished, 3 the pay-record key. The wallet never reads this; it works out where it stands from the chain.
+ * The step the service's state says was reached, for the screen only: 1 the account sent, 2 the account finished, 3 the
+ * pay key sealed. The wallet never uses it; it reads the chain.
  */
 const stepOfTheStanding = (standing: CompanyCreationState | null): number => {
   switch (standing) {

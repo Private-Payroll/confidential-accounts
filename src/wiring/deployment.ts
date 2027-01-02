@@ -1,6 +1,6 @@
 /**
- * A deployment's facts, each from its one home: the network from `theNetwork`, the address from the deployment record
- * (checked against that network, never a second source of it), the indexer from the endpoint table.
+ * The facts of a deployment, each from one place: the network from `theNetwork`, the address from the deployment record
+ * (which must be for that network), and the indexer from the endpoint table.
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,7 +19,10 @@ export interface Deployment {
   readonly contractAddress: string | null;
   readonly indexerUrl: string;
   readonly indexerWsUrl: string;
-  /** Where sealed blobs live, with the network in the path: blobs are filed under one constant commitment, so two chains would collide. */
+  /**
+   * Where sealed state is kept. The path names the network, because every state is filed under the same constant value
+   * and two networks would overwrite each other.
+   */
   readonly sealedStateRoot: string;
 }
 

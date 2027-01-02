@@ -34,10 +34,13 @@ import {
 } from './vault-secret-run-record.js';
 import {
   accountStep,
+  adoptionApproved,
   adoptionRound,
   approvedHere,
   carriedOutWrittenDown,
   closedStep,
+  isAdopted,
+  shownNow,
   standingNow,
   type StartStanding,
   untilTheChainShows
@@ -106,8 +109,9 @@ const asRefused = (e: unknown): unknown => {
 /** Closes the adoption a removal outran, waits for the chain to show it closed, then stops: nothing is built on it. */
 async function closedBecauseOutrun(doors: CreateVaultDoors, vault: Hex, at: StartStanding): Promise<never> {
   const closing = 'closing its adoption, outrun by a removal';
-  await closedStep(doors, vault, at.chain, at.standing.adoption.proposal, closing);
-  await untilTheChainShows(doors, vault, closing, (n) => !n.standing.adoption.open);
+  const closed = (n: StartStanding) => !n.standing.adoption.open;
+  await closedStep(doors, vault, at.chain, at.standing.adoption.proposal, closing, shownNow(doors, vault, closed));
+  await untilTheChainShows(doors, vault, closing, closed);
   throw new StartRoundRefused(ADOPTION_CLOSED, START_STOP.adoptionStale);
 }
 
@@ -178,8 +182,8 @@ async function recordOpened(
 }
 
 /**
- * Refuses a vault not yet in use that the company's super admins, as they are today, have not held since its first
- * transaction; one the chain shows the company retired is held to who holds it now.
+ * Refuses a vault not in use yet that today's super admins have not held since its first transaction. A vault the chain
+ * shows the company retired is judged by who holds it now instead.
  */
 async function heldFromTheStart(doors: CreateVaultDoors, vault: Hex, at: StartStanding): Promise<void> {
   let why: string | null;
@@ -472,14 +476,10 @@ export async function approveStartRoundHere(
           summary: 'Add a new vault to the company',
           governance
         },
-        'approving its adoption'
-      );
-      await untilTheChainShows(
-        doors,
-        vault,
         'approving its adoption',
-        (n) => n.standing.adopted || n.standing.adoption.approvedHere === true
+        shownNow(doors, vault, adoptionApproved)
       );
+      await untilTheChainShows(doors, vault, 'approving its adoption', adoptionApproved);
       return 'approved';
     }
     const r = await secretRunChecked(doors, vault, found);
@@ -535,9 +535,10 @@ export async function carryStartRoundHere(
           summary: 'Add a new vault to the company',
           governance: { kind: 'adopt-vault', vault }
         },
-        'adopting it'
+        'adopting it',
+        shownNow(doors, vault, isAdopted)
       );
-      at = await untilTheChainShows(doors, vault, 'adopting it', (n) => n.standing.adopted);
+      at = await untilTheChainShows(doors, vault, 'adopting it', isAdopted);
     } else if (!found.done && found.set === true) {
       at = await copiesOfASetSecretWritten(doors, vault, found, at);
     } else if (!found.done) {

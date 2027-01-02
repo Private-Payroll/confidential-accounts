@@ -185,7 +185,10 @@ function untilTheChainShows(
   );
 }
 
-/** A refusal after anything may have been handed over says so; one before says nothing was sent. */
+/**
+ * Throws the refusal in the right words: once something may have been handed over, it says the payment may have been
+ * sent; before that, it says nothing was sent.
+ */
 const refusedAfter = (e: unknown, handed: Handed, nothingSent: string, maybeSent: string): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
   throw new StepRefused(why(!handed.over || nothingWasSentBy(e) ? nothingSent : maybeSent, { says: messageOf(e) }));
@@ -368,8 +371,8 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
 }
 
 /**
- * **THE ONE-OFF AS A KIND OF PROPOSAL** (`ProposalKind`): approved only when its record pays exactly what the page
- * shows (`notAsShown`); once at its bar it is charged and paid.
+ * The one-off payment as a kind of proposal (`ProposalKind`). It is approved only when its record pays exactly what the
+ * page shows (`notAsShown`), and is charged and paid once it has the approvals it needs.
  */
 export function oneOffKind(reach: OneOffPaymentReach): ProposalKind {
   const network = reach.network ?? NETWORK;

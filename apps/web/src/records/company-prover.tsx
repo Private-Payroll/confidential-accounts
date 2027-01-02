@@ -87,6 +87,8 @@ function useNotUsedSaid(): (why: NonNullable<ProverSaid['notUsed']>['why']) => s
         return t('service.prover.notUsed.late');
       case 'before-a-recovery':
         return t('service.prover.notUsed.recovery');
+      case 'before-a-removal':
+        return t('service.prover.notUsed.removal');
       case 'over-another-choice':
         return t('service.prover.notUsed.over');
     }
@@ -424,7 +426,10 @@ function ChangeProverPanel() {
   const at = typed ?? (current.prover === 'own' ? current.at : '');
   const asked = askedOf(pick, at.trim());
   const busy = phase !== null;
-  /* Nothing is chosen already where the choice was not read, or where a service waited past the time it could count. */
+  /*
+   * Nothing counts as already chosen when the choice was not read, or when a waiting service's time to be recorded had
+   * passed as the panel opened.
+   */
   const until = said?.waiting?.until ?? null;
   const standing = said?.unread === null && (until === null || openedAt <= until);
   const same = standing && canonical(choiceOf(asked)) === canonical(current);

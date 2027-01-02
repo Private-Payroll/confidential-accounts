@@ -1,5 +1,7 @@
-/** A vault retired from the person's own wallet: raised, approved and carried out by the vault itself at the company's
- * threshold, once each approving wallet has read and shown what the vault holds and the runs open on it. */
+/**
+ * Retires a vault from the person's own wallet. The vault itself carries it out, at the company's threshold. Each
+ * approving wallet first reads and shows what the vault holds and the runs open on it.
+ */
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import type { Hex } from 'vaults-core/core/crypto.js';
@@ -70,8 +72,10 @@ const vaultOf = (intent: ActIntent): Hex | null => {
 };
 const namedOf = (intent: ActIntent): RetireNamed => ({ vault: vaultOf(intent)!, proposal: intent.fields['proposal']! });
 
-/** The doors a retire acts through, each marking `handed` once it hands a call over; `proves` answers from the vault
- * circuits this wallet holds proving keys for. */
+/**
+ * The doors a retire uses. Each marks `handed` once it hands a call over. `proves` says whether this wallet holds the
+ * proving key for a vault circuit.
+ */
 export function retireDoorsFor(
   ctx: StepContext,
   r: CompanyReach,
@@ -98,8 +102,10 @@ export function retireDoorsFor(
   };
 }
 
-/** A refusal from the retire's own steps, or a stop, as the page is told it: capitalised, as every line starts with it, and
- * after a hand-over without its own press-again, which the line says. */
+/**
+ * Turns a failed retire into the page's words, starting with a capital. After a hand-over, the error's own "Press
+ * again" is cut, because the page's line already says it.
+ */
 const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
   const words = e instanceof VaultStartOwed ? e.why : messageOf(e);
@@ -131,8 +137,10 @@ const givesUpLines = (up: RetireGivesUp): Words[] => [
     : { key: 'act.retire-vault.confirm.runs', values: { runs: up.openRuns } }
 ];
 
-/** A vault's retire as a kind of the one approval: opened from the company's records, made again from its vault and salt,
- * and carried out by the vault itself at the company's threshold. */
+/**
+ * A vault's retire as a kind of the one approval: opened from the company's records, made again from its vault and
+ * salt, and carried out by the vault itself at the company's threshold.
+ */
 export function retireVaultKind(reach: RetireVaultReach): ProposalKind {
   const carryOut: CarryOut = (ctx, r, intent, _round, handed) =>
     carryRetireOnce(ctx, r, namedOf(intent), handed, reach);
@@ -178,8 +186,10 @@ export function retireVaultKind(reach: RetireVaultReach): ProposalKind {
   return kind;
 }
 
-/** The retire raised from this wallet: what the vault holds read and confirmed first, then raised with this seat's approval
- * counted, and carried out at once when that meets the company's threshold. */
+/**
+ * Raises a retire from this wallet. The person first confirms what the vault holds. The raise counts as this seat's
+ * approval, and the retire is carried out at once when that meets the company's threshold.
+ */
 export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.retire-vault.headline',
@@ -201,8 +211,10 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
       );
       const here = approving();
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
-      /* The raise counts this seat's approval, so the person confirms what the retire gives up, as this wallet read it, before
-       * the upkeep or the raise writes anything. */
+      /*
+       * Raising counts as this seat's approval, so the person confirms what the retire gives up before the upkeep or
+       * the raise writes anything.
+       */
       const seat: ActionStep = {
         title: { key: 'act.retire-vault.step.seat' },
         run: async (ctx) => {
@@ -240,11 +252,14 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
             approvals: found.onChain.approvals,
             needed: here.needed ?? 0
           });
-          /* One another signer had raised is carried on from here with nothing sent, and takes no approval of this seat. */
+          /*
+           * A retire another signer already raised goes on from here: nothing is sent, and it takes no approval from
+           * this seat.
+           */
           return handed.over ? 'done' : 'not-needed';
         }
       };
-      /* The record the raise found names the retire carried, whatever the page named. */
+      /* The retire carried out is the one the raise step found, whatever the page named. */
       const carry = carryStep(
         kind,
         intent,

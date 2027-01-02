@@ -6,9 +6,8 @@ import { BalanceRefused } from './balance-refused.js';
 import { carriedBy } from './carried.js';
 
 /**
- * Checks a finished call as `WalletFacade.validateTransaction` checks a payment, but for the call's own proof, left to the
- * chain: the facade refuses every call, since the empty state it checks against holds no contract.
- *
+ * Checks a finished call as `WalletFacade.validateTransaction` checks a payment, save the call's own proof, which the
+ * chain checks. The facade refuses every call, because it checks against an empty state with no contract.
  * @param finished The transaction as the facade finished it.
  * @param blockData The block that its fee was priced at.
  * @throws BalanceRefused when it cannot be checked, or what the ledger found

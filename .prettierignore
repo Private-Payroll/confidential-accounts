@@ -60,7 +60,6 @@ src/db/company-record-kinds.test.ts
 src/midnight/a-coin-a-vault-never-claims-is-refused.test.ts
 packages/core/src/midnight/already-paid.ts
 packages/core/src/midnight/approvals.ts
-packages/core/src/midnight/contract-history.test.ts
 packages/core/src/midnight/contract-state-at.ts
 packages/core/src/midnight/decoded-state.test.ts
 packages/core/src/midnight/grants-record.ts

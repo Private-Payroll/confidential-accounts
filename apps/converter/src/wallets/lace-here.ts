@@ -1,4 +1,4 @@
-/** Whether Lace may be offered here, told without loading any of what it needs, and the one way to load that. */
+/** Tells whether Lace may be offered here without loading Lace's code, and is the one place that loads that code. */
 import type { InitialAPI } from '@midnightntwrk/dapp-connector-api';
 
 import type { PageWallet } from './wallet.js';
@@ -6,9 +6,12 @@ import type { PageWallet } from './wallet.js';
 /** Written by the build, from the network it is for. */
 declare const __LACE_OFFERED__: boolean | undefined;
 
-/** The name Lace gives itself among a browser's wallets, whose keys there are random. */
+/**
+ * The name Lace gives itself. The browser lists its wallets under random keys, so the key does not say which one is
+ * Lace.
+ */
 const LACE = 'io.lace.wallet';
-/** Where a Lace that is too old for this page put itself. */
+/** The name an older Lace, which this page cannot use, put itself under. */
 const LACE_BEFORE = 'mnLace';
 /** The connector this page speaks to, by the first part of its version. */
 const CONNECTOR = '4';

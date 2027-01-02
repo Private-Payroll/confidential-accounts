@@ -61,8 +61,8 @@ function grantTogether(ours: Grant, theirs: Grant | undefined): Grant {
 }
 
 /**
- * Two copies become one: the details here stay, and those that come are taken only where there are none; every line of who
- * was given what is added where it is missing, either way. Ours as it is where nothing is new.
+ * Joins two copies of one person's details. The details here stay, and those that come are taken only if there are none
+ * here. Every line of who was given what is added where it is missing. Answers `here` itself if nothing is new.
  */
 export function profilesTogether(here: unknown, coming: unknown): unknown {
   if (!isWholeProfile(here) || !isWholeProfile(coming)) return here;

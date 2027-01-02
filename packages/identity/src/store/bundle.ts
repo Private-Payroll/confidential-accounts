@@ -1,4 +1,7 @@
-/** What leaves this browser with a wallet: its records, each kind as it says of itself, beside its root or in a file. */
+/**
+ * What leaves this browser with a wallet: its records, sent beside its root to another device or saved in a file. Each
+ * kind of record says which of the two it may use.
+ */
 import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import type { Secret } from '../keys/derivation.js';
@@ -10,7 +13,7 @@ import { isBytes, IV_BYTES, openBytes, sealBytes } from './seal-row.js';
 import { savedFileKeyFrom, walletIdOf } from './wallet-row.js';
 import type { WalletStore } from './wallet-store.js';
 
-/** Raised only when an older wallet must not read what is written: an older one refuses it as newer. */
+/** Raised only when older wallets must not read what is written: an older wallet refuses it as newer. */
 const VERSION = 1;
 
 /** Why a bundle was not taken. */
@@ -41,7 +44,9 @@ export class BundleRefused extends Error {
 export interface Bundle {
   readonly bytes: Uint8Array;
   readonly unread: number;
-  /** Every record that was looked at, whether or not it goes: one that is not among them was written since. */
+  /**
+   * Every record that was looked at, whether or not it goes. A record that is not in this list was written afterwards.
+   */
   readonly seen: readonly { readonly kind: string; readonly sub: FoundRow['sub'] }[];
 }
 
@@ -50,7 +55,7 @@ export interface Unpacked {
   readonly at: number;
   readonly rows: readonly RowToKeep[];
   readonly leftOut: number;
-  /** The kind there was no room for, by its name, or null. */
+  /** The name of the one kind left behind for want of room, or null. */
   readonly without: string | null;
 }
 
@@ -65,7 +70,10 @@ const goesBy = ({ leaves }: Kind, ride: Ride): boolean => leaves.by === ride || 
 
 const BYTES = '$bytes';
 
-/** A value as JSON can write it: bytes under a name of their own, which a field of the same name cannot be taken for. */
+/**
+ * A value as JSON can write it. Bytes go under a name of their own, and a field whose name begins with `$` gets another
+ * `$`, so the two are never confused.
+ */
 function written(value: unknown): unknown {
   if (isBytes(value)) return { [BYTES]: toBase64Url(value) };
   if (Array.isArray(value)) return value.map(written);
@@ -170,8 +178,8 @@ const headOf = (id: string): string => `${RECORDS_FILE} ${VERSION} ${id}\n`;
 const HEAD = new RegExp(`^${RECORDS_FILE} (\\d+) (.*)\\n$`, 'u');
 
 /**
- * A file of an open wallet's records, sealed under a key from its root: it opens nothing, and only this wallet opens it.
- *
+ * A file of an open wallet's records, sealed under a key made from its root. The file opens no wallet, and only this
+ * wallet opens the file.
  * @throws StorageError when the records cannot be read.
  */
 export async function recordsFileOf(store: WalletStore, root: Secret): Promise<Omit<Bundle, 'seen'>> {
@@ -224,13 +232,12 @@ export interface Behind {
   readonly count: number;
   /** Whether a file of the wallet's records brings them there. */
   readonly inAFile: boolean;
-  /** The day by which the last of them is over by itself, or null where they carry no day. */
+  /** The last day on which one of them still counts, or null where they carry no day. */
   readonly until: number | null;
 }
 
 /**
- * What stays in this browser when the wallet goes to another device by pairing: only the kinds of which there is something.
- *
+ * What stays in this browser when the wallet goes to another device by pairing. A kind with nothing in it is left out.
  * @throws StorageError when they cannot be read.
  */
 export async function staysBehind(store: WalletStore, id: string, now = Date.now()): Promise<readonly Behind[]> {

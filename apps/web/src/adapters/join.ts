@@ -83,7 +83,7 @@ export interface Offered {
   readonly endDate: string | null;
   /** The address the invitation was made at, when it was made at one. */
   readonly address: string | null;
-  /** Whether that address is a private (shielded) one. */ readonly expiresAt: string;
+  /** When the invitation stops being open, as an ISO time. */ readonly expiresAt: string;
   readonly opened: Opened;
 }
 
@@ -165,7 +165,7 @@ function offeredFrom(id: string, opened: Opened): Opening {
   };
 }
 
-/** Open the invitation the page holds. Nothing is sent but the read of the offer, which asks for no sign-in. */
+/** Why an offer did not open: expired, when it can still be read for its date, and otherwise not opened. */
 function notOpenedAs(token: string, sealed: Sealed | null): Opening {
   if (sealed === null) return closed(CLOSED.notOpened);
   try {

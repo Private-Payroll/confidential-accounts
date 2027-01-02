@@ -1,5 +1,7 @@
-/** What opens a vault's spending policy, kept as a company record sealed to each signer, since the chain holds only a
- * commitment. A version is believed only when its opening makes that commitment, or the one a proposal names. */
+/**
+ * The opening of a vault's spending policy, a company record sealed to each signer because the chain holds only a
+ * commitment to it. Believed only when it makes the commitment on the chain, or the one a proposal names.
+ */
 import type { PolicyOpening } from 'vaults-contracts/witnesses';
 
 import {
@@ -19,12 +21,16 @@ import { messageOf } from '../core/what-was-thrown.js';
 import type { SealedCompanyRecord } from './sealed-record-wire.js';
 import { paddedToABucket, type PoolSigner } from './vault-pool.js';
 
-/** THE LEG A RUN OF ITS OWN NAMES: NONE. Every run is raised with the salt `retrySaltOf(leg, fresh)`; a run that
- * pays nobody again names this leg, and a retry names the root of the leg whose people it pays again. */
+/**
+ * The leg named by a run that is not a retry: thirty-two zero bytes. Every run is raised with the salt
+ * `retrySaltOf(leg, fresh)`; a retry names the root of the leg whose people it pays again.
+ */
 export const NO_LEG = (): Uint8Array => new Uint8Array(32);
 
-/** What a charge names about the run it retries. While the leg's own charge stands in this period the retry is charged
- * nothing beyond it, and what the leg's retries take together is kept against the leg's total. */
+/**
+ * What a charge says about the run it retries. While the original leg's charge still stands in this period, its retries
+ * are charged nothing more, and what the retries take together is held to the leg's total.
+ */
 export interface RetryOfALeg {
   /** The leg's root. */
   leg: Uint8Array;
@@ -33,8 +39,10 @@ export interface RetryOfALeg {
   legTotal: bigint;
 }
 
-/** `clearRun`'s last four arguments, in its order: the leg (none for a run that is not a retry), the fresh half of
- * the run's salt, and the leg's top node and total. This is the one place that says how. */
+/**
+ * The last four arguments of `clearRun`, in its order: the leg (none when the run is not a retry), the fresh half of
+ * the run's salt, and the leg's top node and total. Every caller takes that order from here.
+ */
 export const retryArgsOf = (fresh: Uint8Array, retry?: RetryOfALeg): [Uint8Array, Uint8Array, bigint, bigint] =>
   retry === undefined ? [NO_LEG(), fresh, 0n, 0n] : [retry.leg, fresh, retry.legTop, retry.legTotal];
 
@@ -68,8 +76,10 @@ export const periodWindowOf = (policy: PolicyOpening, period: bigint): { from: b
   return { from, until: from + policy.terms.periodLength };
 };
 
-/** The period a run's whole window lies in, or null when it opens before the policy's first period or crosses from
- * one period into the next. A run the chain cannot charge is refused here rather than after a fee. */
+/**
+ * The period that holds a run's whole window, or null when the window opens before the policy's first period or crosses
+ * into the next one. A run the chain could not charge is refused here, before a fee is paid.
+ */
 export const periodOf = (policy: PolicyOpening, window: { opensAt: bigint; closesAt: bigint }): bigint | null => {
   refuseAnUnusablePolicy(policy);
   if (window.opensAt < policy.terms.periodStart) return null;
@@ -77,8 +87,10 @@ export const periodOf = (policy: PolicyOpening, window: { opensAt: bigint; close
   return window.closesAt <= periodWindowOf(policy, period).until ? period : null;
 };
 
-/** The period lengths a page offers, in seconds. The chain takes any length, so `policyPeriodNamed` shows a policy set
- * elsewhere in days and never refuses it. */
+/**
+ * The period lengths a page offers, in seconds. The chain takes any length, so a policy set elsewhere with another
+ * length is shown in days by `policyPeriodNamed` and never refused.
+ */
 export const POLICY_PERIODS = Object.freeze([
   { id: 'week', seconds: 604_800n },
   { id: 'two-weeks', seconds: 1_209_600n },
@@ -195,7 +207,7 @@ export const policyOpeningFromWire = (w: unknown): PolicyOpening => {
   return { terms, blinding: fromHex(o.blinding) };
 };
 
-/** What is sealed inside every version, so one filed under another record or version does not open as this one. */
+/** Sealed inside every version, so that a version filed under another record or number does not open as this one. */
 interface PolicyLabel {
   readonly record: typeof SPENDING_POLICY_KIND;
   readonly company: string;
@@ -204,8 +216,10 @@ interface PolicyLabel {
 }
 const LABEL = '$label';
 
-/** ONE VERSION OF A VAULT'S SPENDING POLICY, SEALED TO THE SIGNERS, under a key made here and kept by nobody: only
- * the wrapped copies survive this call. Not yet signed: the store that files it signs it with this device's seat. */
+/**
+ * Seals one version of a vault's spending policy to the signers. The key is made here and not kept; only its wrapped
+ * copies are returned. The record is not signed yet: the store that files it signs it with this device's seat.
+ */
 export const sealSpendingPolicy = (input: {
   readonly company: string;
   /** The key the chain keeps this vault's policy for this currency under. */

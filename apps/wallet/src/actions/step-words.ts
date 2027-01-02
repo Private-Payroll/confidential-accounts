@@ -46,7 +46,10 @@ export const STEP_NOTES: Readonly<Record<string, StepNote | 'counts-where-the-ro
   'act.withdraw-proposal.step.withdraw': 'cannot-be-undone'
 });
 
-/** The steps that say what they are doing while they run: their note is said before the action is approved, and never after. */
+/**
+ * Steps that show what they are doing while they run. Their note is shown before the action is approved, and not once
+ * it has started.
+ */
 const SAYS_WHAT_IT_DOES: ReadonlySet<string> = new Set(['act.create-vault.step.start', 'act.upkeep.step.last']);
 
 /** One step as the window lists it; without a state before the action is approved. */

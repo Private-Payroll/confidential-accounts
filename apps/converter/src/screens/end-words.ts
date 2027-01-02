@@ -1,4 +1,7 @@
-/** Which words say how a payment ended. A title says only what is certain of the money; a reason adds why. */
+/**
+ * Chooses the words that say how a payment ended. The title says only what is certain about the money; a reason says
+ * why.
+ */
 import type { ConversionEnd, WalletName, Way } from '../wallets/wallet.js';
 import type { Named } from './payment-words.js';
 
@@ -27,9 +30,9 @@ export interface Ending {
   readonly which: string;
 }
 
-/** Why it ended so, and the converter library's own sentence where there is one. */
+/** Why it ended that way, followed by the converter library's own sentence where there is one. */
 export function reasons({ end }: Ending, t: Text): string[] {
-  /* After a look, what could not be saved is the clearing: the payment is still kept. */
+  /* After a look, `not-saved` means that the clearing could not be saved: the payment is still kept. */
   const why = end.why === 'not-saved' && end.state === 'not-known' ? 'not-cleared' : end.why;
   return [...(why === null ? [] : [t(`why.${why}`)]), ...(end.says === null ? [] : [end.says])];
 }
@@ -53,7 +56,10 @@ function refused(ending: Ending, t: Text): EndWords {
   };
 }
 
-/** Not certain either way: the person is told to start no other one, and what a look or the same again would do. */
+/**
+ * Not certain either way. The person is told not to start another payment, and what checking or sending the same one
+ * again would do.
+ */
 function open(ending: Ending, t: Text): EndWords {
   const { end, wallet, which } = ending;
   if (end.next.includes('same'))
@@ -100,7 +106,7 @@ function alreadyOpen(ending: Ending, t: Text): EndWords {
       lead: ending.which,
       note: { tone: 'info', title: t('end.another-open.note.title'), body: [t('end.another-open.note.body')] }
     };
-  /* Said of a first ask, this one was not started; said after a look, nobody knows what became of it. */
+  /* After a first ask, this payment was not started. After a look, nobody knows what became of it. */
   if (ending.end.next.includes('new'))
     return { title: t('end.other-open.title'), lead: t('why.another-open'), note: null };
   return noRecord(ending, t, []);

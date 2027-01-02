@@ -1,6 +1,6 @@
 /**
- * **WHAT THE STAGENET LAUNCHER REFUSES BEFORE IT BRINGS ANY WALLET UP, AND
- * THE ORDER IT DOES THINGS IN.**
+ * What the launcher of the product on a test network refuses before it brings any wallet up, and the order in which it
+ * does things.
  */
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';

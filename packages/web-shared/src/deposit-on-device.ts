@@ -115,8 +115,10 @@ type ChainsSecret =
   /** No filed version this device can open holds the secret the vault's commitment names. */
   | 'none-names-it';
 
-/** Makes the records' newest nonce secret the one the vault's commitment names: the newest version this signer opens whose
- * secret the chain vouches for, dropping no epoch a newer version holds, is filed again as the newest under this seat. */
+/**
+ * Makes the newest nonce secret filed the one the vault's commitment names: of the versions this signer opens, the
+ * newest the chain vouches for that drops no epoch a newer one holds is filed again under this seat.
+ */
 export async function fileTheChainsSecretAsTheNewest(input: {
   readonly vault: Hex;
   readonly me: DeviceSigner;
@@ -178,8 +180,10 @@ export interface PoolTheChainHolds {
     | 'none-vouched';
   /** The journals filed again, each carrying forward every passed-over line the chain vouches for. */
   readonly journals: readonly ('payment-journal' | 'deposit-journal')[];
-  /** What this device could not take from a passed-over version, in words a person can act on; never empty when a
-   * landed payment's change is missing from what was filed, or a journal could not be filed again. */
+  /**
+   * What this device could not take from a version it passed over, in words a person can act on. Never empty when a
+   * landed payment's change is missing from what was filed, or when a journal could not be filed again.
+   */
   readonly said: readonly string[];
 }
 
@@ -286,8 +290,10 @@ interface LandedRead {
 
 const spentNotes = paymentStep.pick({ spent: true, further: true });
 
-/** A payment line as read, with the one key it is carried by: its step's where it reads in full, else its spent notes',
- * else its bytes as sealed. */
+/**
+ * A payment line as read, under the one key it is carried by: its step's key where the line reads in full, else its
+ * spent notes' key, else its sealed bytes.
+ */
 const lineRead = (filed: unknown) => {
   const step = paymentStep.safeParse(filed);
   const notes = spentNotes.safeParse(filed);

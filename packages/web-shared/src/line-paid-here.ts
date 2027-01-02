@@ -21,8 +21,8 @@ export class PersonPaidAlready extends Error {
 }
 
 /**
- * Whether the line `leaf` is paid and what the vault holds, both at one block: the newest, or the one `chain` was read at.
- * Null when it could not be read, which says nothing either way.
+ * Whether the line `leaf` is paid, and what the vault holds, both at one block: the newest, or the block `chain` was
+ * read at. Null when that could not be read, which means neither paid nor unpaid.
  */
 export async function lineHere(
   doors: LineDoors,

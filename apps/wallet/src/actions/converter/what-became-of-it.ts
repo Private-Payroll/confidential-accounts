@@ -7,12 +7,16 @@ import { canNoLongerLand } from 'vaults-core/midnight/intent-lifetime.js';
 import { type ChainReader, ownPartOf } from '../../chain/seen-on-the-chain.js';
 import type { ConversionAnswer, ConversionLooked } from './conversion-asked.js';
 
-/** How long the indexer has to show a transaction that it says is there, in milliseconds. It is short: a person waits for the
- * answer, and all that it adds to the chain's word is the hash and which part the call ran in. */
+/**
+ * How long to wait for the indexer to show a transaction the chain says is there, in milliseconds. It is short because
+ * a person is waiting, and it adds only the hash and which part of the transaction the call ran in.
+ */
 const SHOWN_WITHIN_MS = 5_000;
 
-/** The part of a transaction that the conversion's call runs in, or undefined where its call is not shown. Its own part alone:
- * `ownPartOf` answers nothing for a call that failed when the part that always runs is named beside it. */
+/**
+ * The part of the transaction that holds the conversion's call, or undefined where the call is not shown. Only that
+ * part is given: with the always-run part beside it, `ownPartOf` gives no answer for a call that failed.
+ */
 function partOfTheCall({ era, tx }: FinalizedTxRead, converter: string): readonly number[] | undefined {
   if (era !== 'v9') return undefined;
   for (const [segment, { actions }] of tx.deserialize({ v9: Transaction }).intents ?? [])
@@ -41,7 +45,7 @@ export async function whatBecameOfIt(
   });
   const isPast = block !== null && canNoLongerLand(landsBy, block.time);
 
-  /* An id is bound to this conversion's call, so what the chain says of it needs no proof from what is shown. */
+  /* An id belongs to this conversion's call alone, so what the chain says of the id is about this conversion. */
   const endOf = async (id: string): Promise<{ readonly landed: string | null } | ConversionLooked> => {
     const said = await chain.status(id).catch(() => {
       /* Silence says nothing of the chain. */
@@ -51,10 +55,13 @@ export async function whatBecameOfIt(
     if (!said.found) return isPast ? 'never-landed' : 'not-known';
     if (said.status === 'FAILURE') return isPast ? 'refused' : 'not-known';
     const shown = await publicDataProvider.watchForTxData(id, { maxWaitMs: SHOWN_WITHIN_MS }).catch(() => {
-      /* What the chain said stands without it, but for which part the call is in. */
+      /* If the transaction is not shown, what the chain said still holds; only the part the call ran in is unknown. */
       return null;
     });
-    /* The record shown may be an earlier failure of the same transaction, so only its bytes and its hash are read. */
+    /*
+     * The record shown may be of an earlier failed inclusion of the same transaction, so only its bytes and its hash
+     * are used.
+     */
     const part = ownPartOf(said, shown === null ? undefined : partOfTheCall(shown, converter));
     if (part === 'landed') return { landed: shown?.txHash ?? null };
     return part === 'failed' ? 'refused' : 'not-known';

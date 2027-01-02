@@ -1,15 +1,21 @@
-/** What every filing route asks of the signed entries sent with a filing, and what it answers when one is refused. */
+/** What every filing route requires of the signed entries sent with a filing, and its answer when one is refused. */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { entryOfAFilingRefusal } from 'vaults-core/midnight/carried-entry.js';
 import { type ManifestEntry, type ManifestEntryBody, supersededSaid } from 'vaults-core/midnight/record-manifest.js';
 
 import type { ManifestRefusal } from '../db/company-store/manifest.js';
 
-/** Said of a filing sent with no entry: only a page or wallet loaded before the two went together sends one. */
+/**
+ * The refusal for a filing sent without an entry. Only a page or wallet loaded before the two were sent together does
+ * that.
+ */
 export const NO_ENTRY_WITH_IT =
   "it came without its entry in the company's records, which an older copy of the page or wallet does not send. Reload the page and do it again";
 
-/** Each filing with its filer, as the entry sent with it must name it: one entry each, in the order filed. */
+/**
+ * What the entry sent with one filing must name: the filing itself and the seat that filed it. There is one for each
+ * filing, in the order filed.
+ */
 export type EntryOwed = (entry: ManifestEntry) => { readonly own: ManifestEntryBody; readonly filer: Hex | null };
 
 /** The entries a request carries for the filings `owed`, one for each in order, or why they are not theirs. */

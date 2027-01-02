@@ -58,8 +58,8 @@ export interface WindowRead extends WindowNamed {
 }
 
 /**
- * Why the window was not read here. `noKey` is the one case a device keeps the window as unread: a version it holds no
- * key to open. `at` and `named` are given whenever the directory was read.
+ * Why the window was not read here. Only for `noKey`, a version this device holds no key for, is the window then kept
+ * as unread. `at` and `named` are given whenever the directory was read.
  */
 interface WindowUnread extends Partial<WindowNamed> {
   readonly unread: string;

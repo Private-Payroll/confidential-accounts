@@ -343,6 +343,23 @@ describe('the window that says how an action ended keeps its steps', () => {
     expect(title()).toBe(WORDS['act.over.more-title']);
   });
 
+  it('after a no to a fee, what had gone through is told as gone through, with what the steps had to say', () => {
+    const listed = stepsShown(TWO, stateOnceOver(at(3, ['done', 'done']), null));
+    const owed = { key: 'act.remove-signer.end.secrets-to-press' };
+    const drawn = (why: 'check-failed' | 'stopped', unconfirmed: number, went?: number) => {
+      cleanup();
+      const ended = end(listed, { step: 3, why, ended: 'stopped', unconfirmed });
+      render(<ActOver end={{ ...ended, more: [owed], ...(went === undefined ? {} : { went }) }} framed />);
+      return document.body.textContent;
+    };
+    /* RED WHEN: a removal is carried out and nobody is told that the person removed can still open a vault. */
+    expect(drawn('stopped', 1, 1)).toContain(WORDS[owed.key]);
+    /* RED WHEN: what went through before the no is told as never sent, or as what may still reach the network. */
+    expect(drawn('check-failed', 1, 1)).toContain(WORDS['act.over.stopped-after-sending']);
+    expect(drawn('check-failed', 1, 1)).not.toMatch(/before it sent any transaction|may still reach/u);
+    expect(drawn('check-failed', 2, 1)).toContain(WORDS['act.over.refused-maybe-sent']);
+  });
+
   it('a transaction the network can never take is told as refused, never as unsent or as one that may land', () => {
     const drawn = (e: Partial<EndedHere>, unconfirmed = 0) => {
       cleanup();

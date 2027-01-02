@@ -50,8 +50,10 @@ export const unlockAsk = (parts: {
     ...(parts.account !== null ? { account: parts.account } : {})
   });
 
-/** What the person is asked for, shown by the wallet beside the origin it observed and the company: what the key does and
- * does not, since nobody can see afterwards what was done with it. */
+/**
+ * The purpose the wallet shows beside the company and the origin it observed. It says what the key does and does not
+ * do, because nobody can see afterwards how it was used.
+ */
 export const UNLOCK_PURPOSE =
   "So this page can open your company's records on this device. The key is made by your " +
   'wallet for this one company, it is never sent to our servers, and it is forgotten ' +
@@ -60,8 +62,10 @@ export const UNLOCK_PURPOSE =
 /** How long an unlock ask is good for. The wallet refuses an expired one. */
 export const UNLOCK_WINDOW_MS = 5 * 60_000;
 
-/** Asks the wallet for the key one person's saved keys on this site are sealed under: one set across every company they
- * sit on, so it is the person's, never a company's. */
+/**
+ * Asks the wallet for the key that seals one person's saved keys on this site. There is one set for all their
+ * companies, so the key belongs to the person, never to a company.
+ */
 export const KEYRING_KIND = 'keyring' as const;
 
 export interface KeyringAsk {
@@ -73,15 +77,20 @@ export interface KeyringAsk {
   readonly expiresAt: number;
   /** The id this site gave the signed-in person, from the sign-in: an ingredient of the key. */
   readonly person: string;
-  /** The address this tab signed in as; never an ingredient: the wallet answers only if one of its accounts has it. */
+  /**
+   * The address this tab signed in as. It is never used to make the key; the wallet only answers if one of its accounts
+   * has that address.
+   */
   readonly signedInAs?: string;
   /** A company whose key is wanted in the same answer, by label, and the account the wallet reads it off. */
   readonly company?: CompanyLabel;
   readonly account?: AccountAddress;
   /** The wallet draws a new company's label and answers with it and the founding seat's keys; never with `company`. */
   readonly drawLabel?: true;
-  /** With `company`, `account` and the saved keys: the company the person opened, whose key is given only when the
-   * wallet's own chain read shows the account carrying the label; otherwise the saved keys are opened alone. */
+  /**
+   * Used with `company`, `account` and the saved keys. The wallet gives the key of the company the person opened only
+   * if its own read of the chain shows that account carrying the label; otherwise it opens the saved keys alone.
+   */
   readonly companyIfOnChain?: true;
   /** With `drawLabel` only: the new company's name and founding signer. */
   readonly founding?: FoundingAsked;
@@ -91,7 +100,10 @@ export interface KeyringAsk {
   readonly served?: readonly ServedHandedIn[];
   /** Changes to kept creations the page asks for. */
   readonly tidy?: readonly TidyAsked[];
-  /** With `company`: its seat's sealed copies of vaults' secrets off the chain, for the wallet to open with the seat's key. */
+  /**
+   * With `company`: sealed copies of its vaults' secrets, kept off the chain for this person's seat, for the wallet to
+   * open with the seat's key.
+   */
   readonly copies?: readonly CopyHandedIn[];
   /** With `company` and `account`: sealed copies of the company's pay keys, for the wallet to open its seat's own. */
   readonly payKeyCopies?: readonly PayKeyCopyHandedIn[];
@@ -165,18 +177,23 @@ export const KEYRING_PURPOSE =
   "gives this page the keys that read them. Your seats' keys, and the key your saved keys open with, stay in your " +
   'wallet.';
 
-/** And when a company's key is asked for in the same answer. */
+/** The purpose when one company's key is asked for in the same answer. */
 export const KEYRING_AND_COMPANY_PURPOSE =
   'So this page can read your companies here and work out your payslip key for this company: your wallet opens the ' +
   "keys saved for you and gives this page the keys that read them. Your seats' keys stay in your wallet.";
 
-/** And when the company the person opened is named beside opening the saved keys, for its vault balances. */
+/**
+ * The purpose when the saved keys are opened and the company the person opened is also named, so the page can read its
+ * vault balances.
+ */
 export const KEYRING_AND_OPENED_COMPANY_PURPOSE =
   'So this page can read every company you belong to on this site and the vault balances of the company you opened: ' +
   "your wallet opens the keys saved for you and gives this page the keys that read them. Your seats' keys stay in your wallet.";
 
-/** And when the page is starting a company with this person as its founding signer: the label is public, the one its
- * account is created with and every signer's wallet works its keys out from. */
+/**
+ * The purpose when the page starts a company with this person as its founding signer. The label is public: the account
+ * is created with it, and every signer's wallet makes its keys from it.
+ */
 export const KEYRING_AND_NEW_COMPANY_PURPOSE =
   'So this page can start a new company with you as its founding signer. Your wallet makes up its label, which goes ' +
   "to our servers, and writes your new seat into your saved keys itself. Your seat's keys stay in your wallet.";

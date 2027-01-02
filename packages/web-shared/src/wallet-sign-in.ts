@@ -288,7 +288,7 @@ export function askWalletToSignIn(
 }
 
 /** Sends one ask of any kind and takes one answer, unjudged: whoever asked checks it. `dialog` is the window the click opened, and
- * `hears` is handed every progress report, transaction and call the wallet passes over while the ask is open. */
+ * `hears` is handed every progress report, set of saved keys and call the wallet passes over while the ask is open. */
 export function askWallet<Answer = unknown>(
   view: Openable,
   walletOrigin: string,

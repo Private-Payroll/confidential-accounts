@@ -174,7 +174,7 @@ export async function askWalletForKeys(
   company: CompanyLabel | null;
   /** What the wallet founded a new company with, and the saved keys it sealed again with the seat in them; null for any other ask. */
   founding: { founded: Readonly<Record<string, unknown>>; sealed: SealedKeyring; ifVersion: number } | null;
-  /** What the wallet read from the saved keys this page handed in: nothing secret. */
+  /** What the wallet read from the saved keys this page handed in. Its keys open the company's records, so it is secret. */
   read: KeysRead | null;
 }> {
   const now = ask.now ?? (() => Date.now());

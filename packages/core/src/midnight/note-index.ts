@@ -15,8 +15,12 @@ export {
   type TransactionByIdentifier
 } from './indexer-queries.js';
 import type { TransactionByIdentifier } from './indexer-queries.js';
+import { partApplied } from './part-results.js';
 
-/** A note's index as the chain reported it: only `noteIndexFrom` makes one, so a counted number does not type-check. */
+/**
+ * A note's index as the chain reported it. Only `noteIndexFrom` makes one, so a number from
+ * anywhere else does not type-check.
+ */
 export type ChainReadIndex = bigint & { readonly __readFromTheChain: unique symbol };
 
 /** The transaction that created a note, as the chain names it. */
@@ -102,7 +106,10 @@ export class NoteIndexRefused extends Error {
 export const named = (tx: CreatingTransaction): string =>
   'hash' in tx ? `transaction ${tx.hash}` : `transaction identifier ${tx.identifier}`;
 
-/** Errors that mean the question is wrong, not the moment; GraphQL marks none permanent, so these are what servers send. */
+/**
+ * Error codes that mean the question itself is wrong, so asking again cannot help. GraphQL marks no error as permanent;
+ * these are the codes servers send for it.
+ */
 const CANNOT_BE_ASKED_CODES = new Set(['GRAPHQL_VALIDATION_FAILED', 'GRAPHQL_PARSE_FAILED', 'BAD_USER_INPUT']);
 
 // Not `PERSISTED_QUERY_NOT_FOUND`: it asks for the same question again with its full text, which is a retry.
@@ -142,7 +149,10 @@ export function theQuestionCannotBeAsked(errors: readonly unknown[]): boolean {
   });
 }
 
-/** Every error, not the first, since a schema that moved complains about several fields; bounded, being another's output. */
+/**
+ * Every error rather than the first, since a changed schema complains about several fields at once. The text is cut
+ * short because it is another server's output.
+ */
 export function everyThingSaid(errors: readonly unknown[]): string {
   // Stripped of control characters: this reaches a terminal, where an escape sequence could overwrite printed lines.
   const plain = (text: string): string =>
@@ -174,8 +184,8 @@ export async function vaultNoteCommitment(coin: NoteCoin, vault: Hex): Promise<s
 }
 
 /**
- * The hash of the transaction these events are from, refused unless it is sixty-four hex characters. Named by identifier,
- * the hash comes from the answer itself, and a bad one would be recorded as a healthy note until it is spent.
+ * The hash of the transaction these events are from, refused unless sixty-four hex characters. Asked by an identifier,
+ * the hash is the answer's own, and a bad one would look fine in the record until the note is spent.
  */
 export function theTransactionTheseEventsAreFrom(
   events: readonly ServedEvent[],
@@ -316,7 +326,7 @@ export async function recordCreatingTransaction(
 
   const commitment = await vaultNoteCommitment(before, vault);
   const served = await events.eventsOf(tx);
-  // One composition gives both, so the hash recorded is the one every event was checked against.
+  // One function gives both, so the hash recorded is the one every event was checked against.
   const { index, createdIn } = establishCreatingTransaction(served, { vault, commitment, transaction: tx });
 
   const now = await pool.load(vault);
@@ -352,8 +362,8 @@ export interface VaultCall {
 }
 
 /**
- * Where one vault call stands on the chain: `landed`, `refused` (its transaction was taken and the call's part failed, so
- * it cannot run again), `not-seen` under every identifier, or `not-known`, with `why` saying what is missing.
+ * Where one vault call stands on the chain: `landed`; `refused`, included but its own part failed, so it cannot run
+ * again; `not-seen` under any identifier; or `not-known`, with `why` saying what is missing.
  */
 export type VaultCallOnChain =
   | { readonly of: 'landed'; readonly transactionHash: string }
@@ -362,8 +372,8 @@ export type VaultCallOnChain =
   | { readonly of: 'not-known'; readonly why: string };
 
 /**
- * One contract call in a transaction this device holds, from its own bytes: the contract (bare lower-case hex), the
- * circuit, and each part it has a transcript in, ascending (0 is the part that always runs, else an intent's number).
+ * One contract call in a transaction this device holds, from its own bytes: the contract's address (bare lower-case
+ * hex), the circuit, and each part holding a transcript of it, ascending. Part 0 always runs; others are an intent's.
  */
 export interface CallAsBuilt {
   readonly address: string;
@@ -371,8 +381,10 @@ export interface CallAsBuilt {
   readonly segments: readonly number[];
 }
 
-/** The transaction that tells how a call ended: one that lists the call, else one whose parts failed, since the indexer
- * leaves the calls of a failed part out. A transaction that failed whole changed nothing, so another copy may still land. */
+/**
+ * The transaction that shows how a call ended: one that lists it, or else one that succeeded only in part, as the
+ * indexer omits a failed part's calls. One that failed whole changed nothing, so another copy may still land.
+ */
 const tellingOf = (
   found: readonly TransactionByIdentifier[],
   isTheCall: (address: string, entryPoint: string | null) => boolean
@@ -415,7 +427,7 @@ export function vaultCallOnChain(
       why: `the indexer reports the transaction ${transactionHash} with no result this can read`
     };
   }
-  const results = parts.map((id) => (id === 0 ? true : listed.segments!.find((g) => g.id === id)?.success));
+  const results = parts.map((id) => partApplied(listed.segments!, id));
   if (results.some((r) => r === undefined)) {
     return {
       of: 'not-known',
@@ -463,8 +475,8 @@ export type CreatingTransactionFound =
       readonly nonce: Hex;
       readonly unresolved: string;
       /**
-       * Every listed transaction carrying the note's commitment that was refused, then every unreadable one, in full:
-       * `unresolved` shortens hashes, and a repair takes a whole one.
+       * In full, every listed transaction that carried the note's commitment but was refused, then every one that could
+       * not be read. `unresolved` shortens the hashes, and a repair needs a whole one.
        */
       readonly candidates: readonly Hex[];
     };
@@ -522,7 +534,8 @@ export async function creatingTransactionsAmong(
       continue;
     }
     for (const [nonce, want] of [...open]) {
-      // Only a carrier of the commitment is asked: its refusal is news, and the reason is kept for the operator.
+      // Only a transaction that carries the commitment is checked. If it is refused, the reason is kept for the
+      // operator.
       const carries = served.some(
         (e) =>
           e.details.tag === 'zswapOutput' &&

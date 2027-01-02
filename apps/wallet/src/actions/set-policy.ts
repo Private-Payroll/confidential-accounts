@@ -1,5 +1,7 @@
-/** A vault's spending policy, and the approvals any policy change needs, raised from the person's own wallet: checked, filed
- * and raised with the person's seat, and carried out once the chain counts the approvals it needs. */
+/**
+ * Raises a change to a vault's spending policy, or to the approvals any policy change needs, from the person's own
+ * wallet and seat. It is carried out once the chain counts the approvals it needs.
+ */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { type Asset, type AssetId, type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
 import { type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
@@ -65,7 +67,10 @@ const whyOf =
     ...(values === undefined ? {} : { values })
   });
 
-/** A spending policy as the page asks it: the vault, its currency, and four bands written `ceiling:approvals`, checked as the contract takes them. */
+/**
+ * A spending policy as the page asks for it: the vault, its currency, and four bands written `ceiling:approvals`. It is
+ * checked as the contract takes it.
+ */
 interface PolicyAsked {
   readonly vault: string;
   readonly asset: Asset;
@@ -100,8 +105,10 @@ export const policyAskedOf = (intent: ActIntent, registry: AssetRegistry): Polic
 const barAskedOf = (intent: ActIntent): number | Words =>
   WHOLE.test(intent.fields['bar'] ?? '') ? Number(intent.fields['bar']) : whyOf('set-policy-bar')('not-a-bar');
 
-/** Refuses a spending policy from a seat whose role may not set one, or that the company's directory does not hold or
- * believe. Asked before anything is filed and again before each send, when `after` says what may already stand. */
+/**
+ * Refuses a spending policy from a seat whose role may not set one, or that the directory does not hold or believe.
+ * Asked before anything is filed and before each send. `after` says what may already stand.
+ */
 const mayRaiseAPolicyHere = async (r: CompanyReach, after?: Handed): Promise<void> => {
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const no = await mayFileHere(directory, signingPublicKeyOf(r.seat.signingSecret as Hex), SPENDING_POLICY_KIND);
@@ -123,7 +130,7 @@ const refuseAVaultNotAdopted = async (r: CompanyReach, vault: string): Promise<v
   if (!adopted) throw new StepRefused(whyOf('set-spending-policy')('not-adopted'));
 };
 
-/** A refusal of the shared code's, or one that stopped after something was handed over to be sent, in this act's words. */
+/** Turns an error from the shared code, or one that came after a hand-over, into a refusal in this act's words. */
 const stoppedAs = (e: unknown, handed: Handed, why: ReturnType<typeof whyOf>): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
   if (e instanceof PolicyNotOpenedHere) throw new StepRefused(why('refused', { says: said(e) }), codeOfError(e));
@@ -133,7 +140,10 @@ const stoppedAs = (e: unknown, handed: Handed, why: ReturnType<typeof whyOf>): n
   );
 };
 
-/** The raise itself, through the shared code, stopped before the carrying out; a policy is filed as this seat's version first. */
+/**
+ * Raises the change through the shared code, and stops before carrying it out. A policy is first filed as this seat's
+ * version.
+ */
 const raisedHere = async (
   act: SetPolicyAct,
   reach: SetPolicyReach,
@@ -169,8 +179,10 @@ const raisedHere = async (
   );
 };
 
-/** One change of policy: read, the owed upkeep, checked and raised, carried out at its approvals as an approval carries it
- * (`spendingPolicyKind`, `policyBarKind`) with the terms read back from the records, and the anchor. */
+/**
+ * One change of policy: the company is read, the upkeep owed is done, the change is checked and raised, then carried
+ * out just as an approval carries it, on the terms read back from the records. The anchor comes last.
+ */
 export function setPolicyAction(reach: SetPolicyReach, act: SetPolicyAct): ActionDefinition {
   const why = whyOf(act);
   const asked = (intent: ActIntent): Words | null => {

@@ -16,5 +16,8 @@ export class NothingWasSent extends Error {
 export const saysNothingWasSent = (e: unknown): e is { readonly nothingWasSent: true } =>
   typeof e === 'object' && e !== null && Reflect.get(e, 'nothingWasSent') === true;
 
-/** What a refusal ends on where it stopped a send; a caller that stopped something else hands its own ending in its place. */
+/**
+ * The sentence a refusal ends with when it stopped a send. A caller that stopped something else passes its own ending
+ * instead.
+ */
 export const NOTHING_SENT = ' Nothing was sent.';

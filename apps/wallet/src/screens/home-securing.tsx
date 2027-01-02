@@ -12,8 +12,10 @@ import { WaysBackRows } from '../components/ways-back.js';
 import { GLYPH, Glyph } from '../glyphs.js';
 import { day } from '../lib/day.js';
 
-/** It says dated facts alone: a cut that was proved and read back, or a recovery from real pieces, which may not be
- * all of them. */
+/**
+ * It states dated facts only: that a set was cut, proved and read back, or that real pieces brought the wallet back,
+ * which may not be all of them.
+ */
 export function SecuredCard({ setup }: { readonly setup: SecuredSetup }): ReactNode {
   const say = useText();
   const facts = { day: day(setup.rebuiltAt), count: setup.pieces.length, needed: setup.threshold };

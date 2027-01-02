@@ -5,8 +5,8 @@ import type { ReaderRefusalCode } from 'vaults-core/midnight/secret-readers.js';
 export class VaultNotTheCompanys extends Error {
   readonly nothingWasSent = true as const;
   /**
-   * `'not-adopted'`: not among the vaults the wallet read the account as adopting; `'retired'`: that, and the vault says it
-   * was retired. `'wallet-silent'`: nobody said who holds the company. `'other'`: not set up as the company's.
+   * `'not-adopted'`: the account does not list this vault; `'retired'`: nor does it, and the vault says it was retired.
+   * `'wallet-silent'`: the wallet did not say who holds the company. `'other'`: it is not set up as the company's.
    */
   constructor(
     readonly vault: Hex,
@@ -53,8 +53,10 @@ export type VaultCreated = (
       };
     }
 ) & {
-  /** What this press could not leave in the company's records, a sentence each: its name and description, or a setup
-   * proposal the chain holds that was not written down. The start reads none of them, so it carries on. */
+  /**
+   * What this press could not write in the company's records, one sentence each: the vault's name, or a setup proposal
+   * already on the chain. Setting the vault up reads none of these, so it goes on.
+   */
   readonly said?: readonly string[];
   /** The kind of each thing in `said`, once each, in order: what a page words in its own language. */
   readonly saidCodes?: readonly SaidCode[];
@@ -96,8 +98,8 @@ export class VaultNotBuilt extends Error {
 }
 
 /**
- * **THE KINDS OF STOP A START CAN MAKE BESIDE THE CHECK OF WHO ITS SECRET IS SEALED TO.**
- * `walletNotAnswered` is the wallet's own ask for the first secret failing.
+ * The reasons setting up a vault can stop, other than the check of who its secret is sealed to. `walletNotAnswered`:
+ * the wallet did not answer when it was asked about the first secret.
  */
 export const START_STOP = {
   adoptionStale: 'adoption-stale',
@@ -174,8 +176,8 @@ export const ADOPTION_CLOSED =
  * `createCompanyVault` again carries on from what the chain shows. */
 export class VaultStartOwed extends Error {
   /**
-   * When the start stopped for a reason of its own: what kind of thing stopped it; or, as a `START_READ_STOP`, which
-   * read on this device failed. Absent where pressing again is all that is left and no read is to name.
+   * What stopped it, when the reason has a code: a `START_STOP`, a reader refusal, or a `START_READ_STOP` naming the
+   * read that failed on this device. Absent when there is nothing to do but press again.
    */
   readonly stoppedAt?: StartStopCode | StartReadStopCode;
   /** Why it stopped, as a sentence, without the words about finishing the vault's setup around it. */

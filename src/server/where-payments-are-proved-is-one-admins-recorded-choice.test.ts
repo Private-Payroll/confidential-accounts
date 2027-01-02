@@ -57,7 +57,10 @@ beforeEach(() => {
   letGoOfEntered(CO, () => true);
 });
 
-/** What the service answers of the record, how it lists what waits, and how the directory stands: each as it is, unless a case says. */
+/**
+ * How the service answers for the record, how it lists the entries that wait, and how the directory stands. Each is
+ * honest unless a case changes it.
+ */
 interface Lies {
   readonly served?: (all: readonly SealedCompanyRecord[]) => readonly SealedCompanyRecord[];
   readonly tree?: TreeService;
@@ -263,19 +266,85 @@ describe('WHAT TURNS NO SERVICE ON', () => {
     expect(since).toMatchObject({ inForce: { choice: OWN }, unread: null });
   });
 
-  it('an admin who was removed: what they chose before stands, and what they filed past their removal does not', async () => {
-    const left = (version: number) => (here: DirectoryHere) => ({
-      ...here,
-      dir: {
-        ...here.dir,
-        seats: here.dir.seats.map((s) => (s.seat === ADA.seat ? { ...s, retired: true as const } : s))
-      },
-      records: { ...here.records, leaving: new Map([[ADAS_KEY, { [companyRecordKey(kind, id)]: version }]]) }
-    });
+  /** The company after Ada's seat was taken off the chain, with what she filed up to `version` believed. */
+  const withoutAda = (version: number) => (here: DirectoryHere) => ({
+    ...here,
+    dir: {
+      ...here.dir,
+      seats: here.dir.seats.map((s) => (s.seat === ADA.seat ? { ...s, retired: true as const } : s))
+    },
+    holders: { ...here.holders, seats: here.holders.seats.filter((x) => x.toLowerCase() !== ADA.seat.toLowerCase()) },
+    records: { ...here.records, leaving: new Map([[ADAS_KEY, { [companyRecordKey(kind, id)]: version }]]) }
+  });
+  /** The company with its last removal counted in the block at `at`, or that time not read. */
+  const removedAt = (at: number | undefined) => (here: DirectoryHere) => {
+    const { lastRemoval: _, ...records } = here.records;
+    return { ...here, records: at === undefined ? records : { ...records, lastRemoval: at } };
+  };
+
+  it('an admin who was removed: no service they chose is used from then on, and it is still said to have been used', async () => {
     const { version } = (await kept()).at(-1)!;
-    /* RED WHEN: a removal undoes a choice made before it, or a filing slipped in after it counts. */
-    expect(await read({ here: left(version) })).toMatchObject({ inForce: { choice: OWN }, unread: null });
-    expect(await read({ here: left(version - 1) })).toMatchObject({ inForce: null, unread: expect.any(String) });
+    /* RED WHEN: a removed admin's server goes on proving the company's payments, and is given each vault's new secret. */
+    expect(await read({ here: withoutAda(version) })).toMatchObject({
+      inForce: null,
+      unread: null,
+      notUsed: { choice: OWN, why: 'before-a-removal' }
+    });
+    /* RED WHEN: a filing slipped in after the removal counts. */
+    expect(await read({ here: withoutAda(version - 1) })).toMatchObject({ inForce: null, unread: expect.any(String) });
+    /* RED WHEN: the list of who may still keep what they were given leaves out the server of who left. */
+    const before = await companyProversBefore(reachWith({ here: withoutAda(version) }), null);
+    expect(before.servedBefore).toContainEqual(OWN);
+  });
+
+  it("the company's own server chosen before somebody else was removed, who may run it, and one chosen after", async () => {
+    await onTheDevice();
+    await adaChooses(OWN);
+    await recordedFrom(ADA);
+    const landed = now;
+    /* RED WHEN: a server the leaver runs goes on proving because another admin chose it, or one recorded in the removal's own block counts. */
+    for (const at of [landed + HOUR, landed])
+      expect(await read({ here: removedAt(at) })).toMatchObject({
+        inForce: null,
+        notUsed: { choice: OWN, why: 'before-a-removal' }
+      });
+    /* RED WHEN: a choice made after the last removal does not count, so the company could never use its server again. */
+    expect(await read({ here: removedAt(landed - HOUR) })).toMatchObject({ inForce: { choice: OWN }, notUsed: null });
+    /* RED WHEN: a time of the last removal that was not read passes for no removal. */
+    expect(await read({ here: removedAt(undefined) })).toMatchObject({ inForce: null, unread: expect.any(String) });
+  });
+
+  it("the company's own server chosen before a removal and recorded after it", async () => {
+    await onTheDevice();
+    await adaChooses(OWN);
+    const chosenAt = now;
+    now += 2 * HOUR;
+    await recordedFrom(ADA);
+    /* RED WHEN: a server the leaver runs goes on proving because the choice made while they were a signer landed late. */
+    expect(await read({ here: removedAt(chosenAt + HOUR) })).toMatchObject({
+      inForce: null,
+      notUsed: { choice: OWN, why: 'before-a-removal' }
+    });
+  });
+
+  it('a hosted service a removed admin chose is not used either', async () => {
+    await onTheDevice();
+    await adaChooses(HOSTED);
+    await recordedFrom(ADA);
+    const { version } = (await kept()).at(-1)!;
+    /* RED WHEN: only the company's own server ends with who chose it, so a leaver's choice goes on being given payments. */
+    expect(await read({ here: withoutAda(version) })).toMatchObject({
+      inForce: null,
+      notUsed: { choice: HOSTED, why: 'before-a-removal' }
+    });
+  });
+
+  it('a hosted service a seated admin chose goes on after somebody else is removed', async () => {
+    await onTheDevice();
+    await adaChooses(HOSTED);
+    await recordedFrom(ADA);
+    /* RED WHEN: every removal turns off a service nobody who left can read. */
+    expect(await read({ here: removedAt(now + HOUR) })).toMatchObject({ inForce: { choice: HOSTED }, notUsed: null });
   });
 
   it('the newest one held back or altered means the device, and never the one before it', async () => {

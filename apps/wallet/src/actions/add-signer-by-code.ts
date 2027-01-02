@@ -28,8 +28,10 @@ import { invitingSeatOf } from './invite.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/** Adding a signer, as admin only, from the code their own wallet made: this seat files their invitation and seat
- * request. A code is believed only when made for the wallet that signed it; refused if this seat may not invite. */
+/**
+ * Adds a signer, always as an admin, from the code their own wallet made: this seat files their invitation and their
+ * request for a seat. The code must be signed by the wallet it names, and this seat must be allowed to invite.
+ */
 
 /** What the action reads the company with: the wallet's own chain and builder, and the account's commitments. */
 export interface AddSignerByCodeReach {
@@ -110,7 +112,7 @@ export function addSignerByCodeAction(reach: AddSignerByCodeReach): ActionDefini
                 leafOf(o).then(
                   (l) => l.toLowerCase(),
                   () => {
-                    /* A leaf not read is no leaf: the code is then refused as not shown to be made for its wallet. */
+                    /* A leaf that cannot be worked out counts as none, so the code is refused. */
                     return null;
                   }
                 )

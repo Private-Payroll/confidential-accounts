@@ -104,8 +104,8 @@ export class SeatStillHeld extends Error {
 export type RemovalOutcome = GovernedOutcome & { readonly rotation?: KeyRotated };
 
 /**
- * A removal done, and the company's key changed after it from this device where it can; whatever the change of the key
- * comes to, even a throw, the removal stays done.
+ * Changes the company's key after a removal is done, from this device where it can. Whatever happens to the key change,
+ * even an error, the removal stays done.
  */
 const rotatedAfter = async (
   doors: RemovalDoors,
@@ -133,8 +133,8 @@ const rotatedAfter = async (
 };
 
 /**
- * Refuses, with nothing filed or sent, a removal the chain will never carry out; else the proposal as the account's
- * history holds it, or `no-history` where this page reads none.
+ * Refuses a removal the chain will never carry out, before anything is filed or sent. Otherwise gives the proposal as
+ * the account's history holds it, or `no-history` on a page that reads none.
  */
 const refuseAnOutrunRemoval = async (doors: RemovalDoors, chainId: string): Promise<RaiseRead> => {
   if (doors.records!.roundsOnChain === undefined) return 'no-history';
@@ -162,8 +162,8 @@ const directoryAnchoredFirst = async (doors: RemovalDoors): Promise<void> => {
 };
 
 /**
- * **A REMOVAL THE CHAIN HAS CARRIED OUT, FINISHED FROM THIS DEVICE**: the leaf is off the chain, so its retirement,
- * as the removal's proposal sealed it, is filed in the directory and anchored, then the company's key is changed.
+ * Finishes a removal the chain has carried out. The leaf is off the chain, so the retirement sealed in the removal's
+ * proposal is filed in the directory and anchored; then the company's key is changed.
  */
 const removalFinishedHere = async (
   doors: RemovalDoors,

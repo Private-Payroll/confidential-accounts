@@ -4,8 +4,10 @@ import { Button, useText } from 'vaults-ui';
 
 import { useSession } from '../session.js';
 
-/** It lies over the page and moves nothing, so that a press already on its way lands where it was meant.
- * Its place is on the page from the start, since a screen reader speaks what comes into one and not one that comes. */
+/**
+ * It lies over the page and moves nothing, so a press already on its way lands where it was meant. Its container is on
+ * the page from the start, since a screen reader speaks what changes inside one and not a container that appears.
+ */
 export function LockingSoon(): ReactNode {
   const say = useText();
   const { soon, stayOpen } = useSession().idle;

@@ -580,6 +580,14 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     expect(vouchingFor(sim, [open, closing])).toEqual([{ chainId: toHex(run.id), height: 2, at: 2 }]);
     /* RED WHEN the call is believed without having succeeded. */
     expect(vouchingFor(sim, [{ ...closing, succeeded: false }])).toEqual([]);
+    const PARTS = [
+      { id: 1, success: true },
+      { id: 2, success: false }
+    ];
+    /* RED WHEN a run closed in a transaction that applied in part is lost, though the part of its payment applied. */
+    expect(vouchingFor(sim, [open, { ...closing, succeeded: false, parts: PARTS }])).toEqual([
+      { chainId: toHex(run.id), height: 2, at: 2 }
+    ]);
   });
 
   it("A RUN ON A VAULT WHOSE BAR IS BELOW THE ACCOUNT'S THRESHOLD, CLOSED BY ITS ONE PAYMENT AT THAT BAR, VOUCHES FOR NOTHING", async () => {

@@ -10,8 +10,10 @@ import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { StepRefused } from './definition.js';
 import { DEADLINE_MARGIN_MS, HEARTBEAT_MS, PAGE_PATIENCE_MS, runAction } from './run.js';
 
-/* An action keeps its own limits, whatever the page does: the runner is driven on a clock the test moves, over a channel
- * that records what the wallet would post. */
+/*
+ * An action keeps its own limits, whatever the page does. The tests move the runner's clock, and record what the wallet
+ * would post to the page.
+ */
 
 const START = 1_755_000_000_000;
 const held = standIn<Held>({ identity: {}, secret: new Uint8Array(32) });

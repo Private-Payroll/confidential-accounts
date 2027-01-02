@@ -1,6 +1,6 @@
 /**
- * A private run the vault stopped part way is retried from a signer's device, which makes the retry's order and payments
- * again from the company's records, with named doubles.
+ * After a private run stopped part way, a signer's device writes down a retry, and another reading of the company's
+ * records gives the same people and payments. It is not sent or paid here; the ledger and clock are stand-ins.
  */
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('midnight-identity/network', async (original) =>

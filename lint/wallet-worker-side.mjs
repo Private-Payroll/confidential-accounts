@@ -1,4 +1,5 @@
-// The files the wallet's workers run and no screen loads: they, and what takes a value from them, load the wallet SDK's wallets.
+// The files that only the wallet's workers run. These files, and any file that imports a value from them, load the
+// wallet SDK's wallets, so no screen may import them.
 
 const CHAIN = [
   'a-finished-call-checked',

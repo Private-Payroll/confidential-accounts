@@ -139,5 +139,8 @@ it('the footer names the indexer the wallet reads balances from', () => {
   opened();
   const foot = document.querySelector('footer')?.textContent;
   expect(foot).toContain(INDEXER_HOST);
-  expect(foot).toContain('only when you ask');
+  /* RED WHEN: the page says that the indexer is asked only on a press, while a wallet brought back asks by itself. */
+  expect(foot).toMatch(
+    /by itself when a wallet has just been brought back and while it looks for how a payment ended/u
+  );
 });

@@ -127,8 +127,8 @@ const butRead = (failed: string | null): string =>
   failed === null ? '' : ` The last read of it did not finish (${failed}).`;
 
 /**
- * An earlier charge from this vault, read on the chain now and let go in any answer: the chain refuses a second charge of one
- * run, so one it does not show is charged again at once. Held only while the chain cannot be read.
+ * Settles an earlier charge from this vault: reads the chain, then forgets it whatever the chain says. The chain
+ * refuses a run's second charge, so one it does not show can be made again at once. Kept only while it cannot be read.
  */
 async function earlierChargeSettled(doors: ChargeDoors, kept: ChargesInFlight, vault: Hex): Promise<void> {
   const earlier = await kept.get(vault).catch((e: unknown) => {
@@ -351,7 +351,8 @@ async function chargeSentAndSeen(
     await handedOver(doors.handOver, {
       tx: built.tx,
       call: { kind: 'account-call', contract: account, circuit: 'clearRun' },
-      before: RECORDED_ALREADY
+      before: RECORDED_ALREADY,
+      shown: async () => (await standingHere(doors, vault, proposal)) !== 'open'
     });
   } catch (e) {
     if (saysNothingWasSent(e)) {
@@ -374,7 +375,7 @@ async function chargeSentAndSeen(
   await kept.forget(vault, claim);
   if (seen === 'not-open') {
     throw new Error(
-      "the charge was sent, and the chain your wallet reads no longer holds this run's proposal open, so it cannot " +
+      "the chain your wallet reads no longer holds this run's proposal open, and not as charged, so it cannot " +
         'be paid as it stands. Reload the run to see where it stands. Nothing was paid.'
     );
   }

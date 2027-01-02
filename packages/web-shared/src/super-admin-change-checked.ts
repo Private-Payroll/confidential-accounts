@@ -42,8 +42,10 @@ export const superAdminChangeId = (
   change: SuperAdminChangeOnTheWire
 ): string => toHex(sha256(superAdminChangeBytes(company, account, salt, change)));
 
-/** The keys a change of the super admins puts on a contract: those its installed committee holds that the chain's
- * committee of some contract still to move does not, read from the chain, never from the file. */
+/**
+ * The keys a change of the super admins adds: those on the committee it installs that are missing from the chain's
+ * committee of some contract still to move. The chain's committees are read, never taken from the file.
+ */
 export const joiningKeys = (
   committee: readonly Key[],
   holders: readonly { readonly committee: readonly Key[] }[]
@@ -66,8 +68,10 @@ const updateBytes = (
     to: { committee: change.committee, threshold: change.threshold }
   });
 
-/* The signatures that count for one contract now: at its counter on the chain, at a place on its committee there,
- * verifying under that place's key over its update, one per place in increasing order. */
+/*
+ * The signatures that count for one contract now. Each is made over the update at the contract's present counter, by a
+ * key at a place on its present committee, and verifies there; one per place, in increasing order.
+ */
 export async function countedFor(
   doors: Pick<SuperAdminDoors, 'ledger'>,
   change: CommitteeHeld,

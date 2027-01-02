@@ -9,8 +9,8 @@ import { BYTES_WRITTEN_LIMIT, extrinsicCeiling } from './dispatch-ceiling.js';
 export type DeployedCircuit = keyof ProvableCircuits<AccountPrivateState>;
 
 /**
- * Who proves an account circuit on a device: a signer governing, anchoring or charging a run, an invited person taking a
- * seat, or anyone at all; a circuit no device proves on its own is proved as a vault's call or not on a device.
+ * Whose device proves an account circuit by itself: a signer who governs, anchors or charges a run, an invited person
+ * taking a seat, or anyone. Any other is proved as part of a vault's call, or not on a device at all.
  */
 export type AccountProver = 'governs' | 'anchors' | 'charges' | 'invitee' | 'anyone';
 

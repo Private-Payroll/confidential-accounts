@@ -324,8 +324,12 @@ describe('network and hosts, read-only', () => {
     const secret = newSecret();
     settings(secret);
     const section = sectionNamed('Network and hosts');
-    expect(within(section).getByText(/Reading a balance tells the indexer this wallet’s address/)).toBeTruthy();
-    expect(within(section).getByText(/no third party is asked to prove anything/)).toBeTruthy();
+    expect(
+      within(section).getByText(/learns each address this wallet asks it about.*by itself in two cases/u)
+    ).toBeTruthy();
+    expect(
+      within(section).getByText(/No third party is asked to prove it\. .*unless your company chose a server/u)
+    ).toBeTruthy();
     /* And nothing on the screen ends in the clip character. */
     expect(section.textContent).not.toMatch(/\u2026(\s|$)/);
   });

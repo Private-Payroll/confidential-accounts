@@ -9,8 +9,8 @@ import { codeOfError, StepRefused, type Words } from './definition.js';
 import { ActionStopped } from './run.js';
 
 /*
- * The company's proposals and the seats the chain holds now, read together for an act on a signer's invitation. A proposal
- * the service left out refuses the read (`listedHere`), so no invitation is judged on a list cut short.
+ * The company's proposals and the seats the chain holds now, read together for an act on a signer's invitation. If the
+ * service left a proposal out, the read is refused, so no invitation is judged on a partial list.
  */
 
 /**

@@ -25,13 +25,15 @@ const serviceThrough = (view: CompanyView<unknown>, service: AnchorDoors['servic
   }
 });
 
-/** Refused: what each anchoring attempt reads through its own view (`throughTheView`), never through this door. */
+/** Always refuses: each anchoring attempt reads this through its own view (`throughTheView`), never here. */
 const throughEachAttempt = (what: string) => async (): Promise<never> => {
   throw new Error(`the anchor's ${what} goes through each attempt's own view of the company, so nothing was read here`);
 };
 
-/** The anchor's service for a step that holds a view: the account's calls on the chain through it; the proposals and
- * the founding records are each attempt's own view's (`throughTheView`), so here they refuse. */
+/**
+ * The anchor's service for a step that holds a view: the account's calls are read through that view. The proposals and
+ * founding records refuse here; each attempt reads them through its own view (`throughTheView`).
+ */
 export const anchorServiceThrough = (held: GovernedView): AnchorDoors['service'] => ({
   callState: governedCallServiceThrough(held).callState,
   sealedProposals: throughEachAttempt('read of the proposals'),

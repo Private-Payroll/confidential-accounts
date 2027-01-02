@@ -7,8 +7,10 @@ import { isReaderRole, isSignerRole, mayFile, type Role, type SignerRole } from 
 
 import { type Keyring, roleChangeKeyOf } from './keyring-blob.js';
 
-/** `remove` and `removal-under-way` while the chain holds the seat; once it does not, `finish-removal` until the directory has
- * retired it, since no device believes the person's new entry before that, then `invite`. */
+/**
+ * The step a role change is at. While the chain holds the seat: `remove` or `removal-under-way`. Then `finish-removal`
+ * until the directory has retired it, as no device believes the person's new entry before; then `invite`.
+ */
 type RoleChangeStage = 'remove' | 'removal-under-way' | 'finish-removal' | 'invite';
 
 /** Which step a role change of `leaf` is at, from the directory's seats as believed here and the seats the chain holds. */
@@ -49,8 +51,8 @@ export const roleAskedRefusal = (role: unknown, now: Role | null | undefined): s
 type AddressTie = 'tied' | 'untied';
 
 /**
- * Whether the address with coin key `addressCoin` is the one the seat was invited at: `tied`, `untied` where the list
- * of signers records no coin key for the seat, or why not, since the person invited again would not be the one removed.
+ * Whether `addressCoin` is the coin key the seat was invited at. `tied` when it is; `untied` when the list of signers
+ * records none for the seat; otherwise why not, as another person would then be invited in place of the one removed.
  */
 export const addressTieOf = (seatCoin: string | undefined, addressCoin: string): AddressTie | string => {
   if (seatCoin === undefined) return 'untied';
@@ -62,8 +64,8 @@ export const addressTieOf = (seatCoin: string | undefined, addressCoin: string):
 };
 
 /**
- * Why the invitation after the removal of `leaf` may not be raised for this address and `role`, or null: it is held
- * to what this wallet confirmed when it raised the removal, so a page cannot swap the person or the role.
+ * Why the invitation that follows the removal of `leaf` may not be raised for this address and `role`, or null. It must
+ * match what this wallet confirmed at the removal, so a page cannot swap the person or the role.
  */
 export const keptRoleChangeRefusal = (
   k: Keyring,

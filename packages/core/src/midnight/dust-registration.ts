@@ -22,20 +22,20 @@ export interface NightOwner {
 
 export interface DustRegistrationOptions {
   /**
-   * What happens when the NIGHT has not yet made enough DUST to pay the fee: `'refuse'` throws the wallet SDK's own error,
-   * which says when it will have. Absent, it is waited for and the registration is made then.
+   * What to do when the NIGHT has not yet made enough DUST for the fee. `'refuse'` throws the wallet SDK's own error,
+   * which says when it will have enough; without it, the registration waits for that DUST and is then made.
    */
   readonly whenTooEarly?: 'refuse';
   /** How long to wait for the generated DUST to cover the fee, in ms. Absent, the wallet's own limit applies. */
   readonly waitMs?: number;
   /**
-   * Proves and sends the signed registration, answering its transaction id. Required, because what a failed send must do
-   * with the NIGHT coins the wallet booked for it differs by wallet.
+   * Proves and sends the signed registration and returns its transaction id. It is required because wallets differ in
+   * how they release the NIGHT coins they booked when a send fails.
    */
   readonly send: (registration: UnprovenRegistration) => Promise<string>;
   /**
-   * Waits for the two sides a registration reads, the NIGHT coins and the DUST address. Absent, the whole wallet is
-   * waited for, the shielded side included.
+   * Waits for the two things a registration reads, the NIGHT coins and the DUST address. Without it, the whole wallet
+   * is waited for, its private side included.
    */
   readonly synced?: () => Promise<Pick<SyncedState, 'unshielded' | 'dust'>>;
 }

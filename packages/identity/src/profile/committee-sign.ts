@@ -12,8 +12,10 @@ import type {
   SuperAdminRequestAsk
 } from './request.js';
 
-/* What this wallet checks, shows and signs when asked to change who holds a company. Who holds each contract comes from
- * this wallet's own read of the chain, never the page; no seat or roster is read, and no WebAssembly loads here. */
+/*
+ * What this wallet checks, shows and signs when asked to change who holds a company. It reads from the chain itself who
+ * holds each contract and never takes the page's word. It reads no seat or roster, and loads no WebAssembly.
+ */
 
 export const COMMITTEE_SIGNATURES_SCHEMA = 'midnight-identity/committee-signatures/v1';
 export const COMMITTEE_JOIN_SCHEMA = 'midnight-identity/committee-join/v1';
@@ -45,7 +47,7 @@ const wireKey = (k: Key): CommitteeKeyOnTheWire =>
 const myKeyFor = (identity: Identity, company: CompanyLabel): CommitteeKeyOnTheWire =>
   wireKey({ tag: 'schnorr', value: committeeKeyFor(identity, company).value });
 
-/** An answer from outside read loosely: every part of it is checked by whoever reads it. */
+/** Typed loosely because it comes from outside. Every field is checked where it is read. */
 const looselyRead = <T extends object>(answer: unknown): Partial<T> | null =>
   typeof answer === 'object' ? (answer as Partial<T> | null) : null;
 
@@ -125,8 +127,10 @@ export function joinedBy(ledger: SignatureCheck, bytes: Uint8Array, key: Key, si
 
 /* ── ONE BUILDER OF A COMMITTEE UPDATE ── */
 
-/** The largest counter the chain holds for a contract's authority. The one after it is itself, so a contract at it would
- * never move on and every signature on its updates would stay good for ever: no update is built at it. */
+/**
+ * The largest counter the chain holds. Adding one leaves it unchanged, so signatures on a contract at this counter
+ * would never expire, and no update is built at it.
+ */
 export const LARGEST_COUNTER = 0xffff_ffffn;
 
 /** Why no update is built at `counter`, which is `LARGEST_COUNTER` or above: the one sentence every builder gives. */
@@ -395,7 +399,7 @@ export interface CommitteeSeatSignature {
 /** What a person's press on a hand-over or a change of the super admins hands back to the page. */
 export interface CommitteeUpdateSignatures {
   readonly schema: typeof COMMITTEE_SIGNATURES_SCHEMA;
-  /** OBSERVED. A convenience for the requester, never an authority. */
+  /** The page's origin as this wallet saw it: a convenience for the requester, never an authority. */
   readonly origin: string;
   /** The company's label, and the account the page named as carrying it. Echoed. */
   readonly company: CompanyLabel;

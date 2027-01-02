@@ -7,10 +7,16 @@ export const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 /** Why the person's own DUST paid no fee. `just-used`: the network says this DUST paid the last fee. */
 export type OwnFeeUnpaid = 'declined' | 'too-little-dust' | 'just-used' | 'not-paid';
 
-/** A send the wallet refused before anything was handed to anyone: nothing was paid and nothing was sent. */
+/**
+ * A send that is over with nothing paid and nothing on the chain: refused before anyone was handed it, or refused by the
+ * node in a way that no copy of it can survive.
+ */
 export class FeeRefused extends Error {
   readonly nothingWasSent = true as const;
-  /** Why, without what it says of what was paid and sent, for a call somebody else holds a copy of. */
+  /**
+   * The reason alone, without the part about nothing being paid or sent, for a call that somebody else may hold a copy
+   * of.
+   */
   readonly reason: string;
   constructor(message: string, reason: string = message, options?: ErrorOptions) {
     super(message, options);

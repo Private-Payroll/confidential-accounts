@@ -156,7 +156,8 @@ function Foot(): ReactNode {
   return (
     <footer className="border-t px-6 pt-4 pb-5 text-center text-xs text-muted-foreground">
       Test build: keys and ceremonies run entirely in this browser; the passkey proves you to this browser only.
-      Balances are read from {INDEXER_HOST}, which learns this wallet&rsquo;s address, and only when you ask.
+      Balances are read from {INDEXER_HOST}, which learns the addresses this wallet asks about. This wallet asks when
+      you tell it to, and by itself when a wallet has just been brought back and while it looks for how a payment ended.
     </footer>
   );
 }

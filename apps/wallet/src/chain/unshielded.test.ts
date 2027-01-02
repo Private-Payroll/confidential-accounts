@@ -14,7 +14,7 @@ import { NETWORK } from '../config.js';
 import { shortUnshielded, unshieldedAddressFor } from './public-address.js';
 import { oneCoinThatCovers, unshieldedKeystoreFor, unshieldedWalletFor } from './unshielded.js';
 
-/* The unshielded door, held to the same bar as the shielded one. */
+/* The public (unshielded) address of an account, tested as the private one is. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -37,8 +37,9 @@ describe('the right unshielded door — the address-agreement test', () => {
       expect(address).toMatch(new RegExp(`^mn_addr_${NETWORK}1`));
       seen.add(address);
     }
-    /* Eleven wallets, eleven addresses — a repeat would mean two subwallets
-     * share money. */
+    /*
+     * One address for each wallet: two wallets with the same address would share their money.
+     */
     expect(seen.size).toBe(WALLET_ACCOUNTS.length);
   });
 
@@ -52,8 +53,10 @@ describe('the right unshielded door — the address-agreement test', () => {
   });
 
   it('the wrong BYTES are a different wallet — the zswap key is not the night key', () => {
-    /* One field name away: `moneyAt(account).zswap` fed to the unshielded
-     * keystore derives an address no route ever pays. */
+    /*
+     * `moneyAt(account).zswap` and `moneyAt(account).night` are easy to confuse. An address made from the first is one
+     * the wallet never watches.
+     */
     const wrongBytes = createKeystore({ kind: 'schnorr', secret: ours.moneyAt(0).zswap }, NETWORK)
       .getBech32Address()
       .asString();
@@ -61,8 +64,9 @@ describe('the right unshielded door — the address-agreement test', () => {
   });
 
   it('is unrelated to the shielded address — two kinds, two strings, one wallet', () => {
-    /* Not a trap, a fact worth pinning: the card shows both because neither
-     * can be computed from the other by the person holding them. */
+    /*
+     * The card shows both addresses, because a person who holds one cannot work out the other from it.
+     */
     expect(unshieldedAddressFor(ours, 0)).not.toBe(addressFor(ours.moneyAt(0).zswap, NETWORK).bech32);
   });
 
@@ -73,8 +77,10 @@ describe('the right unshielded door — the address-agreement test', () => {
 
 describe('the unshielded address travels with its owner — the OwnedAddress rule', () => {
   it('ownedAddressFor carries the SAME string the unshielded wallet syncs', () => {
-    /* The one door from a slot to a renderable address now carries both kinds — so a screen cannot show an
-     * unshielded address that is not the synced wallet's own. */
+    /*
+     * A screen gets both addresses from this one function, so the public address it shows is always the one the wallet
+     * syncs.
+     */
     for (const account of [0, 1, 10]) {
       expect(ownedAddressFor(ours, account, {}, NETWORK).unshieldedBech32).toBe(unshieldedAddressFor(ours, account));
     }

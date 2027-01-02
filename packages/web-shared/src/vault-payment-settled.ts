@@ -86,8 +86,8 @@ export async function ownPaymentOnChain(
 }
 
 /**
- * The step another holder made that spent a note this payment spends and landed, so this payment never can: believed
- * only when its coin is on the chain, none of its notes are, and this payment's own change is absent.
+ * The step by another device that spent one of this payment's notes and landed, so this payment never can. Believed
+ * only when its coin is on the chain, every note it names has gone, and this payment's own change is not there.
  */
 async function overtakenBy(
   doors: PaymentSettlingDoors,
@@ -118,7 +118,10 @@ async function overtakenBy(
   });
   const heldOf = async (coin: NoteOnTheWire): Promise<string> =>
     lowerOf((await doors.builder.commitments({ vault, coin })).held);
-  /* This payment's own change on the chain says it landed, whatever another line says: a coin's commitment names only its first note. */
+  /*
+   * When this payment's own change is on the chain, this payment landed, whatever the journal says. A merged or change
+   * coin is named after the first note spent alone, so another line can seem to match.
+   */
   if (p.change !== null && onChain.has(await heldOf(p.change))) return null;
   const journal = new PaymentJournalInStore(
     doors.records('payment-journal'),
@@ -132,8 +135,8 @@ async function overtakenBy(
     const notes = [a.spent, ...(a.further ?? [])];
     if (!notes.some((n) => mine.includes(lowerOf(n.nonce)))) continue;
     /*
-     * With no change of its own on the chain to weigh it against, only a coin made from this payment's own note says
-     * so, until this payment is established as not landed.
+     * This payment left no change to look for. Until it is known not to have landed, another step is believed only when
+     * its coin was made from one of this payment's own notes.
      */
     if (p.change === null && !notLanded && !mine.includes(lowerOf(a.spent.nonce))) continue;
     /* A line identical to this payment's is this payment: the same notes and amount make the same change. */
@@ -184,8 +187,8 @@ async function overtakenBy(
 }
 
 /**
- * Records the step that overtook this payment as the chain holds it, so a step another holder made is never recorded as
- * this one; `true` when there was one. `notLanded` as `overtakenBy` takes it.
+ * Records the step that overtook this payment as the chain holds it, never as this payment. True when there was one.
+ * `notLanded` is as `overtakenBy` takes it.
  */
 export async function recordedIfOvertaken(
   doors: PaymentSettlingDoors,
@@ -305,8 +308,8 @@ async function refusedByTheChain(
 }
 
 /**
- * Whether a kept payment can never land because its person was paid by another one, both read at one block. With its own
- * notes held it is over; with one of them gone, only once the vault's record is brought to what the chain holds.
+ * Whether a kept payment can never land because another paid its person, both read at one block. It is over when the
+ * vault still holds all its notes; with one gone, only once the vault's record matches what the chain holds.
  */
 async function paidByAnother(doors: PaymentSettlingDoors, vault: Hex, p: PaymentInFlight): Promise<boolean> {
   const line = p.pays === undefined ? null : await lineHere(doors, vault, p.pays.leaf);
@@ -424,7 +427,10 @@ async function settledByTheChain(
     await forget();
     return { state: 'not-matched' };
   }
-  /* Only an answer the time can settle names the time: one still waiting on a read, or on a change the chain holds, does not. */
+  /*
+   * The refusal names a time only when waiting until then settles it. It does not while a read is still missing, or
+   * while the chain holds the change.
+   */
   throw new PaymentStillInFlight(
     vault,
     until,

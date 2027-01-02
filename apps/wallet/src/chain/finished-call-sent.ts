@@ -10,8 +10,8 @@ import type { AskedAbout, Ended } from './own-wallet.js';
 import { type ReadBesideASend, submittedAndSeen, whySending } from './submitted-and-seen.js';
 
 /**
- * Sends the bytes `paid` answers with, once it answers. The node's client stands before anybody is asked for them, since a
- * wallet that cannot send must not have a fee paid for it.
+ * Sends the bytes that `paid` returns. The node's client is created before `paid` is called, because a wallet that
+ * cannot send must not have a fee paid for it.
  */
 export async function finishedCallSent(
   o: ReadBesideASend,

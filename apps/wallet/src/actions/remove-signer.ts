@@ -1,6 +1,6 @@
 /**
- * A signer removed in the wallet, with or without a new threshold: raised, approved and carried out by the shared device
- * code (`removeSignerOnDevice`) through this wallet's own doors, checked first from its own read of the chain.
+ * Removes a signer from the wallet, with or without a new threshold. This wallet checks it first from its own read of
+ * the chain. The shared code (`removeSignerOnDevice`) then raises, approves and carries it out.
  */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
@@ -31,6 +31,7 @@ import {
   codeOfError,
   type ShownLine,
   type StepContext,
+  type StepEnd,
   StepRefused,
   type Words
 } from './definition.js';
@@ -45,6 +46,7 @@ import {
   type ProposalKind,
   type RoundHere
 } from './proposal-kinds.js';
+import { provedAtSaid } from './proved-at-said.js';
 import { removalDoorsFor } from './removal-doors.js';
 import { finishTheRemoval, removalUnfinishedIn, secretsChangedAfter } from './removal-finished-here.js';
 import { removalReachFor, rosterForARemovalHere, UNREAD_SEAT_NAME } from './roster-for-a-removal.js';
@@ -53,13 +55,13 @@ import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
 
 /**
- * Run once for a removal found carried out on the chain, after the company's key change was tried, on the company read
- * again: answers how many vaults ended in each state. The removal stands whatever it answers or throws.
+ * Runs once a removal is carried out on the chain and the company's key change was tried, on the company read again. It
+ * returns how many vaults ended in each state. The removal stands whatever this returns or throws.
  */
 export type AfterRemovalCarried = (
   ctx: StepContext,
   r: CompanyReach,
-  removed: { readonly leaf: Hex; readonly round: { readonly id: string; readonly chainId: string } }
+  removed: { readonly leaf: Hex }
 ) => Promise<VaultsChangedTold>;
 
 /**
@@ -130,8 +132,8 @@ const isAsked = (g: RoundChangeOnTheWire | undefined, a: Asked): boolean =>
   Number(g.threshold ?? '0') === a.threshold;
 
 /**
- * Refuses (`RemovalRefused`) a removal the chain would refuse or that would leave a vault unable to pay, from the chain,
- * the roster as a removal reads it (`rosterForARemovalHere`) and every open run a removal has outrun.
+ * Refuses (`RemovalRefused`) a removal the chain would refuse or that would leave a vault unable to pay. It counts from
+ * the chain, the roster as a removal reads it, and every open run a removal has outrun.
  */
 export const refuseARemovalHere = async (r: CompanyReach, a: Asked): Promise<void> => {
   const rr = removalReachFor(r, a.leaf);
@@ -155,12 +157,14 @@ export const refuseARemovalHere = async (r: CompanyReach, a: Asked): Promise<voi
   if (no !== null) throw new RemovalRefused(no);
 };
 
-/** Whose seat a removal takes, as the company's list of signers this wallet opened names it: what the person confirms. */
+/**
+ * The name on the seat a removal takes, from the company's list of signers this wallet opened. The person confirms it.
+ */
 type Leaving = { readonly name: string };
 
 /**
- * Whose seat `a` takes, from the list of signers this wallet opens, with the lines the person confirms; a seat the list
- * names no one for is named by fixed words and its leaf. Refuses a leaf the list holds no seat for.
+ * Finds whose seat `a` takes, in the list of signers this wallet opens, and the lines the person confirms. A seat the
+ * list has no name for is shown by fixed words and its leaf. A leaf the list does not hold is refused.
  */
 const leavingRead = async (
   r: CompanyReach,
@@ -190,6 +194,7 @@ const leavingRead = async (
     over: { key: named.over, values: named.values },
     confirm: [
       { key: named.confirm, values: named.values },
+      ...(await provedAtSaid(r, a.leaf, roster.signers)),
       a.threshold === 0
         ? { key: 'act.remove-signer.shown.keeps-the-threshold' }
         : { key: 'act.remove-signer.shown.threshold', values: { threshold: a.threshold } }
@@ -198,8 +203,8 @@ const leavingRead = async (
 };
 
 /**
- * The line the window adds where a removal of this seat was raised before and closed without being carried out. Only
- * words: where that read cannot be made no line is added, since the device checks the removal before every send.
+ * The line the window adds when an earlier removal of this seat was closed without being carried out. It only informs:
+ * if the read fails no line is added, since the device checks the removal before every send.
  */
 const withdrawnBeforeOf = async (doors: RemovalDoors, r: CompanyReach, a: Asked): Promise<Words[]> => {
   let ids: string[];
@@ -209,7 +214,10 @@ const withdrawnBeforeOf = async (doors: RemovalDoors, r: CompanyReach, a: Asked)
       .map((x) => x.id);
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
-    /* Passed over on purpose: this read only adds words to the Confirm, and a stop here would hold up a removal nothing else holds up. */
+    /*
+     * Ignored on purpose: this read only adds words to the Confirm, and must not hold up a removal nothing else holds
+     * up.
+     */
     return [];
   }
   return ids.length === 0
@@ -217,7 +225,7 @@ const withdrawnBeforeOf = async (doors: RemovalDoors, r: CompanyReach, a: Asked)
     : [{ key: 'act.remove-signer.confirm.withdrawn-before', values: { proposals: ids.join(', ') } }];
 };
 
-/** Whose seat the person confirmed, as the first step read it; refused when nothing was read. */
+/** The name the person confirmed, as the first step read it. Refused when nothing was read. */
 const leavingOf = (round: RoundHere, whyOf: (k: string, v?: Readonly<Record<string, string>>) => Words): Leaving => {
   const read = round.read;
   if (typeof read !== 'object' || read === null || !('name' in read) || typeof read.name !== 'string') {
@@ -240,8 +248,8 @@ const doorsOf = (
   });
 
 /**
- * The shared code's removal, which checks the company itself before every send. `leaving` is whose seat the person
- * confirmed, read once in the first step: the name the raise seals in its summary, never read again here.
+ * Runs the shared code's removal, which checks the company before every send. `leaving` is the name the person
+ * confirmed, read once in the first step. The raise seals it in its summary, and it is not read again here.
  */
 const onDevice = async (
   doors: RemovalDoors,
@@ -268,7 +276,7 @@ const onDevice = async (
     )
   );
 
-/** A stop, worded for what was handed over by then. */
+/** Turns an error into a refusal whose words fit what had been handed over by then. */
 const stoppedAs = (
   e: unknown,
   handed: Handed,
@@ -285,7 +293,7 @@ const stoppedAs = (
 
 /**
  * Carries the removal out, then changes the vault secrets on the company read again and tells the page how each ended;
- * a change that could not start is told as `not-started`, and the next upkeep or a press of the change finishes it.
+ * a change that could not start is told as `not-started`, and the step ends by what is left of it.
  */
 const carryOutFor =
   (reach: Pick<RemoveSignerReach, 'pause' | 'waitMs' | 'everyMs' | 'afterCarried' | 'beforeCarried'>): CarryOut =>
@@ -311,11 +319,8 @@ const carryOutFor =
     }
     ctx.tell({ rotation: out.rotation?.state ?? 'not-tried' });
     /* The chain has carried the removal out, so nothing here undoes or hides it. */
-    await secretsChangedAfter(ctx, reach.afterCarried, renewed, {
-      leaf: a.leaf,
-      round: { id: round.id, chainId: round.chainId }
-    });
-    return undefined;
+    const end = await secretsChangedAfter(ctx, reach.afterCarried, renewed, { leaf: a.leaf });
+    return { end };
   };
 
 const KIND_WHY: Readonly<Record<string, string>> = { closed: 'carried-out', counted: 'already-counted' };
@@ -337,8 +342,8 @@ const removalShown = (intent: ActIntent): ShownLine[] => {
 };
 
 /**
- * A removal as the one approval knows it: it must remove exactly the leaf and threshold the page showed, of a seat the
- * signers' list this wallet opens holds, named from that list before anything is sent; carried out by the one carry step.
+ * A removal as a kind of the one approval. It must remove exactly the leaf, at the threshold, that the page showed.
+ * Before anything is sent, the seat is named from the signers' list this wallet opens.
  */
 export function removalKind(
   reach: Pick<RemoveSignerReach, 'pause' | 'waitMs' | 'everyMs' | 'afterCarried' | 'beforeCarried'>
@@ -426,15 +431,18 @@ export function removalKind(
   return kind;
 }
 
-/** The act a removal is the first half of: its lines go in the removal's one question, and it is told once that is answered yes. */
+/**
+ * The act a removal is the first half of. Its `lines` join the removal's one question, and `confirmed` runs once the
+ * person says yes.
+ */
 export interface RemovalWithin {
   readonly lines: () => readonly Words[];
   readonly confirmed: (ctx: StepContext) => Promise<void>;
 }
 
 /**
- * The removal action: read the company and whose seat it takes, for the person to confirm before anything is sent; the
- * upkeep, the raise (checked first), the one carry step, the upkeep again, telling the page where it got to.
+ * The removal action: reads the company, asks the person to confirm whose seat it takes, runs the upkeep, checks and
+ * raises the removal, carries it out in the one carry step, and runs the upkeep again.
  */
 export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWithin): ActionDefinition {
   return Object.freeze({
@@ -462,10 +470,14 @@ export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWit
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
       const here = approving();
-      /* Whose seat the person confirmed in the first step, before anything is sent: what the raise seals, as it was shown. */
+      /* The name the person confirmed in the first step, before anything is sent. The raise seals this name. */
       let leaving: Leaving | null = null;
-      /* Set where the chain carried this removal out before and nobody finished it: then it is finished, and nothing is raised. */
+      /*
+       * Set when the chain already carried this removal out and nobody finished it. The action then finishes it and
+       * raises nothing.
+       */
       let finishing = false;
+      let finished: StepEnd = 'done';
       const seat: ActionStep = {
         title: { key: 'act.remove-signer.step.seat' },
         run: async (ctx) => {
@@ -507,7 +519,7 @@ export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWit
           const handed: Handed = { over: false };
           if (finishing) {
             try {
-              await finishTheRemoval(ctx, read, reach, a.leaf, handed);
+              finished = await finishTheRemoval(ctx, read, reach, a.leaf, handed);
             } catch (e) {
               return stoppedAs(e, handed, 'not-finished', why);
             }
@@ -538,10 +550,10 @@ export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWit
         }
       };
       const carrying = carryStep(kind, intent, read, here, { key: 'act.remove-signer.step.carry' }, carryOutFor(reach));
-      /* A removal carried out before and finished by this act is done here; only the proposing of it was not needed. */
+      /* A removal carried out before ends here as its finishing did; only the proposing of it was not needed. */
       const carry: ActionStep = {
         title: carrying.title,
-        run: async (ctx) => (finishing ? 'done' : carrying.run(ctx))
+        run: async (ctx) => (finishing ? finished : carrying.run(ctx))
       };
       return [seat, upkeep.first, raise, carry, upkeep.last];
     }

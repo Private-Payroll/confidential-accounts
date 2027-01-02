@@ -3,8 +3,9 @@
 import type { Profile } from 'midnight-identity/profile/model';
 import type { Ask } from 'midnight-identity/profile/request';
 
-/* Which wallet a company is OFFERED, which is a rule and a default
- * rather than a refusal: `../accounts/slot-choice.ts`. */
+/*
+ * Which account a company is offered is a rule and a default, never a refusal: see `chooseSlot`.
+ */
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
 import { actionFor } from '../actions/registry.js';
 

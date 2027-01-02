@@ -1,6 +1,6 @@
 /**
- * A retry names only people nobody has paid and nothing else can still pay, and once approved is paid privately through the
- * leg's own door. Over real HTTP; the ledger, its who-was-paid answer and the clock are named doubles.
+ * The payments a device makes for an approved retry: only its people, each at their leaf on the leg, against the
+ * retry's own round; and who a page offers to retry. None is sent: HTTP is real, the ledger and clock are stand-ins.
  */
 import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

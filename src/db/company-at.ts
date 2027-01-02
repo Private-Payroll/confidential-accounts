@@ -71,7 +71,10 @@ const readerReadsIn = (s: CompanyScope, kinds: readonly string[]) => {
   };
 };
 
-/** The reads a reader's grant allows: the account, its directory and manifest, and the runs or proposals of its kinds. */
+/**
+ * The reads a reader's grant allows: the account, its directory and manifest, and the runs or proposals when its grant
+ * names them.
+ */
 export type ReaderReads = ReturnType<typeof readerReadsIn>;
 
 /** What a reader's scope reads, and nothing else. */

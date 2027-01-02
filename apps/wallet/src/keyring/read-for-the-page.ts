@@ -1,5 +1,7 @@
-/* What a page is given of the person's saved keys: nothing secret of the keys, only public halves, believed viewing
- * keys, vaults' secrets and pay keys opened from copies asked, the parts that open nothing, a public name and what did not read. */
+/*
+ * What a page is given from the person's saved keys: each seat's public halves, and the keys that open the company's
+ * records (its own, and the vault secrets and pay keys asked for). Never a seat's own secrets.
+ */
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import { keyringHolderFor, type KeysRead, MOST_UNREAD_NAMED, unreadNameFor } from 'midnight-identity/profile/unlock';

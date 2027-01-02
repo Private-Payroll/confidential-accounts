@@ -60,19 +60,19 @@ recovery and pairing do not need it.
 
 1. **Create an account.** A real WebAuthn ceremony — the browser will ask.
 2. **See your address.** Real, and payable. Paste it into an explorer if you want to check.
-3. **Check the balance.** This is the one thing that talks to a third party: a named public indexer,
-   asked only when you press the button, and named on screen because asking it tells its operator
-   this wallet's address.
+3. **Check the balance.** The wallet asks a named public indexer, whose operator learns the address it
+   is asked about. It asks by itself in two cases: once a wallet is brought back it looks for money in
+   every account, which ties those addresses together for that operator, and after you pay it looks for
+   how the payment ended.
 4. **Secure it.** Cut the account into pieces, watch the rules refuse a bad plan, and note that
    every combination of the threshold is genuinely rebuilt before you are shown anything.
 5. **Recover it.** "Forget everything in this browser", then paste the pieces back. The same
-   address comes back.
+   address comes back, and the wallet looks for money in every account, as above.
 6. **Add a device.** Open a second browser — a different one, or a private window — and move the
    account across. Four messages you copy and paste, and two digits that must match.
 
 **What it does not do.** There is no server of ours, so the passkey is a gate on this browser rather
-than authentication to anybody. Sending is declared and not built. Nothing in the interface pretends
-otherwise.
+than authentication to anybody.
 
 ## What is here
 
@@ -99,8 +99,8 @@ half, which is what makes the library build possible.
 
 - **It holds no recovery piece and needs no server of ours.** A host may add a destination of its
   own; the library ships none that phones home.
-- **It does not send money yet.** Reading is implemented, spending is declared and not built, and
-  nothing is named read-only so that adding it later is a new file rather than a redesign.
+- **The library does not send money.** The wallet application does, with Midnight's wallet SDK
+  (`apps/wallet/src/chain/`).
 - **It knows nothing about companies, payroll or invitations.** That is a different layer.
 
 ## Reading further

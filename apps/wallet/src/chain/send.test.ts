@@ -34,7 +34,7 @@ import type { SendDoors, SendFacts, SendPlan, SendState } from './send.js';
 import { parseRecipient, starsFromNight } from './send.js';
 import { runSend } from './send-engine.js';
 import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
-import { type SendDraft, SendRefused } from './send-record.js';
+import { type PendingOutcome, type SendDraft, SendRefused } from './send-record.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
 import { whatBecameOf } from './what-became-of-a-send.js';
 
@@ -604,9 +604,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
     const { last, rehearsal } = await sendRejected(await refusedAtTheDoor(1010, 'Custom error: 170'));
     try {
       if (last?.name !== 'failed') throw new Error(`expected failed, got ${last?.name}`);
-      expect(last.message).toBe(
-        'The network did not accept this payment, so nothing moved. The money is back in this wallet.'
-      );
+      expect(last.message).toBe('The network did not accept this payment. The money is back in this wallet for now.');
       expect(last.details).toMatch(/^Transaction submission error/u);
       const ids = last.identifiers;
       const { lifecycle } = await rehearsal.facade.waitForSyncedState();
@@ -617,6 +615,90 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
       await rehearsal.stop();
     }
   }, 60_000);
+
+  describe('a payment the node refused, paid again', () => {
+    type Chain = SendDoors['chain']['status'];
+    /** Refuses the first payment at the door, then makes the same one over a chain that answers as `chain` does. */
+    const paidAgain = async (chain: Chain) => {
+      let sends = 0;
+      const refusal = await refusedAtTheDoor(1010, 'Custom error: 170');
+      const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
+        submissionService: {
+          submitTransaction: () => {
+            sends += 1;
+            return Promise.reject<never>(refusal);
+          },
+          close: () => Promise.resolve()
+        }
+      });
+      const given = rehearsalDoors(ours, 0);
+      const settled: (readonly [string, PendingOutcome])[] = [];
+      const pending = {
+        ...given.pending,
+        settle: async (key: string, outcome: PendingOutcome) => {
+          settled.push([key, outcome]);
+          await given.pending.settle(key, outcome);
+        }
+      };
+      const doors = (status: Chain): SendDoors => ({
+        ...given,
+        pending,
+        facade: async () => rehearsal.facade,
+        chain: { ...given.chain, status }
+      });
+      const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
+      const plan = { recipient, stars: 1_000_000n };
+      try {
+        await statesOf(
+          doors(async () => ({ found: false })),
+          plan
+        );
+        expect(settled.at(-1)?.[1]).toMatchObject({ name: 'failed', atTheDoor: true });
+        const last = (await statesOf(doors(chain), plan)).at(-1);
+        return { last, sends, settled };
+      } finally {
+        await rehearsal.stop();
+      }
+    };
+
+    it('leaves at once where the chain, asked, holds none of the first', async () => {
+      const { last, sends } = await paidAgain(async () => ({ found: false }));
+      /* RED WHEN: an honest refusal, which is common, holds the payment until its deadline. */
+      expect([last?.name, sends]).toEqual(['failed', 2]);
+    }, 60_000);
+
+    it.each([
+      ['went through after all', { found: true, status: 'SUCCESS' }, 'landed-after-all', 'sent'],
+      ['cannot be told', { found: true, status: 'PARTIAL_SUCCESS' }, 'not-confirmed', 'unconfirmed']
+    ] as const)(
+      'is stopped where the first %s, which is written down',
+      async (_, answer, code, name) => {
+        const { last, sends, settled } = await paidAgain(async () => answer);
+        /* RED WHEN: a node that says "refused" and passes the payment on has it paid twice. */
+        expect(last).toMatchObject({ name: 'refused', code });
+        expect(sends).toBe(1);
+        expect(settled.at(-1)?.[1]).toMatchObject({ name });
+      },
+      60_000
+    );
+
+    it('is stopped where the chain does not answer, and the record stays as it was', async () => {
+      const { last, sends, settled } = await paidAgain(() => Promise.reject(new Error('silent')));
+      expect(last).toMatchObject({ name: 'refused', code: 'not-asked' });
+      expect([sends, settled.length]).toEqual([1, 1]);
+    }, 60_000);
+
+    it('is stopped where the first lands between the press and the moment it would leave', async () => {
+      let asks = 0;
+      const { last, sends } = await paidAgain(async () => {
+        asks += 1;
+        return asks <= 1 ? { found: false } : { found: true, status: 'SUCCESS' };
+      });
+      /* RED WHEN: the chain is asked at the press alone, and the confirm screen then stands for an hour. */
+      expect(last).toMatchObject({ name: 'refused', code: 'landed-after-all' });
+      expect(sends).toBe(1);
+    }, 60_000);
+  });
 
   /* RED WHEN: a payment the node had taken in, and may have passed on, is told as failed, so it is sent and paid again. */
   it('a payment the node let go of after taking it in is not known yet, and the same one is refused until it ends', async () => {
@@ -651,7 +733,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
     try {
       if (last?.name !== 'failed') throw new Error(`expected failed, got ${last?.name}`);
       expect(last.message).toBe(
-        'This wallet could not reach the network, so the payment was never sent and nothing moved. The money is back in this wallet.'
+        'This wallet could not reach the network to send this payment. The money is back in this wallet for now.'
       );
     } finally {
       await rehearsal.stop();
@@ -677,7 +759,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
     try {
       if (last?.name !== 'failed') throw new Error(`expected failed, got ${last?.name}`);
       expect(last.message).toBe(
-        "The network did not accept this payment, so nothing moved. The money for it stays held in this wallet until the network's final answer is known, so your balance may leave it out for now."
+        "The network did not accept this payment. The money for it stays held in this wallet until the network's final answer is known, so your balance may leave it out for now."
       );
       expect(last.details).toMatch(/^released in part/u);
     } finally {
@@ -769,7 +851,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       events,
       settled,
       guard: {
-        atThePress: async () => new Set<string>(),
+        atThePress: async () => new Map(),
         write: async () => {
           events.push('write');
         },
@@ -826,7 +908,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       facade: async () => rehearsal.facade,
       chain: rehearsal.chain,
       pending: {
-        atThePress: async () => new Set(),
+        atThePress: async () => new Map(),
         write: () => Promise.reject(new Error('storage is full')),
         takeBack: async () => undefined,
         leftUnsaved: async () => undefined,
@@ -1378,7 +1460,7 @@ describe('A TRANSACTION THE WALLET CANNOT READ AFTER BOOKING ITS COINS RELEASES 
         ...rehearsalDoors(ours, 0),
         facade: async () => facade,
         pending: {
-          atThePress: async () => new Set(),
+          atThePress: async () => new Map(),
           write: async (r: SendDraft) => {
             written.push(r);
           },

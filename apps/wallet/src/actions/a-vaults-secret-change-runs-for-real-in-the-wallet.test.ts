@@ -326,10 +326,7 @@ const companyRead = (
     ...over
   });
 const ctx = standIn<StepContext>({ person: 'usr_a', tell: () => undefined });
-const removed = (leaf: string): Parameters<AfterRemovalCarried>[2] => ({
-  leaf,
-  round: { id: 'prp_1', chainId: 'dd'.repeat(32) }
-});
+const removed = (leaf: string): Parameters<AfterRemovalCarried>[2] => ({ leaf });
 const NOTHING_KEPT = standIn<VaultDoorsReach>({});
 /** Who is leaving and the directory's filings, as a change after a removal reads them: no one, and none filed. */
 const NO_REMOVAL = { leaving: async () => new Set<string>(), filings: async () => [] };

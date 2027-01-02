@@ -31,13 +31,16 @@ export interface ChainReader {
 
 const KNOWN_STATUSES: readonly string[] = ['SUCCESS', 'FAILURE', 'PARTIAL_SUCCESS'];
 
-/** One transaction can be listed more than once: what a block applied counts before what failed. */
+/** How a transaction that is listed more than once is read: an entry that was applied counts before one that failed. */
 const APPLIED_FIRST: readonly string[] = ['SUCCESS', 'PARTIAL_SUCCESS'];
 
 /** Whether an answer is one this wallet may act on: the indexer's type says it may one day answer another. */
 export const isKnownStatus = (status: string): boolean => KNOWN_STATUSES.includes(status);
 
-/** The indexer's answer, with the result of each part kept. What it shows with no result to read is there all the same. */
+/**
+ * The indexer's answer, with the result of each part. A transaction listed without a readable result still counts as
+ * found.
+ */
 export function answerFromTransactions(
   transactions: readonly {
     readonly __typename?: string;

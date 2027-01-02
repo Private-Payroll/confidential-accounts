@@ -96,8 +96,10 @@ export const WITHDRAWAL_ROUND_NOT_READ =
   'where a proposal to seat this person stands on the network was not read, so it may still seat them. ' +
   'Nothing was signed or sent. Try again in a minute.';
 
-/** What a withdrawal of `signerId` is judged on: the proposals, the chain's seats and every one that could still
- * seat them. Throws when the chain, a standing on it or its time cannot be read, so nobody goes on a guess. */
+/**
+ * What withdrawing `signerId` is judged on: the proposals, the chain's seats, and every proposal that could still seat
+ * them. Throws when the chain, a standing or the chain's time cannot be read, so no one acts on a guess.
+ */
 export async function withdrawalReadsHere(
   reads: WithdrawalReads,
   sealed: SealedAccount,

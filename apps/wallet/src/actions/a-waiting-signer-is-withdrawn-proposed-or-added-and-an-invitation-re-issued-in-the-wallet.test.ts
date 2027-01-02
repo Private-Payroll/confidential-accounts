@@ -41,8 +41,8 @@ import type * as inviteModule from './invite.js';
 import { viewOverItsApi } from './step-views.test-support.js';
 import type * as upkeepModule from './upkeep.js';
 
-// What each waiting-signer action and a re-issued invitation hand the shared code (stood in here) is pinned: the
-// wallet's own reads, this wallet's seat, what only the window shows, and the words of every stop.
+// Pins what each waiting-signer action and a re-issued invitation hand the shared code, which is stood in for here: the
+// wallet's own reads and its seat, what only the window shows, and the words of every stop.
 
 /** One field of a value of unknown shape, or undefined where it is not an object. */
 const fieldIn = (value: unknown, field: string): unknown =>

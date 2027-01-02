@@ -32,7 +32,7 @@ import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-le
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { bodyList } from 'vaults-core/testing/answer-body.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
-import { handedOver, THE_CHAIN_IS_THE_RECORD } from 'vaults-web-shared/hand-over.js';
+import { handedOver, ONLY_BY_ITS_IDENTIFIERS, THE_CHAIN_IS_THE_RECORD } from 'vaults-web-shared/hand-over.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -195,7 +195,8 @@ const handing = async (over: ReturnType<typeof handOverFor>) => {
   const e: unknown = await handedOver(over, {
     tx: b64({ circuit: 'approve', to: ACCOUNT }),
     call: APPROVE,
-    before: THE_CHAIN_IS_THE_RECORD
+    before: THE_CHAIN_IS_THE_RECORD,
+    shown: ONLY_BY_ITS_IDENTIFIERS
   }).then(
     () => null,
     (x: unknown) => x
@@ -682,6 +683,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     await handedOver(over, {
       tx: b64({ circuit: 'approve', to: ACCOUNT }),
       call: APPROVE,
+      shown: ONLY_BY_ITS_IDENTIFIERS,
       before: async () => {
         keptBefore = log.length;
       }
@@ -771,7 +773,8 @@ describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE O
         await handedOver(over, {
           tx: b64({ circuit: 'approve', to: ACCOUNT }),
           call: APPROVE,
-          before: THE_CHAIN_IS_THE_RECORD
+          before: THE_CHAIN_IS_THE_RECORD,
+          shown: ONLY_BY_ITS_IDENTIFIERS
         });
         await next();
       } catch {
@@ -889,7 +892,8 @@ describe('A COMPANY THAT CHANGED AFTER THE STEP BEGAN STOPS ITS CALL BEFORE ANYB
         await handedOver(over, {
           tx: b64({ circuit: 'approve', to: ACCOUNT }),
           call: APPROVE,
-          before: THE_CHAIN_IS_THE_RECORD
+          before: THE_CHAIN_IS_THE_RECORD,
+          shown: ONLY_BY_ITS_IDENTIFIERS
         });
       }
     };

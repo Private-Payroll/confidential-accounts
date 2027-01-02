@@ -33,10 +33,9 @@ import type { DirectoryBelieved, DirectoryHereDeps, HeldAsAnchored } from './vau
 const leafKeyOf = (o: Pick<SeatOpening, 'publicKey' | 'blinding' | 'scope'>): string =>
   `${String(o.publicKey).toLowerCase()}:${String(o.blinding).toLowerCase()}:${String(o.scope).toLowerCase()}`;
 
-/** Why no seat of a directory is believed when the chain could not be read for the seats its signer invitations' proposals took. */
 /**
- * What the account recorded for each seat a retirement in `filings` names, and each seat claimed there that is not in
- * `seated`, read once for this read: the answer by seat, and by filing the entry a replay kept is matched by.
+ * What the account recorded for each seat a retirement in `filings` names, and each seat claimed there but not in
+ * `seated`, read once. `retiredOnChain` answers by seat; `entryAt` by filing, to match a kept replay.
  */
 const retirementsOnChain = async (
   deps: Pick<DirectoryHereDeps, 'retiredOnChain'>,
@@ -78,8 +77,8 @@ const retirementsOnChain = async (
 };
 
 /**
- * Whether `held` lacks a key of the company: its first, or that of a change of it the directory believes. Those changes are
- * signed by seats this device believes, so a service cannot make one up. A key a later change replaced is held by nobody who stays.
+ * Whether `held` lacks the first key or the key of any change the directory believes, leaving out a key a later change
+ * replaced. Only believed seats sign those changes, so a service cannot invent one.
  */
 const lacksAKeyOf =
   (held: DirectoryHereDeps['viewingKey']) =>
@@ -100,6 +99,7 @@ const lacksAKeyOf =
     });
   };
 
+/** Why no seat of a directory is believed when the chain could not be read for the seats its signer invitations' proposals took. */
 const SEATS_NOT_READ =
   'this page could not check the network for the seat each signer invitation took, so it shows no signers from that list. Nothing was changed. Reload the page';
 
@@ -183,7 +183,7 @@ type HoldersHere = Awaited<ReturnType<DirectoryHereDeps['holders']>>;
 type MemberHere = Awaited<ReturnType<typeof memberHere>>;
 
 /**
- * The replays of `filings` this read makes, each gone on from the longest replay `kept` of the same filings judged the
+ * The replays of `filings` this read makes. Each starts from the longest kept replay of the same filings judged the
  * same way.
  */
 export function replaysOf(
@@ -221,8 +221,8 @@ export function replaysOf(
     ]);
   };
   /*
-   * The first `n` filings replayed against `asAnchored`, gone on from the longest replay kept of them; `keep` keeps it as
-   * it stood after `keepAt`, called only once the directory served is found whole.
+   * Replays the first `n` filings against `asAnchored`, starting from the longest replay kept of them. `keep` stores
+   * the directory as it stood after `keepAt`; call it only once the whole directory served is found good.
    */
   const replayOf = (
     n: number,

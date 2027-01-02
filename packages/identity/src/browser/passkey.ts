@@ -32,7 +32,10 @@ export interface GetOptions {
   readonly challenge: string;
   /** Leave empty to let the browser show every passkey it has for this site. */
   readonly allow?: readonly string[];
-  /** The ways each of them was saved with, by its id: the browser then does not offer a phone for one on this machine. */
+  /**
+   * How each passkey can be reached, by its id, as it was saved. With this the browser does not offer a phone for a
+   * passkey that is on this machine.
+   */
   readonly transports?: Readonly<Record<string, readonly string[]>>;
   /** Milliseconds before the browser gives up. Default 120000. */
   readonly timeoutMs?: number;
@@ -73,7 +76,10 @@ function translate(thrown: unknown, what: 'create' | 'get'): PasskeyError {
   return new PasskeyError('malformed', `${name || 'the browser'}: ${textIn(thrown, 'message') || String(thrown)}`);
 }
 
-/* Read by what an answer holds and never by its class: a password manager that stands in for the browser may answer a plain object. */
+/*
+ * Judged by the fields an answer has and never by its class: a password manager standing in for the browser may answer
+ * with a plain object.
+ */
 const answers = (credential: Credential | null, field: string): boolean =>
   credential !== null &&
   'response' in credential &&
@@ -91,7 +97,10 @@ const bytesOf = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(fromB
 const TRANSPORTS: ReadonlySet<string> = new Set<AuthenticatorTransport>(['ble', 'hybrid', 'internal', 'nfc', 'usb']);
 const isTransport = (way: string): way is AuthenticatorTransport => TRANSPORTS.has(way);
 
-/** The credentials to offer. Ways that are not all known here are left out, since the one missing may be the only one that works. */
+/**
+ * The passkeys to offer. If one names a way to reach it that is not known here, none of its ways are passed on, since
+ * the unknown one may be the only one that works.
+ */
 const descriptors = (
   ids: readonly string[] | undefined,
   transports: GetOptions['transports'] = {}

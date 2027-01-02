@@ -5,8 +5,10 @@ import { sealedIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';
 import { wasRead } from './reads.js';
 
-/* The vaults a company's account has adopted, as the person's own wallet reads them, for what only needs to know which
- * there are: the setup steps, and creating a vault. A retired vault is not one of them. */
+/*
+ * The vaults the company's account holds now, as the person's own wallet reads them. Used by the setup steps and by
+ * creating a vault; retired vaults are left out.
+ */
 
 /** The standings of a vault the chain shows the company's super admins holding. Whether money can go in is another matter,
  * said by its standing. */

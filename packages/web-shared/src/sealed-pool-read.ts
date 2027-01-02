@@ -37,8 +37,8 @@ interface ListsBelieved {
 }
 
 /**
- * Every version of a vault's record the company's records believe, each refused one named, from a store that can say
- * so; any other store holds only what was filed through it, so all its versions are taken.
+ * Every version of a vault's record that the company's records believe, with each refused one named. A store that
+ * cannot tell holds only what was filed through it, so all its versions are taken.
  */
 export async function versionsBelievedOf(
   store: SealedPoolStore & Partial<ListsBelieved>,
@@ -126,8 +126,8 @@ export class SealedPoolRead implements SealedPoolStore, ListsBelieved {
   }
 
   /**
-   * For each vault whose last read passed over versions no device believes, the newest version filed: no write is
-   * built on that read until the record is filed again from what the chain vouches for (`passedOverAbove`).
+   * The newest version filed, for each vault whose last read passed over versions no device believes. No write may
+   * build on such a read until the record is filed again from what the chain vouches for (`passedOverAbove`).
    */
   private readonly passedTo = new Map<string, number>();
 

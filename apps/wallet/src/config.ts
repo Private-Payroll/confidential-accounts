@@ -8,8 +8,8 @@ export { NETWORK };
 
 import type { InboxHost } from 'midnight-identity/profile/inbox';
 
-/** Where this wallet reaches its network, with the project token it was built with where the network asks for one. The
- * indexer is asked only when a person asks for their balance, because asking tells its operator their address. */
+/** Where this wallet reaches its network, with the project token it was built with where the network asks for one.
+ * The indexer's operator learns each address this wallet asks about, and some it asks about with nobody pressing anything. */
 export const NETWORK_ENDPOINTS = endpointsOf(NETWORK, buildSetting);
 
 export const INDEXER_HTTP_URL = NETWORK_ENDPOINTS.indexer;

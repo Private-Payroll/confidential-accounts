@@ -19,8 +19,10 @@ import {
 } from './definition.js';
 import { UPKEEP_CHECK, type UpkeepReach, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/* Gives this seat's vault keys: the entry is kept in the saved keys before it is filed, so a later press files it, and
- * each read the service answers is judged against the chain and the directory first. */
+/*
+ * Gives the company this seat's vault keys. The signed entry is saved before it is filed, so that a later press can
+ * file it, and each answer of the service is checked against the chain and the directory.
+ */
 
 /** Where the action reads the chain and builds what it proves; the wallet's own, or a test's. */
 export interface VaultKeysReach extends UpkeepReach {
@@ -30,8 +32,8 @@ export interface VaultKeysReach extends UpkeepReach {
 }
 
 /**
- * What giving the keys leaves the steps after it: the company as read, the records key the wallet signed, and what the
- * roster read held for this seat before it.
+ * What later steps need from this one: the company as read, the records key the wallet signed, and what the roster held
+ * for this seat before.
  */
 export interface KeysGiven {
   readonly reach: CompanyReach;
@@ -51,7 +53,7 @@ export function vaultKeysSteps(
     throw new StepRefused(why(key));
   };
 
-  /** The company as this run read it: read once, in the run's first step that needs it, and reached as the step running. */
+  /** The company, read once and then reached through whichever step is running. */
   const company = (ctx: StepContext): Promise<CompanyReach> => read.at(ctx);
 
   const sign = async (ctx: StepContext): Promise<KeysGiven> => {
@@ -76,7 +78,10 @@ export function vaultKeysSteps(
       seat: r.leaf,
       signingKey: signingPublicKeyOf(r.seat.signingSecret).toLowerCase()
     };
-    /* The reach's head held the page's account to the pin for the label; the records key is signed for that pin alone. */
+    /*
+     * The page's account was already checked against the account pinned for this label. The records key is signed for
+     * that pinned account only.
+     */
     const pinned = pinHeldFor(ctx, r.label, r.account) ?? refuse('account-not-kept');
     let signed: RecordsKeyAnswer;
     try {
@@ -124,8 +129,8 @@ export function vaultKeysSteps(
     title: { key: `${titles}.step.offer` },
     run: async (ctx) => {
       /*
-       * The answer the wallet signed and what the roster held for this seat are kept from the step before; the company
-       * is this step's own read of it. Keys and an entry the roster already holds as signed are not offered again.
+       * The signed answer comes from the step before; the company is read again by this one. Keys and an entry the
+       * roster already holds are not offered again.
        */
       const { signed, held } = await sign(ctx);
       const r = await company(ctx);
@@ -148,7 +153,10 @@ export function vaultKeysSteps(
     }
   };
 
-  /** Forgets what was read, so the next step reads the company again: after the company's key changed, every seal is under the new key. */
+  /**
+   * Forgets what was read, so the next step reads the company again. Needed after the company's key changes, because
+   * everything is then sealed under the new key.
+   */
   const renew = (): void => {
     read.renew();
     given = null;

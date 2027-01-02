@@ -233,7 +233,10 @@ export function slip21KeyAt(seed: Uint8Array, labels: readonly string[]): Uint8A
 }
 
 function build(phrase: string): Identity {
-  /* The caller has checked the phrase. The authority keys' tests hold this seed to the one `seedFromWords` gives. */
+  /*
+   * The caller has checked the phrase. The tests of the authority keys check that this seed is the one `seedFromWords`
+   * gives.
+   */
   const seed = mnemonicToSeedSync(phrase);
   const result = HDWallet.fromSeed(seed);
   if (result.type !== 'seedOk') {

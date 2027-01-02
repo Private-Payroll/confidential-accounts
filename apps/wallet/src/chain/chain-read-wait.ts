@@ -25,8 +25,8 @@ export class ChainUnread extends Error {
 }
 
 /**
- * How long each part may go without moving; every report that moved starts it again. A first read of a wallet's DUST reports
- * nothing until it ends, and makes one search of the chain for each fee the wallet ever paid.
+ * How long each part may go without progress before the wait gives up; any progress starts it again. DUST gets longer:
+ * its first read reports nothing until it ends, and searches the chain once for each fee ever paid.
  */
 export const GIVES_UP_AFTER_MS: Readonly<Record<WalletPart, number>> = {
   shielded: GIVE_UP_AFTER_MS,
@@ -56,7 +56,7 @@ const isSame = (one: Standing, next: Standing): boolean =>
   one.applied === next.applied &&
   one.highest === next.highest;
 
-/** Tells once when a part has read to the end of what it was told of, or fails with `ChainUnread`. */
+/** Emits once when a part has read everything the indexer has announced to it, or fails with `ChainUnread`. */
 function readToItsEnd<Part extends WalletPart>(part: Part, states: Observable<StateOf<Part>>): Observable<Standing> {
   let everConnected = false;
   return states.pipe(

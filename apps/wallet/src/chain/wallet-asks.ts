@@ -21,14 +21,17 @@ import type { WalletPart } from './wallet-parts.js';
 export interface PartRead {
   /** By token, each in its own smallest unit; DUST's own balance is under the empty name. */
   readonly balances: Readonly<Record<string, bigint>>;
-  /** When it was last known to hold all the chain had for it, epoch ms; null when never. How fresh it is stands here alone. */
+  /**
+   * When this part was last known to have read everything the chain had for it, in milliseconds since the epoch; null
+   * if never. This is the only place that says how fresh it is.
+   */
   readonly asOf: number | null;
   readonly connected: boolean;
-  /** Whether it has read all it was last told of, which it goes on saying when its reading has failed. */
+  /** Whether it has read all that it was last told of. It stays true if reading fails after that. */
   readonly complete: boolean;
   readonly applied: bigint;
   readonly highest: bigint;
-  /** Whether it is read from the chain again, because what was saved of it could not be used. */
+  /** Whether it is being read from the chain again because its saved state could not be used. */
   readonly again: boolean;
 }
 
@@ -58,7 +61,7 @@ export interface WalletAsks {
     readonly news: never;
     readonly answer: SavedFigures | null;
   };
-  /** One payment, from its coins to its answer. `pretend` makes it on a pretend chain, one for each name. */
+  /** Makes and sends one payment. With `pretend`, it is made on a pretend chain of that name, where no money moves. */
   readonly send: {
     readonly ask: {
       readonly account: number;
@@ -73,7 +76,10 @@ export interface WalletAsks {
   readonly 'sends-followed': {
     readonly ask: {
       readonly account: number;
-      /** `isEnded`: the person was told an end that is not the chain's own, so only the chain's is told of it. */
+      /**
+       * `isEnded`: the person was already told an end that did not come from the chain, so from now on only the chain's
+       * own end is reported.
+       */
       readonly sends: readonly (SendAsked & { readonly isEnded: boolean })[];
     };
     readonly news: { readonly key: string; readonly outcome: PendingOutcome };
@@ -135,20 +141,22 @@ export interface WalletAsks {
 export interface WalletQuestions {
   /** The records here of the same payment. */
   readonly 'at-the-press': { readonly asks: Payment; readonly answer: AtThePress };
-  /** May this leave now? The asker puts it on record, and the yes is given in the same step as a last look that it may be.
-   * `asks` is null where the asker knows what it is; the answer is the bytes where the worker does not hold them yet. */
+  /**
+   * Asks whether this may leave now. The screen's side records it, saying yes in the same step as its last check.
+   * `asks` is null where that side knows what it is; the answer holds the bytes where the worker lacks them.
+   */
   readonly leave: { readonly asks: ToLeave | null; readonly answer: string | null };
   /** Whether the person pays this much DUST, in SPECKs, for the fee. */
   readonly fee: { readonly asks: bigint; readonly answer: boolean };
-  /** What is kept of the conversion under way, which is written before the wallet is asked to pay. */
+  /** The record of the conversion under way. It is written before the wallet is asked to pay. */
   readonly 'conversion-row': { readonly asks: AskedOfTheRow; readonly answer: RowAnswer };
   /** Finished bytes somebody else is asked to submit. */
   readonly submit: { readonly asks: string; readonly answer: TakenElsewhere };
   /** Finished bytes the screen's side now holds; answered false once it did not use them. */
   readonly finished: { readonly asks: string; readonly answer: boolean };
-  /** It did not leave after the yes, so its record is to be taken back. */
+  /** The transaction did not leave after the yes, so its record is to be taken back. */
   readonly 'not-left': { readonly asks: null; readonly answer: null };
-  /** The payment of this key left while the wallet could not be saved with its coins set aside. */
+  /** The payment with this key left, but the wallet could not be saved with its coins set aside. */
   readonly 'left-unsaved': { readonly asks: string; readonly answer: null };
   /** How a payment that left has ended, to be kept on its record. */
   readonly 'keep-outcome': {
@@ -179,7 +187,7 @@ export type AskOf<K extends AskName> = {
   };
 }[K];
 
-/** A question's own number is on its reply, so that no yes is taken for another's. */
+/** Each reply carries its question's own number, so that a yes to one question is never taken for another. */
 export type QuestionOf<Q extends QuestionName> = {
   [Name in Q]: {
     readonly kind: 'question';

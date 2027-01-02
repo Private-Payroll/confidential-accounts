@@ -42,8 +42,8 @@ export {
 } from './ledger-port.js';
 
 /**
- * The value a sealed blob is filed under; both ledgers call it with `[]`, so it is one constant and tells no states apart.
- * Not a commitment the contract holds: never verify against it.
+ * The value a sealed state is filed under. Both ledgers call it with `[]`, so it is always the same and does not tell
+ * states apart. The contract holds no such commitment: never verify against it.
  */
 export const viewDigestOf = (assets: readonly { key: string; commitment: Hex }[]): Hex =>
   toHex(
@@ -69,7 +69,10 @@ interface SimAccount {
   address: string;
   /** The account's asset blinding, so `status()` reports the opaque keys a chain would. */
   assetBlinding: Hex;
-  /** Every approval mark ever given, kept after its proposal closes, so a raise again with one salt counts a signer once. */
+  /**
+   * Every approval ever given, kept after its proposal closes, so that raising again with the same salt counts a signer
+   * only once.
+   */
   spentApprovals: Set<string>;
   /** Every open proposal, keyed by its blinded id; settling one burns no approvals given to another. */
   openProposals: Map<
@@ -112,9 +115,12 @@ export interface InvitedSeat {
   readonly newThreshold: number;
 }
 
-/** The ledger locally and without consensus, refusing the sequences the chain refuses; it cannot say whether a circuit proves. */
+/**
+ * A ledger kept in this process, without consensus. It refuses the orders of calls the chain refuses, but cannot say
+ * whether a circuit would prove.
+ */
 export class SimulatedLedger implements Ledger {
-  /** Nothing this class writes has ever been near a chain, and it says so itself. */
+  /** Nothing this class writes ever reaches a chain, and its records say so. */
   readonly wiring = 'simulated' as const;
   private accounts = new Map<string, SimAccount>();
   constructor(
@@ -158,7 +164,10 @@ export class SimulatedLedger implements Ledger {
   /** The address assigned at `open`; it is forgotten when this process ends, so `AccountService.create` writes it down. */
   async address(accountId: string): Promise<LedgerAddress | null> {
     const a = this.accounts.get(accountId);
-    /* Said, because the shape cannot say it: data sealed under an invented address loses its key once a contract is deployed. */
+    /*
+     * The source is named because the address looks like a real one. Data sealed under an invented address could not be
+     * opened once a contract is deployed.
+     */
     return a ? { value: a.address, source: 'simulated' } : null;
   }
 
@@ -222,7 +231,10 @@ export class SimulatedLedger implements Ledger {
       );
     }
     const id = this.commitments.proposalId(payloadHash, change.salt, vault);
-    /* The payload is kept beside the change: without the salt at spend time the simulation compares the payload, not the id. */
+    /*
+     * The payload is kept beside the change. Without the salt, the simulation later compares the payload instead of the
+     * proposal's id.
+     */
     return this.openProposal(a, id, payloadHash, this.changeCommitmentOf(a, change), by, vault);
   }
 
@@ -272,7 +284,7 @@ export class SimulatedLedger implements Ledger {
           'so no payment could ever fall inside it'
       );
     }
-    /* As `MidnightLedger` refuses it: block time is seconds, and a millisecond window opens in the year 56000. */
+    /* Block time is seconds, and a window given in milliseconds would open in the year 56000. */
     if (run.closesAt > 32_503_680_000n) {
       throw new Error(
         `this run's window closes in the year ${new Date(
@@ -332,7 +344,10 @@ export class SimulatedLedger implements Ledger {
       throw new Error('there is no open proposal with that id');
     }
     a.openProposals.delete(proposalId);
-    /* A window outliving its proposal would mark an id no longer open as a run; the contract's `closeProposal` drops it too. */
+    /*
+     * The window goes with its proposal, as in the contract's `closeProposal`; one left behind would still mark a
+     * closed proposal as a run.
+     */
     a.runWindows.delete(proposalId);
     return this.touch(a);
   }

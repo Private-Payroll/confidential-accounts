@@ -118,8 +118,8 @@ type Asked =
   | { readonly kind: 'signer'; readonly spec: SignerAsked };
 
 /**
- * The vaults a signer is invited on, as the page lists them: none for every vault, or up to four vault addresses, each
- * named once, separated by commas. Refused when the list is anything else, so it is never read as other rights.
+ * The vaults the page invites a signer on: undefined for every vault, or up to four addresses separated by commas, none
+ * named twice. Any other list is refused, so it is never read as other rights.
  */
 const vaultsAskedOf = (listed: string | undefined): readonly Hex[] | Words | undefined => {
   if (listed === undefined) return undefined;
@@ -232,7 +232,7 @@ function askedOf(intent: ActIntent, network: NetworkName, registry: AssetRegistr
 }
 
 /**
- * This wallet's seat as an invitation is made with it, with the inviter record the invitee's wallet checks it by.
+ * This wallet's seat in the form an invitation needs, with the inviter record the invitee's wallet checks.
  * @throws StepRefused, in the calling action's `words`, when the saved keys keep no opening for the seat
  */
 export async function invitingSeatOf(
@@ -262,7 +262,9 @@ export async function invitingSeatOf(
   };
 }
 
-/** The vaults of `vaults` the company's account does not hold among `adopted`; none where `vaults` names every vault. */
+/**
+ * Which of `vaults` the company's account has not adopted. None when `vaults` is undefined, which means every vault.
+ */
 export const vaultsNotAdopted = (
   adopted: readonly string[],
   vaults: readonly string[] | undefined
@@ -272,7 +274,10 @@ export const vaultsNotAdopted = (
   return vaults.filter((v) => !held.has(v.toLowerCase()));
 };
 
-/** Refuses a seat on a vault the company's account on the chain does not hold, as this wallet reads it: the seat could never act there. */
+/**
+ * Refuses a seat on a vault that the company's account on the chain does not hold, as this wallet reads it: the seat
+ * could never act there.
+ */
 const refuseVaultsNotAdopted = async (r: CompanyReach, vaults: readonly Hex[] | undefined): Promise<void> => {
   const missing = vaultsNotAdopted((await r.holders()).adoptedVaults, vaults);
   if (missing.length > 0) throw new StepRefused(why('vault-not-adopted', { vaults: missing.join(', ') }));
@@ -296,8 +301,8 @@ export const refuseASeatThresholdInTheWallet = async (
   if (no !== null) throw new StepRefused(why('threshold-refused', { says: refusalSaid(no) }));
 };
 
-// Tells the page the approvals the seat's proposal holds and needs, read from the chain; tells nothing when it cannot
-// read them, so the page never shows a number nothing read.
+// Tells the page how many approvals the seat's proposal has and needs, read from the chain. It tells nothing when they
+// cannot be read, so the page never shows a number nobody read.
 const tellTheBar = async (ctx: StepContext, r: CompanyReach, offered: unknown): Promise<void> => {
   const proposal = fieldOf(fieldOf(fieldOf(offered, 'invited'), 'terms'), 'proposal');
   if (typeof proposal !== 'string') return;
@@ -310,17 +315,23 @@ const tellTheBar = async (ctx: StepContext, r: CompanyReach, offered: unknown): 
     const held = await r.holders();
     ctx.tell({ approvals: round.approvals, needed: Math.max(round.needed ?? 0, held.approvals, held.seatBar) });
   } catch {
-    /* The invitation is made and its proposal raised; a read of where it stands that fails is never told as a refusal. */
+    /*
+     * The invitation exists and its proposal is raised, so a failed read of its approvals is never reported as a
+     * refusal.
+     */
   }
 };
 
-// A press again under a token already used goes on only with the first press's ask, judged before anything is signed
-// against the offer kept in the saved keys and the offer filed under it.
+// Pressing again under a token already used must ask for the same thing as the first press. That is checked before
+// anything is signed, against the offer kept in the saved keys and the offer filed under the token.
 const notTheFirstAsk = (no: string): StepRefused =>
   new StepRefused(why('not-made', { says: said(new InvitationNotMade(no)) }));
 const notEntered = (e: FiledNotEntered): StepRefused => new StepRefused(why('filed-not-entered', { says: e.why }));
 
-/** A press again under a token whose offer is already filed: it goes on only with the first press's ask. */
+/**
+ * Handles a press under a token whose offer is already filed. It goes on only if it asks for the same thing as the
+ * first press.
+ */
 async function filedAlreadyGoesOn(
   ctx: StepContext,
   r: CompanyReach,
@@ -339,7 +350,7 @@ async function filedAlreadyGoesOn(
     kept === undefined ? {} : { kept }
   );
   if ('refused' in opened) throw notTheFirstAsk(opened.refused);
-  /* An employee's or a vendor's record filed with it is entered now if the first press did not keep its entry. */
+  /* If the first press filed an employee's or a vendor's record but did not enter it, it is entered now. */
   if (asked.kind !== 'signer') {
     let no: string | null;
     try {
@@ -541,8 +552,8 @@ export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }):
 }
 
 /**
- * The invitation kept for a press and the token it goes on under: a signer's press takes up the one still open for the
- * same company and address, so a press again never starts a second; with nothing kept, the token given or a new one.
+ * Finds the invitation a press goes on with, and its token. A signer's press takes up one still open for the same
+ * company and address, so it never starts a second. Otherwise it uses the token given, or a new one.
  */
 async function keptInvitationFor(
   ctx: StepContext,
@@ -590,8 +601,8 @@ async function keptInvitationFor(
 }
 
 /**
- * A signer invited by the private address the page typed, refused for an address this wallet holds or rights wider than
- * this seat's; kept in the saved keys before the proposal to seat it is raised.
+ * Invites a signer at the private address the page gave. It refuses an address this wallet holds, and rights wider than
+ * this seat's. The invitation is kept in the saved keys before its proposal is raised.
  */
 async function inviteASigner(
   ctx: StepContext,
@@ -607,7 +618,7 @@ async function inviteASigner(
   const network = reach.network ?? (NETWORK as NetworkName);
   if (holdsTheCoinKeyOf(ctx.held.identity, network, spec.address)) throw new StepRefused(why('own-address'));
   const commitments = await reach.commitments();
-  /* Offered only within the inviting seat's own rights as its directory holds them: the one check on this path (`vaultsOfferedRefusal`). */
+  /* Refused here before the invitation is kept or signed. The raise checks the same rule again (`invitationByAddressRefusal`). */
   if (vaultsOfferedRefusal(inviting.held?.rights ?? NO_VAULT_COUNTED, spec.vaults) !== null)
     throw new StepRefused(why('wider-scope'));
   await refuseVaultsNotAdopted(r, spec.vaults);

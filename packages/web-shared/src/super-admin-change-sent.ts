@@ -155,13 +155,15 @@ async function planOfFollowing(
   return { to, from: toSend[0]?.authority ?? to, toSend, notHeld: [] };
 }
 
-/** One contract's update sent, and waited for until the chain shows it: a contract whose counter did not move may still
- * change while its update can land, so that is what is said, never that it failed. */
+/**
+ * Sends one contract's update and waits until the chain shows it. If the counter did not move while the update can
+ * still land, it says the contract may still change, never that the update failed.
+ */
 async function sentAndShown(doors: SuperAdminSendDoors, to: CommitteeAsked, c: ToSend): Promise<void> {
   const { address, authority } = c;
   const movedNow = async (): Promise<ContractAuthority | null> => {
     const now = await authorityHere(doors.chain, address);
-    return now !== null && now.counter !== authority.counter ? now : null;
+    return now !== null && now.counter > authority.counter ? now : null;
   };
   let failed: unknown = null;
   try {
@@ -180,7 +182,8 @@ async function sentAndShown(doors: SuperAdminSendDoors, to: CommitteeAsked, c: T
           contract: c.contract
         }
       },
-      before: THE_CHAIN_IS_THE_RECORD
+      before: THE_CHAIN_IS_THE_RECORD,
+      shown: async () => (await movedNow()) !== null
     });
   } catch (e) {
     if (e instanceof SuperAdminChangeStopped) throw e;

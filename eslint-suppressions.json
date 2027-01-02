@@ -1959,17 +1959,6 @@
       "count": 3
     }
   },
-  "packages/core/src/midnight/contract-history.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/core/src/midnight/contract-state-at.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -3562,14 +3551,6 @@
   "packages/web-shared/src/seat-request-fingerprint.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/seats-invited-in.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1

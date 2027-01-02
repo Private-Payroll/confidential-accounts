@@ -61,8 +61,8 @@ class ARecordingView implements Openable {
   refuseTheNextOpen = false;
 
   /**
-   * What the person did while the page was opening a window. Reading `closed` and then opening are two steps and a
-   * person is not obliged to wait between them; this is the only way to put a test inside that gap.
+   * Runs while the next window is being opened, so a test can have the person close a window between the page's check
+   * of `closed` and its call to `open`.
    */
   duringTheNextOpen: (() => void) | null = null;
 
@@ -78,15 +78,16 @@ class ARecordingView implements Openable {
     }
     this.opened.push({ url, target });
     this.happened.push(`open ${target}`);
-    /* A name reaches a window that is still there, and a closed one is not there. */
+    /* As in a browser, a name finds a window only while that window is open. */
     const existing = this.windows.get(target);
     if (existing && existing.closed !== true) return existing;
 
     let gone = false;
     const made: WalletWindow = {
       postMessage: (message: unknown, t: string) => {
-        /* A closed window swallows it. `window.postMessage` on a window that has been closed is not an error and is
-         * not delivered: there is no document at the other end to receive it. */
+        /*
+         * Posting to a closed window throws nothing and delivers nothing, as in a browser.
+         */
         if (gone) return;
         this.posted.push({ message, target: t });
         if (this.answers) {
@@ -97,7 +98,7 @@ class ARecordingView implements Openable {
       focus: () => {
         this.focused += 1;
       },
-      /* Closing is a state and not a tally. */
+      /* `closed` is read from this flag; `this.closed` counts how many times a window was closed. */
       close: () => {
         gone = true;
         this.closed += 1;
@@ -133,14 +134,14 @@ class ARecordingView implements Openable {
     this.timers.delete(id);
   }
 
-  /** The deadline, run rather than waited for. */
+  /** Runs every timer that is set, without waiting for it. */
   fireTimers(): void {
     const due = [...this.timers.entries()];
     this.timers.clear();
     for (const [, run] of due) run();
   }
 
-  /** Is anything still waiting on a deadline? */
+  /** How many timers are still set. */
   get waiting(): number {
     return this.timers.size;
   }
@@ -211,8 +212,10 @@ describe('§1 — THE WINDOW IS OPENED IN THE CLICK, BEFORE ANYTHING IS AWAITED'
     globalThis.fetch = server.fetchImpl;
 
     const keyring = await import('./keyring.js');
-    /* Not awaited, and that is the test. Everything before the first `await` inside `signInWithWallet` has run by
-     * the time this line returns. */
+    /*
+     * Deliberately not awaited: what is checked is only what `signInWithWallet` does before its first `await`, which is
+     * all that has run when this line returns.
+     */
     const journey = keyring.signInWithWallet(WALLET, undefined, view);
 
     expect(happened[0]).toBe(`open ${WALLET_DIALOG_NAME}`);
@@ -240,8 +243,10 @@ describe('§1 — IT IS A DIALOG RATHER THAN A TAB', () => {
     /* Brought forward both times — a wallet behind the page that asked looks
      * exactly like a page that did nothing. */
     expect(view.focused).toBe(2);
-    /* And re-navigated. The wallet's channel answers one request per load and ignores a second, so a window merely
-     * focused would receive the second ask at a page that has already settled and nothing would come back. */
+    /*
+     * The second open also loads the address again. The wallet answers one request for each load, so a window that was
+     * only brought forward would never answer the second.
+     */
     expect(view.opened[0]!.url).not.toBe(view.opened[1]!.url);
   });
 
@@ -339,8 +344,10 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   }
 
   it('WATCHED FAILING: THE DOUBLE CAN EXPRESS A CLOSED WINDOW AT ALL', () => {
-    /* This is the harness's own pin and it is the first case on purpose. The journey below is only evidence about
-     * the product while these four lines hold. */
+    /*
+     * Checks the stand-in window itself: the tests below prove something only if it can be closed as a browser's window
+     * can.
+     */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     const window = dialog.wallet!;
@@ -349,12 +356,13 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
     window.close!();
     expect(window.closed).toBe(true);
 
-    /* A closed window is not an error to post to. It is a nobody. */
+    /* Posting to a closed window throws nothing and delivers nothing. */
     window.postMessage({ schema: 'an-ask' }, WALLET);
     expect(view.posted).toHaveLength(0);
 
-    /* And the name no longer reaches it, so opening again makes a new one —
-     * which is what a retry does, and why a retry gets a window at all. */
+    /*
+     * Opening again under the same name makes a new window, which is how a retry gets one.
+     */
     expect(openWalletDialog(view, WALLET).wallet).not.toBe(window);
   });
 

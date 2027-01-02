@@ -1,6 +1,6 @@
 /**
- * A company's account as this service records it: the deploy its founding signer's wallet built and signed the later steps
- * of, read before it is kept. The wallet sends every one of them; this service sends nothing of a creation.
+ * Records a company's account: the deploy its founding signer's wallet built and the later steps that wallet signed,
+ * all checked before they are kept. The wallet sends every transaction; this service sends nothing of a creation.
  */
 import express from 'express';
 import type { CompanyCreationState } from 'vaults-core/core/company-founding.js';
@@ -78,7 +78,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   const life = creationLife(deps, now);
   const { readAll, owedStepIn } = creationChecks(deps);
 
-  /* Where a creation stands, from its record and the chain: finished only when every circuit has this build's key and the founding seat's seal is on it. */
+  /*
+   * Where a creation stands, from its record and the chain. It is finished only when every circuit has this build's key
+   * and the founding seat's sealed pay key is on the account.
+   */
   const standingOf = async (company: CompanyWritesAt, record: AccountDeploy | null): Promise<CompanyCreationState> => {
     if (record === null) return 'not-created';
     let state: unknown;
@@ -88,7 +91,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       return 'unknown';
     }
     if (state === null || state === undefined) {
-      /* A company that reached finished keeps only digests: a chain that shows nothing for it now is not one to send to. */
+      /*
+       * A finished company keeps only the digests of its deploy. If the chain shows nothing for it now, the state is
+       * unknown, never one that asks for the deploy to be sent.
+       */
       if (record.deployDigest !== undefined) return 'unknown';
       return (await life.ranOut(record.deploy)) ? 'deploy-expired' : 'deploy-sent';
     }
@@ -102,12 +108,15 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       return 'unknown';
     }
     if (!finished) return 'pay-key-owed';
-    /* Nothing is sent from a finished account's bytes again: only their digests are kept. */
+    /* A finished account's transactions are never sent again, so only their digests are kept. */
     if (record.deployDigest === undefined) {
       try {
         await company.write((ops) => ops.keepOnlyAccountDeployDigests(versionOf(record)));
       } catch (e) {
-        /* A write since this read stands; the next read of the finished deploy trims what it holds. */
+        /*
+         * Another write landed since this read, and it stands. The next read of the finished deploy will remove the
+         * transactions.
+         */
         if (!(e instanceof VersionMoved)) throw e;
       }
     }
@@ -122,8 +131,8 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   });
 
   /**
-   * Records the deploy and makes the address the company's, in one write on the account as it was read; false when the
-   * address is another company's, or the account as it stands now when it changed since it was read.
+   * Records the deploy and makes its address the company's, in one write, on the account as it was read. Returns false
+   * when the address belongs to another company, or the account as it is now when it changed since it was read.
    */
   const recordTheDeploy = (
     company: CompanyWritesAt,
@@ -142,8 +151,8 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     });
 
   /**
-   * The same account built again in fresh transactions, kept in the place of a record that ends sooner. A copy that ends
-   * no later changes nothing, so an old one handed in again never hides a newer one that can still land.
+   * Replaces the recorded deploy with the same account built again in fresh transactions. A copy whose deadline is no
+   * later changes nothing, so handing in an old copy never hides a newer one that can still land.
    */
   const keptInItsPlace = async (
     company: CompanyWritesAt,
@@ -194,7 +203,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
           { account: recorded.address }
         );
       }
-      /* Told again on every record: a request that ended between the two writes would leave the address unread here. */
+      /*
+       * Registered again on every record, because a request that ended between the two writes would have left the
+       * address unregistered.
+       */
       await deps.register(account.id, recorded.address);
       return keptInItsPlace(company, recorded, sent);
     }
@@ -209,7 +221,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     return { status: 201, body: { account: address, state: 'deploy-sent' } };
   };
 
-  /* The wallet asks this before any fee payer: what a creation's fee is judged against is what is recorded here. */
+  /*
+   * The wallet sends this before it asks any fee payer, because the fee of a creation is judged against what is
+   * recorded here.
+   */
   r.post('/api/accounts/:id/creation', ...guard, async (req, res) => {
     const body = DEPLOY_AND_INSERTS.safeParse(req.body);
     const answer = body.success

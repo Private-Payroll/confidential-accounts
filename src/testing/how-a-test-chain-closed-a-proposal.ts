@@ -1,5 +1,7 @@
-/* The product's proposal routes in a test, told how the test's own chain closed a proposal, where a running service reads
- * the account's history at its indexer. */
+/*
+ * The product's proposal routes for a test, which ask the test's own chain how a proposal was closed. A running service
+ * reads that from the account's history at its indexer.
+ */
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 
 import { closingOf } from '../server/proposal-closed-on-chain.js';

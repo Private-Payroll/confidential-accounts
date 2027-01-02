@@ -31,8 +31,10 @@ import {
 import { notesAsThisDeviceReadsThem } from './vault-step-reads.js';
 import { nameFiledFor, vaultsNotFinished } from './vaults-not-finished.js';
 
-/** The vault this device last made for a company, one per company. It goes only when the chain shows the company adopting
- * the vault or the adoption raised, or when a later one takes its place after the person was told of it. */
+/**
+ * The vault this device last made for a company, one for each company. It goes only when the chain shows the vault
+ * adopted or its adoption raised, or when a later vault takes its place after the person was told of this one.
+ */
 export interface VaultMadeHere extends PayerAskedBefore {
   readonly vault: Hex;
   /** Its deploy, proved (base64): the very bytes every press sends. */
@@ -203,6 +205,7 @@ async function sentFromHere(
       tx: record.transaction,
       call: { kind: 'vault-deploy', contract: record.vault, circuit: 'deploy', account: doors.account, expect },
       before: RECORDED_ALREADY,
+      shown: async () => (await notesAsThisDeviceReadsThem(doors, record.vault)).onChain,
       kept: {
         heldBefore,
         ...(payerNotAsked === undefined ? {} : { payerNotAsked }),
@@ -289,8 +292,10 @@ async function sentAgain(doors: Making, kept: Kept<VaultMadeHere>, blockTime: nu
   });
 }
 
-/** Stops the making of a vault while another is unfinished (VaultLeftUnfinished names all) or was not looked for
- * (VaultsNotLookedAt), unless the person said to make it: `beside` is the one told of, or the account for a failed look. */
+/**
+ * Stops making a vault while another is unfinished (`VaultLeftUnfinished` names them) or the look for one failed
+ * (`VaultsNotLookedAt`). `beside` is the person's yes: the vault they were told of; the account after a failed look.
+ */
 async function refuseUnlessTold(
   doors: Making,
   keptHereStill: VaultMadeHere | null,

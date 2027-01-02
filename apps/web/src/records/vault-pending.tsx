@@ -80,8 +80,9 @@ function actionOf(does: Does, actions: ReturnType<typeof useVaultActions>, vault
   return does === DOES.start ? () => actions.start(vault) : null;
 }
 
-/** The vaults as they are listed: one whose set-up is owed, and which other keys held first, is listed as
- * one the company cannot use, never as one to finish. */
+/**
+ * The vaults as listed, except that one which other keys held first is shown as unusable and not as one to finish.
+ */
 function useAsFirstHeld<V extends Pick<VaultRow, 'vault' | 'standing' | 'retired'>>(rows: readonly V[]): readonly V[] {
   const view = useCompanyView();
   const [others, setOthers] = useState<{ of: readonly unknown[]; vaults: readonly string[] }>({ of: [], vaults: [] });

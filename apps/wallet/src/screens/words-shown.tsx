@@ -20,7 +20,10 @@ import { LeaveIt, WhoseWords } from './words-closed.js';
 
 const ASKED = 3;
 
-/** Which words are asked for, by the browser's random source: no byte that would favour some of them is used. */
+/**
+ * Picks which words are asked for with the browser's random source. Bytes that would make some words likelier are
+ * thrown away.
+ */
 function threeOf(count: number): readonly number[] {
   const picked = new Set<number>();
   const even = 256 - (256 % count);
@@ -116,7 +119,8 @@ function CheckThePaper({
 }): ReactNode {
   const say = useText();
   const here = useFocusHere<HTMLHeadingElement>();
-  // Read when they are checked: a field whose value is given to it carries that value in an attribute.
+  // Read from the fields only when they are checked: a field whose value the page sets carries that value in an
+  // attribute.
   const fields = useRef<Partial<Record<number, HTMLInputElement | null>>>({});
   const [wrong, setWrong] = useState<readonly number[]>([]);
   const [problem, setProblem] = useState<string | null>(null);

@@ -1252,12 +1252,18 @@ export class AccountSimulator {
  * its guaranteed and fallible parts by the ledger, at `address` (the call's own contract unless named).
  */
 export const transactionOfCalls = (
-  calls: readonly { readonly call: CallProofData; readonly entryPoint: string; readonly address?: string }[]
+  calls: readonly {
+    readonly call: CallProofData;
+    readonly entryPoint: string;
+    readonly address?: string;
+    /** Puts what the call does into the part after the guaranteed one, which alone can fail. */
+    readonly fallible?: boolean;
+  }[]
 ): Uint8Array => {
   const L = LedgerV9;
   const params = L.LedgerParameters.initialParameters();
   let intent = L.Intent.new(new Date(1_900_000_000_000));
-  for (const { call, entryPoint, address } of calls) {
+  for (const { call, entryPoint, address, fallible } of calls) {
     const qc = call.initialQueryContext;
     const context = new L.QueryContext(new L.ChargedState(L.StateValue.decode(qc.state.state.encode())), qc.address);
     context.block = qc.block;
@@ -1269,8 +1275,8 @@ export const transactionOfCalls = (
         address ?? call.contractAddress,
         entryPoint,
         new L.ContractOperation(),
-        parts[0],
-        parts[1],
+        fallible === true ? undefined : parts[0],
+        fallible === true ? (parts[1] ?? parts[0]) : parts[1],
         call.privateTranscriptOutputs,
         call.input,
         call.output,

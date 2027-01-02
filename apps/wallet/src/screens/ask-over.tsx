@@ -46,14 +46,19 @@ const CONTINUE: Readonly<Record<string, string>> = Object.freeze({
   'remove-signer': 'act.remove-signer.over.continue'
 });
 
-/** The transactions this wallet sent itself that may still land: a payment only a proving service could send is told apart. */
-const sentHere = ({ ended, heldByAService }: Pick<EndedHere, 'ended' | 'heldByAService'>): number =>
-  ended.unconfirmed - (heldByAService ?? 0);
+/**
+ * How many transactions sent by this wallet may still land. Those that had gone through are left out, and a payment that
+ * only a proving service could send is counted separately.
+ */
+const sentHere = ({ ended, heldByAService, went }: Pick<EndedHere, 'ended' | 'heldByAService' | 'went'>): number =>
+  ended.unconfirmed - (heldByAService ?? 0) - (went ?? 0);
 
 /** The stopped window's title, from the runner's own count of the transactions that had left the wallet by then. */
-const titleOf = ({ ended, heldByAService, notTaken }: EndedHere): string => {
+const titleOf = (end: EndedHere): string => {
+  const { ended, went, notTaken } = end;
   if (ended.why !== 'check-failed') return `act.why.${ended.why ?? 'step-failed'}`;
-  if (sentHere({ ended, heldByAService }) > 0) return 'act.over.refused-maybe-sent';
+  if (sentHere(end) > 0) return 'act.over.refused-maybe-sent';
+  if (went !== undefined) return 'act.over.stopped-after-sending';
   return notTaken === true ? 'act.over.not-taken' : 'act.why.check-failed';
 };
 
@@ -156,6 +161,9 @@ function WhyItStopped({ end }: { readonly end: EndedHere }): ReactNode {
           {t('act.over.unconfirmed', { count: sent })}
         </p>
       )}
+      {end.more?.map((w, i) => (
+        <ShownAtTheEnd key={i} words={w} />
+      ))}
       <p className="m-0" data-act-continue>
         {t(Object.hasOwn(CONTINUE, ended.intent) ? CONTINUE[ended.intent]! : 'act.over.continue')}
       </p>

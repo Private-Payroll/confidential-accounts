@@ -2,7 +2,10 @@
 
 /** The node's code for a call that does not run on the contract as it stands now, its gas included. */
 const CALL_NO_LONGER_RUNS = 104;
-/** The node's codes for a contract call's proof, and a private coin's, that does not hold; the DUST's own is the next. */
+/**
+ * The node's codes for a proof that does not hold: a contract call's proof, and a private coin's. The proof of the DUST
+ * fee has its own code, `DUST_SPEND_PROOF_REFUSED`.
+ */
 const PROOFS_NOT_VALID: readonly (number | null)[] = [115, 235];
 /** The node's code for a DUST spend proof that does not verify against the network's DUST state. */
 export const DUST_SPEND_PROOF_REFUSED = 170;

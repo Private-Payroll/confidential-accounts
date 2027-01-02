@@ -9,8 +9,8 @@ import { keysServedHere } from '../config.js';
  * wallet SDK's provider, which checks them, and a contract's from `contracts` when given. Any other location is refused.
  */
 export const walletKeyMaterial = (at?: string, contracts?: ZKConfigRegistry): KeyMaterialProvider => {
-  /* One provider an ask: it keeps what it read, and each answer is moved to the thread that asked, which empties it here.
-     The address is read then too: a worker makes this as it loads, where no page may be looked for. */
+  /* A new provider for each request, as it keeps what it read and handing an answer over empties that copy. The address
+   * is read then too: a worker makes this while loading, when it must seek no page. */
   const network = (): KeyMaterialProvider => WasmProver.makeV9KeyMaterialProvider({ source: at ?? keysServedHere() });
   return {
     lookupKey: async (keyLocation) => {

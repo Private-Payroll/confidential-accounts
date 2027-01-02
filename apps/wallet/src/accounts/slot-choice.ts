@@ -41,7 +41,7 @@ export const alsoUsedBy = (profile: Profile, account: number, origin: string): r
  */
 export function chooseSlot(profile: Profile, origin: string, order: readonly number[] = OFFER_ORDER): SlotChoice {
   const itsOwn = profile.grants.filter((g) => g.recipient.origin === origin && order.includes(g.subwallet));
-  // One it was sent something from comes before one whose address it was only shown.
+  // An account the site was sent something from is chosen before one whose address it was only shown.
   const theirs = itsOwn.find((g) => g.disclosures.length > 0) ?? itsOwn[0];
   if (theirs !== undefined) return Object.freeze({ account: theirs.subwallet, because: 'already-theirs' });
   const fresh = order.find((account) => originsOfSlot(profile, account).length === 0);

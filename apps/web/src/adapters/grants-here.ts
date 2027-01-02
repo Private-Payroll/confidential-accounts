@@ -247,8 +247,10 @@ const sameChange = (
   a.takesAway.every((r) => b.takesAway.some((h) => h.recipient === r.recipient)) &&
   b.takesAway.every((r) => a.takesAway.some((h) => h.recipient === r.recipient));
 
-/** Signs the waiting change with the ask that made it, then reads the grants again to say whether it now carries this
- * seat's signature; an ask that makes a different change signs that one and is told as not the waiting change. */
+/**
+ * Signs the waiting change by making the same ask again, then reads the grants to see whether this seat's signature is
+ * on it. An ask that makes a different change is reported as not the waiting one.
+ */
 export async function approveWaitingChange(
   personId: string,
   view: PageView,

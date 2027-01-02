@@ -1,6 +1,6 @@
 /**
- * Where the server keeps a company's sealed records, filed by its seats, and nothing here can open one. A device makes its
- * own check of every version it reads against the chain its wallet read: this server is not taken at its word.
+ * Where the server keeps a company's sealed records, filed by its seats. Nothing here can open one. A device checks
+ * every version it reads against the chain its wallet read, so it never has to trust this server.
  */
 import express from 'express';
 import type { SealedAccount } from 'vaults-core/core/types.js';
@@ -56,7 +56,10 @@ export interface FilingDeps {
   readonly directoryNow: () => Promise<DirectoryNow>;
 }
 
-/** The version a checked record is filed at, with its entry: the next one, or the newest sent again; or refused with why. */
+/**
+ * Files a checked record at its version, with its entry, or refuses it with the reason. The version must be the next
+ * one, or the newest one sent again unchanged.
+ */
 const fileTheNextVersion = async (
   deps: FilingDeps,
   n: { company: string; kind: CompanyRecordKind; id: string },
@@ -75,7 +78,10 @@ const fileTheNextVersion = async (
     return unreadable(e);
   }
   const next = (newest?.version ?? 0) + 1;
-  /* The answer to the first sending was lost: what is filed is this, and the store takes it as the one filing. */
+  /*
+   * When the answer to the first sending was lost, the same record is sent again. The store then takes both as one
+   * filing.
+   */
   const sentAgain = newest?.version === rec.version && toCompanyWire(newest).digest === digest;
   const taken = `version ${rec.version} of this record is already filed. Read it again and build the change on what it holds now.`;
   if (rec.version < next && !sentAgain)
@@ -144,7 +150,10 @@ export const fileCompanyRecord = async (
       }
     };
   }
-  /* Kept with the record and served with it, so any seat's device can enter a version whose entry never reached the records. */
+  /*
+   * The entry is kept and served with the record, so any seat's device can enter a version whose entry never reached
+   * the records.
+   */
   const { entry } = rec;
   if (entry === undefined)
     return {
@@ -285,8 +294,8 @@ export const companyRecordsRoutes = (deps: {
   });
 
   /*
-   * Many records in one request, each answered as the single read answers it; a reader is held to its grant's kinds on
-   * every entry, and one entry beyond them refuses the whole request.
+   * Many records in one request, each answered as a single read answers it. A reader must be granted the kind of every
+   * record asked for; one that is not granted refuses the whole request.
    */
   router.post(
     '/api/accounts/:id/records/read',
@@ -331,7 +340,7 @@ export const companyRecordsRoutes = (deps: {
     async (req, res) => {
       const n = named(req, res);
       if (!n) return;
-      /* A person is filed only through the routes that say what each change of a person is, so no second door files one. */
+      /* A person is filed only through the people routes, which say what each change of a person is. */
       if (n.kind === 'person') {
         res.status(405).json({
           refused: 'not-this-route',
@@ -340,7 +349,10 @@ export const companyRecordsRoutes = (deps: {
         });
         return;
       }
-      /* The roster too: it changes only as a signer is admitted or gives their vault keys (`signer-routes.ts`). */
+      /*
+       * The roster is also refused here. It changes only when a signer is admitted or gives their vault keys, through
+       * `signerRoutes`.
+       */
       if (n.kind === 'roster') {
         res.status(405).json({
           refused: 'not-this-route',

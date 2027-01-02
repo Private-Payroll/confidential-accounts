@@ -195,7 +195,10 @@ describe('the development server, running', () => {
     expect(answers).toEqual(secret.map((f) => `403 ${f}`));
   });
 
-  /* RED WHEN: the server refuses the WebAssembly file of one of the four packages that carry it, at the address the worker asks for it, or serves anything but WebAssembly there; or it serves a file of a package beside them. */
+  /*
+   * RED WHEN: the server refuses the WebAssembly file of one of the packages that carry it, at the address the worker
+   * asks for it, or serves anything but WebAssembly there; or it serves a file of a package beside them.
+   */
   it("serves each WebAssembly package's .wasm file as WebAssembly, and a package beside them not at all", async () => {
     const answers: string[] = [];
     for (const name of WASM_PACKAGES) {

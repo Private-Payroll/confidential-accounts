@@ -152,8 +152,8 @@ export function unlockView(v: Unlock): ReactNode {
 
       {unlockHowLong()}
 
-      {/* Said because it is why this is safe to do: one key for a site, always the same, so a recovery opens the
-       * records again. */}
+      {/* Said because it is why this is safe to do: one key for each company, always the same, so a wallet
+       * that is brought back opens the records again. */}
       {unlockNotPerWallet()}
 
       {notThisWallet !== null && (

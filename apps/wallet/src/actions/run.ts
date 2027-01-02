@@ -74,6 +74,15 @@ import {
 } from './step-views.js';
 
 /**
+ * Lines kept under the window's headline at the end: all but the first when done, all of them after a no to a fee, and
+ * otherwise only the unread-mark line.
+ */
+const moreAtTheEnd = (shown: readonly Words[], ended: ActEnded['ended'], isANo: boolean): readonly Words[] => {
+  if (ended === 'done') return shown.slice(1);
+  return isANo ? shown : shown.filter(({ key }) => key === MARK_UNREAD);
+};
+
+/**
  * Runs one action step by step over its ask's one channel, within the wallet's own deadline and limits, and always ends
  * with exactly one terminal answer; nothing leaves this wallet after Stop.
  */
@@ -84,15 +93,21 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   const log = actionLog(run.log, request.intent.name);
   const deadline = Math.min(request.expiresAt - DEADLINE_MARGIN_MS, now() + MOST_ACT_MS);
   let total = 1;
-  /* Transactions and writes handed over so far, answered or not: every call but a GET or a read, and every send this wallet made itself. */
+  /*
+   * How many transactions and writes have been handed over so far, answered or not: every service call that writes, and
+   * every transaction this wallet sent itself.
+   */
   let handedOver = 0;
-  /* Those of them that only entered what was filed before. */
+  /* How many of `handedOver` only entered something that was already filed. */
   let entered = 0;
-  /* Transactions this wallet handed to the chain or the company's own service itself; the page never sees them, and on a stop each may land. */
+  /*
+   * How many transactions this wallet handed to the chain or to the company's own service itself. The page never sees
+   * them, and after a stop each of them may still land.
+   */
   let sentStraight = 0;
-  /* Those of them that went through, so a later one refused is never told as if nothing had been paid. */
+  /* How many of `sentStraight` went through, so that a later refusal is never told as if nothing had been paid. */
   let went = 0;
-  /* Whether the last of them was one the network can never take. */
+  /* Whether the network refused the last transaction handed over in a way that means it can never land. */
   let notTaken = false;
   let current = 1;
   let says: Words | null = null;
@@ -180,10 +195,16 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     return mine;
   };
   const shape = intentShapeOf(request.intent.name);
-  /* The views the step running now opened, the one gate every send of it passes (step-views.ts), and whether it spoke. */
+  /*
+   * The views opened by the step now running, which are also the gate every send of that step passes (`StepViews`), and
+   * whether the words the action ends with came from that gate.
+   */
   let views: StepViews | null = null,
     saidByTheGate = false;
-  /* Before anything was handed over the gate's words stand; after, the step's own words for what it sent do. */
+  /*
+   * If nothing was handed over yet, the gate's words are shown. If something was, the step's own words about what it
+   * sent are shown instead.
+   */
   const latchedAtTheGate = (words: Words): ActStop => {
     says = words;
     saidByTheGate = handedOver === 0;
@@ -234,8 +255,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       );
     }
   };
-  /* A transaction this wallet sends itself: the gate in its turn as it starts, unless the send always asks, and each time
-   * it asks; marked once handed over, which no send is before a gate. */
+  /*
+   * Sends a transaction of this wallet's own. The gate runs when the send starts, unless the send always runs it
+   * itself, and again each time the send asks. A send may be marked as handed over only after the gate has run.
+   */
   const sendStraight = async <T>(
     send: (door: StraightDoor) => Promise<T>,
     into: readonly { readonly vault: string }[] = [],
@@ -341,13 +364,14 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     sentStraight += 1;
     views?.sent();
   };
-  const { confirm, confirmFee, confirmItsOwnFee, proveHereInstead } = actionConfirms({
+  const { confirm, confirmFee, confirmItsOwnFee, proveHereInstead, saidNoToAFee } = actionConfirms({
     run,
     cut: cut.signal,
     now,
     deadline,
     latched: () => latched,
     closed: () => closed,
+    close: () => void (closed = true),
     handedOver: () => handedOver - entered,
     where: () => `step ${current} of ${total}`,
     log
@@ -383,9 +407,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     const asItEnded = (end: ActEnded): RunEnded => ({
       ended: end,
       says: end.ended === 'done' ? (shownAtTheEnd[0] ?? null) : says,
-      more: end.ended === 'done' ? shownAtTheEnd.slice(1) : shownAtTheEnd.filter(({ key }) => key === MARK_UNREAD),
+      more: moreAtTheEnd(shownAtTheEnd, end.ended, saidNoToAFee()),
       abandoned: !stepSettled,
-      ...(end.ended === 'done' ? {} : mayLandYet.held),
+      /* What was sent before a no to a fee was read back before the fee was asked. */
+      ...(end.ended === 'done' ? {} : { ...mayLandYet.held, ...(saidNoToAFee() && went > 0 && { went }) }),
       ...(end.ended !== 'done' && notTaken && { notTaken }),
       listed: listedOnceOver(definition, request, where(), end)
     });
@@ -449,13 +474,19 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       if (raced.of === 'failed' && raced.error instanceof StepRefused && !saidByTheGate) says = raced.error.words;
       return finish(latched, current);
     }
+    /* A step that words what the no came to keeps its words and its code; the last one may still end as done. */
+    if (saidNoToAFee() && (raced.of === 'failed' ? !(raced.error instanceof StepRefused) : current < total))
+      return finish('stopped', current);
     if (raced.of === 'failed') {
       if (raced.error instanceof StepRefused) {
         says = raced.error.words;
         refusedCode = raced.error.code;
         return finish('check-failed', current);
       }
-      /* A step that could not go around a service giving no answer stops as that, so the page says it may have been sent. */
+      /*
+       * When the service gave no answer and the step had no way round it, the action stops with `no-call-answer`, so
+       * the page says that the call may have been sent.
+       */
       const why =
         raced.error instanceof ActionStopped
           ? raced.error.why
@@ -506,6 +537,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       show,
       confirm,
       confirmFee: feeOfItsOwn ? confirmItsOwnFee : confirmFee,
+      saidNoToAFee,
       proveHereInstead,
       heldByAService: (notSentHere) => void (seen.heldByAService = notSentHere),
       sentByTheWallet,
@@ -596,7 +628,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       const over = await afterTheStep(raced);
       if (over !== null) return over;
     }
-    /* Seats are let go last of all: nothing is sealed or sent after a copy of the saved keys the page may not have kept. */
+    /*
+     * Seats are removed from the saved keys last. The page may not have kept that last copy of the keys, so nothing may
+     * be sealed or sent after it.
+     */
     await owedAfterTheSteps(outside).then(() => saved.seatsLetGo({ step: total, steps: total }, outside));
     return await finish(null, total);
   } catch (e) {

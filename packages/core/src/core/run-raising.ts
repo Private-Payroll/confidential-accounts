@@ -26,8 +26,9 @@ export type AddressOf = (e: Employee) => string | null;
 const canonical = (s: string): string => s.toLowerCase();
 
 /**
- * Refuses raising a leg again while its proposal is anything but withdrawn, or while a retry on it can still pay some of its people.
- * @param self the proposal being judged when it is already written down, which the run pointing at is no reason to refuse.
+ * Refuses raising a leg again while its proposal is anything but withdrawn, or a retry on it can still pay some of its
+ * people.
+ * @param self the proposal being judged, when already written down; the run pointing at it is no reason to refuse
  */
 export function refuseALegThatIsProposed(
   run: PayrollRun,
@@ -155,7 +156,10 @@ export interface LegMaterial {
   readonly identity: RunIdentity;
 }
 
-/** Refuses material that is not this leg's: its payee count, its root over its own leaves, its run identity and its company. */
+/**
+ * Refuses material that does not belong to this leg: its number of payees, the root over its leaves, its run id and its
+ * company must all match.
+ */
 export function refuseMaterialThatIsNotThisLeg(
   run: PayrollRun,
   leg: RunLeg,
@@ -203,7 +207,10 @@ export function refuseMaterialThatIsNotThisLeg(
   }
 }
 
-/** Refuses a run whose root, vault or window no vault can pay: a wrong width, the account's own "no vault", or a window closed or inverted. */
+/**
+ * Refuses a run no vault could pay: a root or vault of the wrong length, the account's own "no vault" value, or a
+ * window that is already closed or ends before it starts.
+ */
 export function refuseARunNoVaultCanPay(
   run: { readonly root: string; readonly vault: string; readonly opensAt: bigint; readonly closesAt: bigint },
   noVault: string,
@@ -295,10 +302,10 @@ const payKeyFor = (payKeys: ReadonlyMap<number, Hex>, epoch: number): Hex => {
 };
 
 /**
- * Each payslip's receipt, sealed to the key in the person's own entry: the nonce and blinding (before the payslip's
- * digest, which its payee folds in) of the newest raised attempt to pay them and until when they may be paid.
- * @param payKeys each chain epoch's pay key this device holds.
- * @throws when the run's entries and slips do not pair one to one, or a raised payment's epoch has no key here.
+ * Seals each payslip's receipt to the key in the person's entry: the nonce and blinding (before the payee folds in the
+ * payslip's digest) of the newest raised attempt to pay them, and until when they may be paid.
+ * @param payKeys the pay key of each chain epoch this device holds.
+ * @throws when people and payslips do not pair one to one, or a raised payment's epoch has no pay key here
  */
 export function receiptsOf(
   run: PayrollRun,
@@ -401,8 +408,8 @@ export interface RetryMaterialRead {
 }
 
 /**
- * Refuses retry material that is not a tree of only the people named under the leg's identity, at the leaves the leg
- * gave them when under the leg's pay key, and never under a pay key older than the leg's.
+ * Refuses a retry's material unless its tree holds only the people named, under the leg's identity. Under the leg's own
+ * pay key their leaves must be the ones the leg gave them, and the pay key may never be older than the leg's.
  */
 export function refuseRetryMaterialThatIsNotItsPeople(
   run: PayrollRun,
@@ -499,7 +506,7 @@ const neverRaised = (run: PayrollRun, leg: RunLeg, registry: AssetRegistry): str
   `the ${legName(leg, registry)} leg of run ${run.id} has not been raised, so there is nobody on it to retry: a retry pays ` +
   'people an approved round did not reach, and this leg has no round yet. Raise the leg first';
 
-// Every retry refusal reads the leg's record through this, so each stands on its own whatever ran before it.
+// Every refusal of a retry reads the leg's record through this, so each check works whatever ran before it.
 const raisedLegToRetry = (run: PayrollRun, leg: RunLeg, registry: AssetRegistry) => {
   const recorded = run.payout?.[leg];
   if (recorded === undefined) throw new Error(neverRaised(run, leg, registry));
@@ -547,7 +554,8 @@ export function refuseARetryWhileItsLegCanPay(
 }
 
 /**
- * Refuses a retry naming anybody on another retry that can still pay them, or that was written down or sent and not yet seen.
+ * Refuses a retry that names anybody on another retry which can still pay them, or which was written down or sent and
+ * has not been seen on the chain.
  */
 export function refuseARetryOverAnotherRetry(input: {
   readonly run: PayrollRun;

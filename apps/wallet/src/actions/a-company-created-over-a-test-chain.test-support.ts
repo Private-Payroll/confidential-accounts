@@ -205,8 +205,8 @@ class TestChain {
   }
 }
 
-/* A call here is never proved, so it keeps the seat's secrets, each short of its last byte and then the next value's length
- * mark. Where the two are equal the wallet's own check stops the press, so the last byte drawn is one no mark can be. */
+/* No proof is checked, so a call holds each secret minus its last byte, then the next value's length byte. A secret
+ * ending in that byte would trip the wallet's leak check, so a founder is drawn until none does. */
 const NEVER_A_MARK = /[26ae]$/u;
 const aFounder = async () => {
   for (;;) {

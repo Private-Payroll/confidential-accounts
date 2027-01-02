@@ -1,4 +1,7 @@
-/** What the fee payer reads in a contract's deploy, the account's creation insert and a change of who holds a contract. */
+/**
+ * What the fee payer checks in the deploy of a contract, a later step of an account's creation, and a change of who
+ * holds a contract.
+ */
 import type { ContractAction, MaintenanceUpdate, Proofish, SingleUpdate } from '@midnightntwrk/ledger-v9';
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
@@ -9,7 +12,10 @@ import type { OnChainAuthority } from '../midnight/ledger.js';
 import { type VaultBornHeldExpectations, vaultBornHeldRefusal } from '../midnight/vault-circuits.js';
 import { type Committee, type CommitteeKey, sameCommittee } from '../midnight/vault-committee.js';
 
-/** What the deploy of a vault born held must be: the company's account, the committee holding its rules, this build's circuits. */
+/**
+ * What the deploy of a new vault must match: the company's account, the committee that holds its rules from the start,
+ * and this build's circuits.
+ */
 export type VaultDeployExpectations = VaultBornHeldExpectations;
 
 /** The one action of a fee-only transaction, or a refusal. */
@@ -111,8 +117,8 @@ const wordsFor = (contract: 'vault' | 'account'): { readonly noun: string; reado
     : { noun: 'this vault', its: "the vault's" };
 
 /**
- * One contract's committee changed, signed by the committee that holds it, read as a stranger's transaction; it
- * judges only that the change is well formed, never which committee may be installed.
+ * Why a change of one contract's committee, signed by its present committee, is refused, or null. It trusts nothing in
+ * the transaction, and judges only whether the change is well formed, never whether that committee should be installed.
  */
 export function refusalForCommitteeChange(
   tx: SubmittedTransaction,

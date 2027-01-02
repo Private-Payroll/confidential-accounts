@@ -1,5 +1,7 @@
-/** The asks that choose, build and judge a payment out of a vault or a merge of its notes, as they cross to the vault worker
- * and as whoever holds its client asks them. */
+/**
+ * The messages that choose, build and check a payment out of a vault, or a merge of its notes: as they are sent to the
+ * vault worker, and as callers of its client use them.
+ */
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire

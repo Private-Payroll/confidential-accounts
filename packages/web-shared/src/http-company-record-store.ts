@@ -122,8 +122,8 @@ export class HttpCompanyRecordStore extends CompanyRecordRead {
   }
 
   /**
-   * What a refusal of `wire` means: told taken, it resolves when the version read back holds these bytes and is a lost
-   * race when it holds another writer's; otherwise refused and not filed, or not confirmed as `filingFailureOf` says.
+   * What a refusal of `wire` means. If the version is taken, it is read back: these bytes mean it was filed, another
+   * writer's mean a lost race. Any other refusal is "not filed" or "not confirmed", as `filingFailureOf` says.
    */
   private async refusedAs(
     joined: ThroughTheView,

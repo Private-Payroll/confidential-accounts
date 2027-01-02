@@ -65,8 +65,8 @@ describe('a vault pool wrapped per signer', () => {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(code).not.toMatch(/viewingKey/);
     expect(code).not.toMatch(/purposeKey|sealRecord|openRecord/);
-    /* And the reasoning is kept where it will be read, not only here. */
-    /* RED WHEN: the header no longer says why the pool is not sealed under a purpose key. */
+    /* The source's header also has to tell a reader who may read a pool. */
+    /* RED WHEN: the header no longer says that a pool is read only by the signers it is sealed to. */
     expect(source).toMatch(/read only by the signers it is sealed to/i);
   });
 
@@ -160,7 +160,7 @@ describe('a vault pool wrapped per signer', () => {
 
     expect(openPool(after, 'sgn_a', a.secret)).toEqual(moved);
     expect(() => openPool(after, 'sgn_b', leaver.secret)).toThrow(VaultPoolUnreadable);
-    /* And what they already held still opens, which is the honest half. */
+    /* What they already held still opens: removing a signer cannot take back what they have read. */
     expect(openPool(before, 'sgn_b', leaver.secret)).toEqual(POOL);
   });
 });

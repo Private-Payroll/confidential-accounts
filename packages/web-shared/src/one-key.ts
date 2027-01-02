@@ -5,8 +5,8 @@ import { thresholdOf } from 'vaults-core/core/vault-approvers.js';
 type Asks = Pick<AccountGovernance, 'approvals' | 'vaultThresholds' | 'policyBar'>;
 
 /**
- * Whether the network holds super admins to the number that must sign. Today any one of them can act alone, whatever a
- * company asks for; every screen that says so asks here.
+ * Whether the network itself requires the number of super admins that must sign. Today it does not: any one of them can
+ * act alone, whatever a company asks for. Every screen that says so asks here.
  */
 export const SUPER_ADMINS_ARE_HELD_TO_THEIR_NUMBER = false as boolean;
 

@@ -112,8 +112,8 @@ const roundOf = async (
 };
 
 /**
- * The identity a round over `leaves` in `window` would have under a raised round's vault and salt, at `required`: the
- * approvals the run's record says the leg or retry was raised needing.
+ * The identity that a proposal over `leaves` in `window` would have, under the vault and salt of one already raised.
+ * `required` is the approvals the run's record says the leg or retry was raised needing.
  */
 const idFromFor =
   (deps: PaymentsHereDeps, round: RoundHere, required: bigint, facts: readonly PaymentFacts[], leg: RunLeg) =>
@@ -223,8 +223,8 @@ export async function privatePaymentsHere(
 }
 
 /**
- * One approved leg, or one retry on it, as the paying device opens it: the vault's order, carrying the approvals the
- * run's record says it was raised needing, with the company's name for its proposal; what a run is charged with.
+ * One approved leg, or one retry of it, as the paying device opens it: the vault's order, with the approvals its record
+ * says it was raised needing and the company's name for its proposal. A run is charged with this too.
  */
 export async function legToPayHere(
   records: CompanyRecordsHere,

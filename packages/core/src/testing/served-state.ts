@@ -76,7 +76,7 @@ export interface ActionTaken {
   readonly kind: 'ContractDeploy' | 'ContractCall' | 'ContractUpdate';
   readonly height: number;
   readonly state: { serialize(): Uint8Array };
-  /** A transaction that failed took its action nowhere, and the indexer lists it all the same. */
+  /** A transaction that failed: it changed nothing. An indexer may leave it out; it is served here to test that it is skipped. */
   readonly failed?: true;
 }
 

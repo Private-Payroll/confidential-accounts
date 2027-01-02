@@ -41,7 +41,10 @@ export interface ProposalRelayDeps {
   readonly adoptionOf?: (vault: Hex, again?: Hex) => { readonly proposal: string; readonly payload: string };
   /** The vaults the company's account lists on the chain now: the ones it adopted. Null when the chain did not answer. */
   readonly vaultsAdopted?: (accountId: string) => Promise<readonly string[] | null>;
-  /** A vault's secret run made again from its public parts, as the account's and vault's functions make it: identity, payload, root. */
+  /**
+   * A vault's secret run worked out again from its public parts with the account's and vault's own functions: its
+   * identity, its payload and its root.
+   */
   readonly firstSecretRunOf?: (
     vault: Hex,
     parts: FirstSecretRunParts
@@ -50,23 +53,29 @@ export interface ProposalRelayDeps {
     readonly payload: string;
     rootUnder(commitment: string): string;
   };
-  /** The vault's secret commitment on the chain now (all zero while none) and whether it is started; null when the chain did not answer. */
+  /**
+   * The vault's secret commitment on the chain now, all zero when it has none, and whether every signer's sealed copy
+   * of the secret is written. Null when the chain did not answer.
+   */
   readonly vaultSecretOf?: (vault: Hex) => Promise<{ readonly commitment: string; readonly started: boolean } | null>;
   /** How the chain closed a proposal, from the account's own history; absent, no record is closed from the chain. */
   readonly closedOnChain?: (accountId: string, chainId: string) => Promise<ClosedOnChain>;
   /**
-   * The chain's own time (its newest block), never this service's clock or a request's; absent, a proposal sent and never
-   * seen is not withdrawn here.
+   * The time of the chain's newest block, never this service's clock or a time a request gives. Without it, a proposal
+   * that was sent and never seen on the chain is not withdrawn here.
    */
   readonly chainTimeOf?: (accountId: string) => Promise<number>;
 }
 
-/** The filing key of the seat a device acts from, which it sends with every relay: the seat is found by its person and this key. */
+/**
+ * The filing key of the seat a device acts from, sent with every request. The seat is found from the signed-in person
+ * and this key.
+ */
 export const FILER = z.string().regex(HEX64);
 
 /**
- * Answers a change of the records. A refusal by one of our own rules is final, and says nothing was sent; a failure
- * nobody marked may have come after the record was written, so it is never answered as a no.
+ * Answers a request to change the records. A refusal by one of our own rules is final and says nothing was sent. Any
+ * other failure may have come after the record was written, so it is never reported as a refusal.
  */
 export async function answerAChange(
   req: express.Request,
@@ -138,8 +147,8 @@ export function relaySteps(deps: ProposalRelayDeps) {
   };
 
   /**
-   * Writes what `change` makes of the proposal, on the version of `read` (or of a read now); a fact of the chain or of a
-   * send, so when another write lands first it is made again on the newest. A change that returns its input writes nothing.
+   * Writes the result of `change` over the version in `read`, or one read now. If another write lands first, it is made
+   * again on the newest, which is safe as it records a fact of the chain. Returning its input writes nothing.
    */
   const onTheNewest = async (
     scope: CompanyWriteScopeOf,
@@ -184,7 +193,10 @@ export function relaySteps(deps: ProposalRelayDeps) {
     }
   };
 
-  /** A body that is not the one shape a route takes is refused as sending nothing. */
+  /**
+   * Returns the body when it has the shape the route takes; otherwise answers 400, saying nothing was sent, and returns
+   * null.
+   */
   const parsed = <T>(res: express.Response, schema: z.ZodType<T>, body: unknown, what: string): T | null => {
     const b = schema.safeParse(body ?? {});
     if (!b.success) {

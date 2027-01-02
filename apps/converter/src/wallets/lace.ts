@@ -50,7 +50,7 @@ type Circuit = 'wrap' | 'redeem';
 type Keys = ZKConfigProvider<Circuit>;
 type Indexer = PublicDataProvider;
 
-/** What this page reads beside the wallet, which a test puts others in the place of. */
+/** What this page reads besides the wallet. A test replaces these. */
 export interface LaceDoors {
   readonly connector: () => InitialAPI | null;
   readonly indexer: (at: { readonly queryURL: string; readonly subscriptionURL: string }) => Indexer;
@@ -75,10 +75,12 @@ const LIVE: LaceDoors = {
   now: () => Date.now()
 };
 
-/** How this page's payments are built: each try may be taken for the one lifetime that is counted on. */
+/** How this page's payments are built. Each transaction expires after the one lifetime that `#mayGiveUp` counts on. */
 const CONFIG = { networkId: NETWORK, ttlSeconds: INTENT_LIFETIME_MS / 1000 } as const;
 
-/** The connector's own code in what Lace threw, which may be of another realm and no `Error`. */
+/**
+ * The connector's error code in what Lace threw. That may not be an `Error`, or may come from another JavaScript realm.
+ */
 const codeOf = (thrown: unknown): unknown =>
   typeof thrown === 'object' && thrown !== null ? Reflect.get(thrown, 'code') : undefined;
 const isRefusal = (thrown: unknown): boolean => {
@@ -86,7 +88,7 @@ const isRefusal = (thrown: unknown): boolean => {
   return code === ErrorCodes.Rejected || code === ErrorCodes.PermissionRejected;
 };
 
-/** Something this page checks before it asks Lace to pay did not hold. */
+/** A check this page makes before Lace is asked to pay has failed. */
 class NotReady extends Error {
   override readonly name = 'NotReady';
   readonly why: PageStop | 'declined';
@@ -97,7 +99,10 @@ class NotReady extends Error {
   }
 }
 
-/** Why Lace would not connect. It refuses a network by an invalid request, which this page makes no other way. */
+/**
+ * Why Lace would not connect. Lace answers a wrong network with "invalid request", and nothing else this page asks gets
+ * that answer.
+ */
 function whyNotConnected(thrown: unknown): ConnectStop {
   if (isRefusal(thrown)) return 'declined';
   const code = codeOf(thrown);
@@ -116,7 +121,10 @@ async function whyNotThere(indexer: Indexer): Promise<ConnectStop | null> {
   }
 }
 
-/** One side as Lace tells it. One that throws, or that tells an amount this page cannot read, was not read. */
+/**
+ * One side of the balances, as Lace gives it. If the call fails, or an amount in it cannot be read, the whole side
+ * counts as not read.
+ */
 async function sideFrom(balances: Promise<Readonly<Record<string, bigint>>>): Promise<SideHeld> {
   try {
     const tokens = Object.entries(await balances).map(([key, amount]) => {
@@ -146,7 +154,10 @@ async function holdingsOf(api: ConnectedAPI): Promise<Holdings> {
   return { public: open, private: hidden, dust };
 }
 
-/** Reads every file of one circuit's keys, so that a missing or changed one is said here: Lace would hide which it was. */
+/**
+ * Reads every key file of one circuit first, so that a missing or changed file is reported here. Once Lace proves, it
+ * would not say which file was wrong.
+ */
 async function checkKeys(keys: Keys, circuit: Circuit): Promise<void> {
   try {
     await keys.get(circuit);
@@ -161,7 +172,10 @@ const ownAddress = async (api: ConnectedAPI, way: Conversion['way']): Promise<st
     ? (await api.getShieldedAddresses()).shieldedAddress
     : (await api.getUnshieldedAddress()).unshieldedAddress;
 
-/** Refuses unless Lace is still the account that a request pays: any other would pay for that one. @throws NotReady */
+/**
+ * Refuses unless Lace is still on the account the request pays. Any other account would be paying for somebody else.
+ * @throws NotReady
+ */
 async function checkAccount(api: ConnectedAPI, { kind, to }: ConverterRequest): Promise<void> {
   const own = await ownAddress(api, kind === 'wrap' ? 'in' : 'back').catch((cause: unknown) => {
     throw new NotReady('account-not-read', { cause });
@@ -169,13 +183,16 @@ async function checkAccount(api: ConnectedAPI, { kind, to }: ConverterRequest): 
   if (own !== to) throw new NotReady('other-account');
 }
 
-/** The library's providers over Lace for one request, and why this page itself stopped the run, where it did. */
+/**
+ * What the library needs to send one request through Lace. `stopped` gives the reason if this page itself stopped the
+ * run.
+ */
 interface Ready {
   readonly providers: ConverterProviders;
   readonly stopped: () => NotReady | null;
 }
 
-/** Makes them, each telling the page how far the run has got. @throws NotReady */
+/** Builds those providers. Each one tells the page how far the run has got. @throws NotReady */
 async function providersOver(
   api: ConnectedAPI,
   { indexer, keys }: { readonly indexer: Indexer; readonly keys: Keys },
@@ -227,7 +244,10 @@ async function providersOver(
 
 const placeOf = ({ way, token }: Pick<Conversion, 'way' | 'token'>): Place => ({ wallet: 'lace', way, token });
 
-/** What one try came to that did not land. What is said of it beyond a code is the library's own sentence. */
+/**
+ * How a try that did not land is described. Apart from fixed codes, the only words shown are the library's own
+ * sentence.
+ */
 async function endOfTry(e: ConverterError, store: OpenRequests, stopped: NotReady | null): Promise<ConversionEnd> {
   const itsWhy =
     e.walletCode === ErrorCodes.Rejected
@@ -240,11 +260,11 @@ async function endOfTry(e: ConverterError, store: OpenRequests, stopped: NotRead
     /* What this browser could not write stays open, as a payment that may still arrive. */
     return false;
   });
-  /* True only where no try of it can have been paid, and then it can never be sent again. */
+  /* The request closes only when none of its tries can have been paid. Once closed, it can never be sent. */
   if (isOver) return endOf('not-sent', why ?? 'not-made', ['new']);
   const mayLand = e.sentBefore || e.stage === 'finished';
   const state = mayLand ? 'may-still-land' : 'not-known';
-  /* The library would have the same one sent again, which this account must not do. */
+  /* The library would offer to send the same payment again. Lace is on another account now, so that is not offered. */
   if (stopped !== null) return endOf(state, why, ['look']);
   const isStillOpen = await store.stillOpen().then(
     (open) => open.some(({ nonce }) => nonce === e.request.nonce),
@@ -306,7 +326,7 @@ class Lace {
     }
   };
 
-  /** The network and the key files, checked before Lace is asked for anything. @throws NotReady */
+  /** Checks the network and the key files before Lace is asked for anything. @throws NotReady */
   async #checked(way: Conversion['way'], { step }: Pick<Running, 'step'>) {
     step('reading');
     const { api, indexer } = await this.#network();
@@ -315,7 +335,10 @@ class Lace {
     return { api, over: { indexer, keys } };
   }
 
-  /** A new request, to this wallet's own address as Lace itself gives it. @throws NotReady, or the library's own refusal */
+  /**
+   * Makes a new request that pays this wallet's own address, as Lace gives it now. @throws NotReady, or the library's
+   * own refusal
+   */
   async #requestFor(api: ConnectedAPI, { way, token, amount }: Wanted): Promise<ConverterRequest> {
     const to = await ownAddress(api, way).catch((cause: unknown) => {
       throw new NotReady(isRefusal(cause) ? 'declined' : 'not-connected', { cause });
@@ -357,7 +380,10 @@ class Lace {
       running.begun(conversion);
       return { conversion, end: await this.#sent(ready, request, store) };
     } catch (e) {
-      /* What the library says of a token or an amount that it cannot make a request of has no address in it. */
+      /*
+       * The library refuses a token or an amount it cannot use. Its message holds no address, but only a fixed code is
+       * shown.
+       */
       return stopped(e instanceof NotReady ? e.why : 'cannot-be-made');
     }
   };
@@ -377,8 +403,10 @@ class Lace {
     }
   };
 
-  /** What the network shows of a payment, with the tries that were known and the newest block from before it was asked.
-   * @throws NotReady */
+  /**
+   * What the network shows of a payment. The saved tries and the newest block are read before the network is asked, so
+   * that neither is later than the answer. @throws NotReady
+   */
   async #found(conversion: Conversion, store: OpenRequests) {
     const request = await requestOf(conversion);
     const seen = await store.attempts(request);
@@ -402,7 +430,9 @@ class Lace {
         await store.closePaid(request);
         return endOf('landed', null, ['new'], { landed: record.txHash });
       }
-      /* With no try of it Lace was never asked to pay. Once it is closed so, no other tab can send it either. */
+      /*
+       * No try was saved, so Lace was never asked to pay. Closing the request now stops any other tab from sending it.
+       */
       if (seen.length === 0) await store.close(request, []);
       const now = await requestsAt(place).get(request.nonce);
       if (now?.closed === true)
@@ -416,7 +446,10 @@ class Lace {
     }
   };
 
-  /** Whether no try of it can land any more. A try ends a lifetime after it was built, which is before it was kept. */
+  /**
+   * Whether no try can land any more. Each transaction was built before its try was saved, so a lifetime counted from
+   * the save ends no earlier than the transaction does.
+   */
   async #mayGiveUp({ way, token, id }: Conversion, blockTime: number): Promise<boolean> {
     const tried = await lastTried(placeOf({ way, token }), id);
     return tried !== null && canNoLongerLand(tried + INTENT_LIFETIME_MS, blockTime);
@@ -430,7 +463,7 @@ class Lace {
         record === undefined && (await this.#mayGiveUp(conversion, blockTime)) && (await store.close(request, seen))
       );
     } catch {
-      /* What cannot be looked for now is not let go of. */
+      /* If the payment cannot be looked for now, it stays kept. */
       return false;
     }
   };

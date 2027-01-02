@@ -1,6 +1,6 @@
 /**
- * A company's manifest and record tree on the product's server: every filing entered by the seat that filed it, every header
- * a seat anchored, served a page or a proof at a time; it makes only the checks that need no key, and every device checks all.
+ * A company's manifest and record tree on the server. Seats enter their own filings and file the headers they anchored;
+ * devices read by page or proof. The server checks only what needs no key, and every device checks it all again.
  */
 import express from 'express';
 import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
@@ -69,8 +69,8 @@ const filedAsOf = <R extends { filedBy?: { publicKey: string } }>(
   rec?.filedBy === undefined ? null : { digest: digest(rec), filedBy: rec.filedBy.publicKey.toLowerCase() };
 
 /**
- * The record an entry names, as this service keeps it, or null when it keeps no signed record at that version; a run is kept
- * whole and changed in place, so it is the run as kept now, and a proposal is filed once.
+ * The record an entry names, as this service keeps it, or null when it holds no signed record at that version. A run is
+ * kept whole and changed in place, so this is the run as it is now. A proposal is filed only once.
  */
 export const filedAsIn =
   (kept: KeptRecords) =>
@@ -367,7 +367,7 @@ export const recordManifestRoutes = (deps: {
     if (readerAskedBeyondItsKinds(res, [...b.data.records, ...b.data.kinds], 'proof')) return;
     const given = proofsOf(await readHere(deps.store, res, (r) => r.treeForProofs(b.data)), b.data);
     if (given === null) {
-      /* Answered, not failed: a root not kept here is an answer the device acts on (it reads the head again). */
+      /* This is an answer, not a failure: a device told that a root is not kept here reads the head again. */
       res.status(200).json({
         refused: 'root-not-kept',
         error:

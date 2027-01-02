@@ -79,26 +79,35 @@ interface Paying {
 }
 
 /**
- * How many people the run has paid, those paid before this press among them, and how many it still owes: a payment found
- * only by what it left counts as sent, and one that may still be landing (`unseen`) is counted apart, never as owed.
+ * How many people the run has paid, before this press too, and how many it still owes. A payment known only by the
+ * change it left counts as sent; one that may still be landing (`unseen`) is counted apart, never as owed.
  */
 const countedOf = (done: LegPaid, payees: number, unseen = 0) => {
   const paid = done.alreadyPaid.length + done.paid.length + done.sentNotNamed.length;
   return { paid, unseen, owed: Math.max(0, payees - paid - unseen) };
 };
 
-/** A stop after a payment was handed over that may still land: it is waited for and looked at again, never paid again at once. */
+/**
+ * Whether the stop came after a payment was handed over that may still land. Such a payment is looked for again on the
+ * chain, and is never made again straight away.
+ */
 const mayStillLand = (e: unknown): boolean =>
   e instanceof PaymentNotYetSeen ||
   e instanceof PublicPaymentNotYetSeen ||
   e instanceof PaymentStillInFlight ||
   e instanceof PaymentLandedUnrecorded;
 
-/** Whether something was handed over that nobody has said was refused. A step refused by the chain or overtaken is over. */
+/**
+ * Whether something was handed over and nobody has said that it was refused. A step the chain refused, or that another
+ * step overtook, is over, so it does not count.
+ */
 const mayBeSent = (e: unknown, handed: Handed): boolean =>
   handed.over && !nothingWasSentBy(e) && !(e instanceof PaymentRefusedOnChain || e instanceof StepOvertaken);
 
-/** Why a run that has paid nobody stopped, in the words of the step that stopped it: any other is a `LegStopped`. */
+/**
+ * The refusal for a run that stopped before it paid anybody, in the words of the step that stopped it. A run that had
+ * already paid somebody stops with a `LegStopped` instead.
+ */
 const refusalOf = (e: unknown, handed: Handed): Words => {
   if (e instanceof LegNotPayable) return why('not-payable', { says: said(e) });
   if (e instanceof NotProvedHere) return why('not-proved', { says: said(e) });
@@ -159,7 +168,10 @@ function checkStep(reach: RaiseRunReach, read: ReadCompany, intent: ActIntent, h
 
 /** Tells the page how far a leg stopped part way got, and the refusal saying so, for `cause`. */
 function stoppedPartWay(ctx: StepContext, e: LegStopped, handed: Handed, cause = e.cause): StepRefused {
-  /* Once a step of this press was seen sent, what was handed over says nothing of the one that stopped. */
+  /*
+   * Once one step of this press is known to have been sent, `handed` no longer tells whether the step that stopped was
+   * sent.
+   */
   const landing = mayStillLand(cause) || (e.done.steps.length === 0 && mayBeSent(cause, handed));
   const counted = countedOf(e.done, e.done.payees, landing ? 1 : 0);
   ctx.tell({

@@ -12,7 +12,10 @@ export type Startup =
   | { readonly started: true; readonly wiring: Wiring; readonly deployment: Deployment }
   | { readonly started: false; readonly refusal: string; readonly wiring: Wiring };
 
-/** The heading an operator reads first; one constant, so what a person sees and what a check looks for cannot drift. */
+/**
+ * The heading an operator reads first. It is one constant, so that what is printed and what a test looks for stay the
+ * same.
+ */
 export const CANNOT_START = 'this deployment cannot start, and nothing has been served.';
 
 /** The block printed when the deployment's facts are missing, made from whatever was thrown. */

@@ -29,7 +29,10 @@ const WATCHED_AFTER_AN_ERROR_MS = 90_000;
 const shownWithin = (shown: Promise<'landed' | 'failed'>, waitMs: number): Promise<'landed' | 'failed' | null> =>
   withinItsTime(shown, Math.min(SHOWN_ONCE_FINAL_MS, waitMs), () => null);
 
-/** Final says the chain took the fee, not that the call's own part held: the indexer says that, a moment later. */
+/**
+ * When the node calls it final, the fee was taken, but the call's own part may still have failed. The indexer shows
+ * that a moment later.
+ */
 const finalisedAndSeen = async (shown: Promise<'landed' | 'failed'>, waitMs: number): Promise<Ended> => {
   if ((await shownWithin(shown, waitMs)) === 'failed') throw new FailedOnTheChain();
   return { landed: true };

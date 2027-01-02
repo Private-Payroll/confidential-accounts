@@ -7,8 +7,10 @@ import { KeysKept } from './keys-kept-by-the-browser.js';
 
 const MANIFEST = 'compiler/contract-manifest.json';
 
-/** One contract's files, each checked on every read against the manifest this build pins, never one served without it.
- * One the browser kept and that is refused is dropped and read from the host, once. */
+/**
+ * One contract's files, each checked on every read against the manifest this build pins. If a file or manifest the
+ * browser kept fails the check, it is dropped and read from the host instead, once for each.
+ */
 class ContractKeys<K extends string> extends FetchZkConfigProvider<K> {
   readonly #kept: KeysKept;
   readonly #at: string;

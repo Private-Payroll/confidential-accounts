@@ -130,8 +130,10 @@ export const converterCommand = (verb: readonly string[]): readonly string[] => 
   ...CONVERTER_CONFIG
 ];
 
-/** The converter's origin where it is set, or why it cannot be started: the wallet reads the same address under its own
- * setting, and is on a port of its own as the other pages are. */
+/**
+ * The converter's origin where it is set, or why it cannot be started. The wallet reads the same address under a
+ * setting of its own, so the two must agree, and the converter needs a port no other page uses.
+ */
 function converterFrom(
   settings: Record<string, string | undefined>,
   taken: readonly string[]

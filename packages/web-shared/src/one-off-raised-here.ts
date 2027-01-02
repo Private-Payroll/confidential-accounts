@@ -45,7 +45,12 @@ import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midn
 import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
-import { builtAndHandedOver, builtOnTheChainNow, type RoundOnThePage } from './governed-call-on-device.js';
+import {
+  builtAndHandedOver,
+  builtOnTheChainNow,
+  type RoundOnThePage,
+  shownOnTheChain
+} from './governed-call-on-device.js';
 import { handedOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { LegNotRaisedHere, type RunIdentityFunctions } from './leg-raise-doors.js';
@@ -386,8 +391,10 @@ const raisedAs = (
   closesAt: closesAt.toString()
 });
 
-/** What the raise carries on with when this seat already wrote the same payment down: nothing sent when the chain holds
- * it, else its own raise sent again, which the account takes once. */
+/**
+ * What the raise returns when this seat already wrote the same payment down. If the chain holds it, nothing is sent; if
+ * not, the same raise is sent again, and the account takes it only once.
+ */
 async function carriedOnWith(
   doors: OneOffRaiseDoors,
   key: KeysHeld,
@@ -488,6 +495,7 @@ export async function raiseOneOffHere(
     await handedOver(doors.handOver, {
       tx,
       call: { kind: 'account-call', contract: account, circuit: call.order.circuit },
+      shown: shownOnTheChain(records, call.chainId, call.order.circuit),
       before: async () => {
         await filedWithItsEntries(doors.recorded.entered, [proposalEntry(accountId, proposal)], (entries) =>
           file(accountId, { proposal, salt: call.salt, vault, entries })
@@ -503,8 +511,10 @@ export async function raiseOneOffHere(
   return enteredAndAnchored(doors, { id: proposal.id, chainId: call.chainId, status: 'open' }, []);
 }
 
-/** What a vault is handed to pay an approved one-off, made again here from its record; offered only when the record
- * and its proposal name each other and the tree made here names exactly that proposal. */
+/**
+ * What a vault needs to pay an approved one-off, made again here from its record. Given only when the record and its
+ * proposal name each other, and the tree made here gives exactly that proposal.
+ */
 export async function oneOffToPayHere(
   records: Pick<CompanyRecordsHere, 'directory' | 'oneOffs' | 'proposals' | 'vendors'>,
   accountId: string,

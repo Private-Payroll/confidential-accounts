@@ -38,8 +38,10 @@ const asSealed = (v: unknown): Sealed => {
   return v;
 };
 
-/** Why this press is not the same ask as `first`, by kind and every field the first offer carries, or null.
- * Names what resolves it and repeats no value. */
+/**
+ * Why this press asks for something else than `first` did, in its kind or in any field the first offer carries; null
+ * when it is the same ask. Says what resolves it, and repeats no value.
+ */
 export function firstAskRefusal<K extends InvitationKind>(
   first: InvitationOffer['for'],
   kind: K,
@@ -136,8 +138,10 @@ interface FiledRecordReads {
   ) => Promise<readonly number[]>;
 }
 
-/** Enters the record filed with an invitation if it was not, before a press again is told done; only one this seat filed.
- * Returns why the filed invitation is not this press's, or null; throws `FiledNotEntered` so the press is made again. */
+/**
+ * Enters the record filed with an invitation if it was not entered, before a repeated press is told it is done; only
+ * this seat's own. Returns why the invitation is another press's, or null; throws `FiledNotEntered` to press again.
+ */
 export async function filedRecordEnteredHere<K extends 'employee' | 'vendor'>(
   company: Pick<InvitingCompany, 'id' | 'viewingKey'>,
   kind: K,

@@ -1,6 +1,6 @@
 /**
- * Gives or takes away a read grant, signed in this seat's wallet from a reader's join code or the key to take away.
- * It takes force once signers at the seat bar have signed it; taking one away also repairs the company's key at once.
+ * Gives or takes away read access, signed with this seat: from a reader's join code, or from the key to take away. It
+ * is in force once signers at the seat bar have signed it. Taking access away then changes the company's key too.
  */
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
@@ -67,8 +67,8 @@ const isReaderCode = (code: JoinCode): code is JoinCode & { readonly parts: Read
   code.parts.kind === 'reader';
 
 /**
- * The reader's code the page hands over, read for the company the ask names; anything not signed by the reader's own
- * wallet for this company is refused with why.
+ * Reads the reader's code the page hands over, for the company it names. Refuses a code the reader's own wallet did not
+ * sign for this company, and says why.
  */
 export const readerCodeOf = (intent: ActIntent): (JoinCode & { readonly parts: ReaderParts }) | Words => {
   const label = readCompanyLabel(intent.fields['company']);
@@ -78,7 +78,10 @@ export const readerCodeOf = (intent: ActIntent): (JoinCode & { readonly parts: R
   return isReaderCode(code) ? code : why('not-a-reader-code');
 };
 
-/** The change the page asks: a grant to give from a reader's code, or a recipient to take one away from; or why the ask is not one. */
+/**
+ * The change the page asks for: give access from a reader's code, or take it away from a recipient; or why it is
+ * neither.
+ */
 export const grantAskedOf = (intent: ActIntent): GrantsAsked | Words => {
   const f = intent.fields;
   if (f['away'] !== undefined) {
@@ -96,8 +99,8 @@ export const grantAskedOf = (intent: ActIntent): GrantsAsked | Words => {
 };
 
 /**
- * What filing and reading the grants needs, from this wallet's own reach: every version of the grants and its filing,
- * both through the step's view, the directory, and this seat's keys.
+ * The doors for reading and filing grants from this wallet. The grant versions and the filing both go through the
+ * step's view; the directory and this seat's keys come from the same read of the company.
  */
 export const grantsFilingDoorsIn = (r: CompanyReach): GrantsFilingDoors => {
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
@@ -122,7 +125,7 @@ export const grantsFilingDoorsIn = (r: CompanyReach): GrantsFilingDoors => {
   };
 };
 
-/** The change filed, in this act's words when it is not. */
+/** Files the change. A failure is refused in this act's own words. */
 async function filedHere(r: CompanyReach, asked: GrantsAsked): Promise<GrantsChangeFiled> {
   try {
     return await grantsChangeFiledHere(grantsFilingDoorsIn(r), asked);
@@ -134,7 +137,10 @@ async function filedHere(r: CompanyReach, asked: GrantsAsked): Promise<GrantsCha
   }
 }
 
-/** Once a taking-away is in force: the company's key repaired and the grants that stay wrapped to it; true when both were done here. */
+/**
+ * Once taking access away is in force, changes the company's key and wraps the remaining grants to the new one. True
+ * when both were done here.
+ */
 async function keyChangedAfter(ctx: StepContext, read: ReturnType<typeof keptReach>): Promise<boolean> {
   try {
     const r = await read.at(ctx);
@@ -145,26 +151,35 @@ async function keyChangedAfter(ctx: StepContext, read: ReturnType<typeof keptRea
     return (await grantsWrappedAgainHere(grantsFilingDoorsIn(now))).state !== 'not-wrapped';
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
-    /* Not done here is said to the page; the next act of a signer who stays repairs the key and wraps the grants in its upkeep. */
+    /*
+     * The page is told this was not done here. The next action of any signer who stays changes the key and wraps the
+     * grants, in its upkeep.
+     */
     return false;
   }
 }
 
-/** The readers in force handed to the service, which keeps them only as the signatures reach the bar; true when it kept them. */
+/**
+ * Hands the readers in force to the service, which keeps them only once the signatures reach the bar. True when the
+ * service kept them.
+ */
 async function readersHandedIn(r: CompanyReach, filed: GrantsChangeFiled): Promise<boolean> {
   try {
     await r.stepView.current().write([{ to: 'readers', body: filed.readers }]);
     return true;
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
-    /* A list not kept is said to the page; any signer files the same change again from their wallet to hand it in. */
+    /*
+     * The page is told the list was not kept. Any signer can hand it in again by filing the same change from their
+     * wallet.
+     */
     return false;
   }
 }
 
 /**
- * The readers in force that a give replaces: an entry under the same key or naming the same person that is not this
- * very grant. Once the give is in force the company's key is changed.
+ * The readers a give would replace: entries with the same key or the same person, other than this very grant. Once the
+ * give is in force, the company's key is changed.
  */
 export const readersReplacedBy = (inForce: readonly GrantEntry[], give: GrantEntry): readonly GrantEntry[] =>
   inForce.filter(
@@ -172,8 +187,8 @@ export const readersReplacedBy = (inForce: readonly GrantEntry[], give: GrantEnt
   );
 
 /**
- * Before anything is signed: when the give replaces a reader in force, the person is shown whom it replaces and that
- * the company's key will change, and the act goes on only once they confirm it in this window.
+ * Before anything is signed, shows the person which readers the give replaces and that the company's key will change.
+ * It goes on only once they confirm.
  */
 export async function confirmWhatAGiveReplaces(
   ctx: Pick<StepContext, 'confirm'>,
@@ -215,7 +230,7 @@ const shownAsk = (intent: ActIntent): ShownLine => {
   };
 };
 
-/** **THE WALLET ACT THAT SIGNS A CHANGE OF THE COMPANY'S READ GRANTS.** */
+/** The wallet action that signs a change to the company's read grants. */
 export function grantReadAction(reach: GrantReadReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.grant-read.headline',

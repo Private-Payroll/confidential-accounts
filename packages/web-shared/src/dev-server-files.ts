@@ -1,4 +1,4 @@
-/** Which files a development server of a web page here may serve: what it never does, and where an installed package's are. */
+/** Which files a development server of a web page here must never serve, and where an installed package's files are. */
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -22,7 +22,7 @@ export const REFUSED_NAMES = [
 /** The patterns the server's refused list takes. */
 export const REFUSED = ['**/*.{crt,pem}', ...REFUSED_NAMES.flatMap((name) => [`**/${name}`, `**/${name}/**`])];
 
-/** Where a package really is, any link followed: the nearest modules folder that holds it, at or above the folder asked from. */
+/** Where a package is really installed, any link followed: in the nearest `node_modules` that holds it, at or above `from`. */
 export function packageFolder(name: string, from: string): string {
   for (let dir = from; ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', name);

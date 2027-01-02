@@ -66,8 +66,8 @@ export const neverHandedOver = async (
 };
 
 /**
- * Lets go of a deposit the chain showed never landed, and ends its line in the journal; a line that cannot be marked
- * reads as may still arrive until its window passes.
+ * Lets go of a deposit the chain shows never landed, and marks its journal line ended. If the line cannot be marked, it
+ * reads as still able to arrive until its window passes.
  */
 export const overOnItsLine = async (doors: DepositDoors, vault: Hex, nonce: string, claim: string): Promise<void> => {
   await neverHandedOver(doors, vault, nonce, new Error('this deposit never landed.'), claim);

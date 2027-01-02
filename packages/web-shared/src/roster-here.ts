@@ -111,8 +111,8 @@ interface RosterRead {
 }
 
 /**
- * Every seat an active entry of the believed roster names, whether or not it has filed its own directory entry: a change
- * of the company's key waits until each can be given a copy. For a change of the key only.
+ * Every seat an active entry of the believed roster names, with or without a directory entry of its own. Used only for
+ * a change of the company's key, which waits until each of them can be given a copy.
  */
 const seatsAdmittedIn = (read: Pick<RosterRead, 'opened'>): ReadonlySet<string> =>
   new Set(
@@ -155,8 +155,8 @@ export const filerRefusedHere = (
 };
 
 /**
- * Whether a version is refused only for who filed it, read from the records and the directory, never a refusal's words.
- * A version they show withheld, changed or passed over is the service's doing, and is never followed.
+ * Whether a version is refused only because of who filed it, judged from the records and the directory and never from a
+ * refusal's words. A version shown withheld, changed or passed over is the service's doing and is never followed.
  */
 const refusedForItsFilerOnly = (
   here: Awaited<ReturnType<typeof directoryHere>>,
@@ -172,8 +172,8 @@ const refusedForItsFilerOnly = (
 };
 
 /**
- * This seat's own roster filing the company's records never named (its entry lost on the way), or null; every device
- * refuses it and none can follow an older one, so this seat enters it again. Read from the records, never a refusal.
+ * This seat's own roster filing that the company's records never named, its entry lost, or null. Every device refuses
+ * it and none can follow an older one, so this seat enters it again. Read from the records, never a refusal.
  */
 const ownRosterNeverEntered = (
   here: Awaited<ReturnType<typeof directoryHere>>,
@@ -374,8 +374,8 @@ const carriedHere = async (
 };
 
 /**
- * The entries a roster filed from here goes in with: while nothing is anchored, the founding state and roster first, as
- * the first anchor must hold them. Read before the roster is filed, so a version filed is always entered.
+ * The entries filed together with a roster. While nothing is anchored, the founding state and roster come first,
+ * because the first anchor must hold them. Read before the roster is filed, so whatever is filed is also entered.
  */
 export const withTheFoundingFirst = async (
   d: Pick<RosterDoors, 'accountId' | 'signingSecret' | 'view'>,

@@ -16,7 +16,7 @@ export function useStoreFollowed({ sayNow, setError, setPhase }: Hand, phase: Ph
   useEffect(() => {
     const store = walletStore();
     const follow = (): void => {
-      // Read as the store speaks: a forget can be over again before the screen is drawn.
+      // Read at the moment the store changes: a wallet that was forgotten may be back before the screen is drawn.
       const standing = store.standing();
       const { phase: open, busy: running } = now.current;
       if ('secret' in open && standing.forgotten.includes(walletIdOf(open.secret)))

@@ -34,8 +34,8 @@ const proposalMoved = (k: string): boolean =>
   k.startsWith('headers:');
 
 /**
- * A layer built from the chain's answers alone (`chain-read:`): only a proposal's write or a call sent to the chain
- * (`proposalMoved`, `chainMoved`) makes it stale, besides the view's `heldAgain` and its end.
+ * Whether a layer is built only from the chain's answers (`chain-read:`). It goes stale only after a proposal's write,
+ * a call sent to the chain, the view's `heldAgain`, or the view's end.
  */
 export const chainReadLayer = (k: string): boolean => k.startsWith('layer:chain-read:');
 
@@ -184,8 +184,8 @@ export const written = async <H extends HoldersStanding>(
 };
 
 /**
- * A header filed again as a repair, sent without the check and never ending the view; only a filing the service answered
- * as kept is taken as this device's own, so another seat's change it might stand in front of still stops the next write.
+ * Files a header again as a repair, without the check, and never ends the view. It is taken as this device's own only
+ * when the service says it kept it, so another seat's change it might hide still stops the next write.
  */
 export const refiled = async <H>(st: ViewState<H>, w: RecordWrite): Promise<boolean> => {
   if (st.ended !== null) return false;

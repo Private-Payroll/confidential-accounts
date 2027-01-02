@@ -49,7 +49,10 @@ const NEW_SECRET = '5e'.repeat(32);
 const NOW_COMMITMENT = 'c1'.repeat(32);
 const EARLIER_COMMITMENT = 'c0'.repeat(32);
 
-/** This signer's own copy as the worker hands it back: `secret` sealed to their key under the vault's commitment (none when null), and no copy under `written`'s. */
+/**
+ * This signer's own copy on the chain, as the worker hands it back: `secret` sealed to their key under the commitment
+ * the vault holds now, or none when it is null. Under the last commitment with every copy written there is none.
+ */
 const copyOnTheChain =
   (secret: string | null, written = NOW_COMMITMENT) =>
   async (i: { reader: string; of: 'commitment' | 'copies-written' }) =>

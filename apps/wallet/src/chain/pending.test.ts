@@ -9,18 +9,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { aBrowserWith } from '../testing/open-wallet.js';
 import { allKept, aSecondTab, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { letGoOfUnread, openSendsFrom, readSends, sendRecordsFor, understoodSend } from './pending.js';
-import { isAskedAbout, type PendingOutcome, recordOf, type SendDraft, sendsIn } from './send-record.js';
+import {
+  askedOf,
+  type AtThePress,
+  isAskedAbout,
+  isToCheck,
+  madeAgainSince,
+  type PendingOutcome,
+  type PendingSend,
+  recordOf,
+  type SendDraft,
+  sendsIn
+} from './send-record.js';
 
 const DAY_MS = 86_400_000;
 const PAYEE = 'mn_addr_stagenet1recipient';
 const PAYMENT = { recipientBech32: PAYEE, stars: 25_000_000n };
 const SENT = { name: 'sent', at: 1 } as const;
 const FAILED = { name: 'failed', at: 1, reason: 'the chain said no' } as const;
+const REFUSED = { name: 'failed', at: 1, reason: 'the node said no', atTheDoor: true } as const;
 const UNSEEN = { name: 'sent', at: 2, unseen: true } as const;
 const NEVER = { name: 'never', at: 3 } as const;
 const UNCONFIRMED = { name: 'unconfirmed', at: 4 } as const;
 const LET_GO = { name: 'let-go', at: 5 } as const;
-const NONE: ReadonlySet<string> = new Set();
+const NONE: AtThePress = new Map();
 
 const draft = (key = 'aa11', over: Partial<SendDraft> = {}): SendDraft => ({
   identifiers: [key, `${key}-b`],
@@ -134,7 +146,10 @@ describe('a record as this version of the wallet writes it', () => {
     "submittedAt": 1798500000000, "ttlAt": 1798503600000, "outcome": null, "understood": false
   }`;
   /** The same, with the part its money sits in, the DUST its fee is paid from and the block it was made at. */
-  const WRITTEN_NOW = WRITTEN.replace('"outcome"', '"parts": [1], "feeSpent": ["77"], "fromBlock": "9", "outcome"');
+  const WRITTEN_NOW = WRITTEN.replace(
+    '"outcome"',
+    '"parts": [1], "feeSpent": ["77"], "fromBlock": "9", "again": [], "outcome"'
+  );
 
   it.each([
     ['without its fee and its block', WRITTEN],
@@ -161,7 +176,7 @@ describe('the same payment, to one person for one amount', () => {
   it('is refused at the press and at the write while it has no outcome, and another one is not', async () => {
     await records.write(draft(), NONE);
     await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
-    await expect(records.write(draft('bb22'), new Set(['aa11']))).rejects.toMatchObject({ code: 'on-its-way' });
+    await expect(records.write(draft('bb22'), new Map([['aa11', null]]))).rejects.toMatchObject({ code: 'on-its-way' });
     expect(await keysKept()).toEqual(['aa11']);
     expect(await records.atThePress({ ...PAYMENT, stars: 25_000_001n })).toEqual(NONE);
     expect(await records.atThePress({ ...PAYMENT, recipientBech32: 'mn_addr_stagenet1other' })).toEqual(NONE);
@@ -171,7 +186,7 @@ describe('the same payment, to one person for one amount', () => {
     await records.write(draft(), NONE);
     await records.settle('aa11', SENT);
     const before = await records.atThePress(PAYMENT);
-    expect([...before]).toEqual(['aa11']);
+    expect([...before.keys()]).toEqual(['aa11']);
     await records.write(draft('bb22'), before);
     expect(await kept()).toHaveLength(2);
   });
@@ -368,7 +383,7 @@ describe('the same payment, after each end of the first', () => {
       .of(id)
       .change([row], () => ({ put: [row], answer: undefined }));
     /* RED WHEN: a person who had pressed Understood before is refused with nothing on the screen to press. */
-    expect([...(await records.atThePress(PAYMENT))]).toEqual(['aa11']);
+    expect([...(await records.atThePress(PAYMENT)).keys()]).toEqual(['aa11']);
   });
 
   it('let go in one tab as the other hears that it landed, ends as landed in either order', async () => {
@@ -390,7 +405,7 @@ describe('the same payment, after each end of the first', () => {
 /** Every end a payment can have, and whether it still travels to another device once the person has seen it. */
 const ENDS: Readonly<Record<PendingOutcome['name'], readonly PendingOutcome[]>> = {
   sent: [SENT, UNSEEN, { ...SENT, overrules: true }, { ...UNSEEN, overrules: true }],
-  failed: [FAILED],
+  failed: [FAILED, REFUSED],
   never: [NEVER],
   unconfirmed: [UNCONFIRMED, { ...UNCONFIRMED, feeGone: true }],
   'let-go': [LET_GO]
@@ -417,5 +432,100 @@ describe('what the store says of a payment and what the wallet says of it', () =
       .read([{ kind: WalletKinds.sends, under: [] }]);
     const rows = (found ?? []).map((row) => ({ ...row, whole: true as const, value: record }));
     expect(sendsIn(rows).records).toHaveLength(1);
+  });
+});
+
+describe('a payment the node refused at its door', () => {
+  const one = async () => (await kept())[0];
+
+  it('stays open: what the chain says of it later stands, also where the person has seen it refused', async () => {
+    await records.write(draft(), NONE);
+    await records.settle('aa11', REFUSED);
+    await understoodSend(secret, 'aa11');
+    /* RED WHEN: a dishonest node's "refused" ends the watch, so a payment that lands after all is never told. */
+    expect(isAskedAbout((await one())!)).toBe(true);
+    await records.settle('aa11', SENT);
+    expect(await one()).toMatchObject({ outcome: { name: 'sent', overrules: true }, understood: false });
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'landed-after-all' });
+  });
+
+  it('is asked about until well past its deadline, and then no more', async () => {
+    const record = { ...recordOf(draft('aa11', { ttlAt: 1_000_000 }), 0), outcome: REFUSED };
+    expect(isAskedAbout(record, 1_000_000)).toBe(true);
+    /* RED WHEN: the chain is asked for ever about a payment that can land no more. */
+    expect(isAskedAbout(record, 1_000_000 + 2 * 60 * 60_000)).toBe(false);
+  });
+
+  it('may be made again at once, with what the chain is to be asked first', async () => {
+    await records.write(draft(), NONE);
+    await records.settle('aa11', REFUSED);
+    const [record] = await kept();
+    /* RED WHEN: one refused in another tab since the press is asked about by nobody before this one leaves. */
+    await expect(records.write(draft('bb22'), NONE)).rejects.toMatchObject({ code: 'tried-since' });
+    /* RED WHEN: an honest refusal holds the payment, or the second one goes with nobody asked about the first. */
+    expect([...(await records.atThePress(PAYMENT))]).toEqual([['aa11', askedOf(record!)]]);
+    await records.settle('aa11', UNCONFIRMED);
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'not-confirmed' });
+  });
+});
+
+describe('a payment that came from another device', () => {
+  const came = (outcome: PendingOutcome | null, understood = false): PendingSend => ({
+    ...recordOf(draft('aa11', { ttlAt: Date.now() }), 0),
+    outcome,
+    understood
+  });
+  it('is to be checked before it is made again while it may have gone through, and no more once that is settled', () => {
+    /* RED WHEN: one the node alone refused is left out, so nothing on the new device says that it may still land. */
+    expect([null, REFUSED, UNSEEN, UNCONFIRMED].map((o) => isToCheck(came(o, true)))).toEqual([true, true, true, true]);
+    /* RED WHEN: a payment whose end is known is listed among those to check. */
+    expect([FAILED, SENT].map((o) => isToCheck(came(o)))).toEqual([false, false]);
+    expect(isToCheck({ ...came(REFUSED), ttlAt: 0 })).toBe(false);
+  });
+});
+
+describe('a payment made again', () => {
+  const again = async () => madeAgainSince(await kept(), 'aa11')?.key;
+
+  it('stands for the first from the moment it is written until it ends so that it too may be made again', async () => {
+    await records.write(draft(), NONE);
+    await records.settle('aa11', NEVER);
+    expect(await again()).toBeUndefined();
+    await records.write(draft('bb22'), await records.atThePress(PAYMENT));
+    /* RED WHEN: the first one's card goes on saying that it can be paid again while the second is on its way, or sent. */
+    expect(await again()).toBe('bb22');
+    await records.settle('bb22', REFUSED);
+    /* RED WHEN: a person stays unpaid on the word of a second payment that failed. */
+    expect(await again()).toBeUndefined();
+    await records.settle('bb22', SENT);
+    expect(await again()).toBe('bb22');
+  });
+
+  it('leaves no trace on the first when it is taken back before it left', async () => {
+    await records.write(draft(), NONE);
+    await records.settle('aa11', NEVER);
+    await records.write(draft('bb22'), await records.atThePress(PAYMENT));
+    await records.takeBack('bb22');
+    expect(await again()).toBeUndefined();
+  });
+
+  it("is kept past its own day while the first one's card is up, and goes once it is not", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await records.write(draft(), NONE);
+      await records.settle('aa11', NEVER);
+      await records.write(draft('bb22'), await records.atThePress(PAYMENT));
+      await records.settle('bb22', SENT);
+      await understoodSend(secret, 'bb22');
+      vi.setSystemTime(Date.now() + 3 * 24 * 60 * 60_000);
+      await records.write(draft('cc33', { stars: 1n }), NONE);
+      /* RED WHEN: the second one's record goes a day after its end, and the first one's card says again that it can be paid. */
+      expect(await again()).toBe('bb22');
+      await understoodSend(secret, 'aa11');
+      await records.write(draft('dd44', { stars: 2n }), NONE);
+      expect((await keysKept()).sort()).toEqual(['cc33', 'dd44']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

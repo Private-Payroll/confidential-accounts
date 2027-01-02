@@ -16,6 +16,7 @@ import {
   hereAndThere,
   indexerOf,
   inFlightInMemory,
+  lookedAtAround,
   pacing,
   serviceFrom,
   type StandInService,
@@ -116,6 +117,14 @@ describe('A PUBLIC PAYMENT OUT', () => {
     /* RED WHEN: public money is paid out of a vault the service named and the account never adopted. */
     await expect(payPubliclyFromCompanyVault(d, order())).rejects.toThrow(/not one your company's account has adopted/);
     expect(log.filter((l) => l.startsWith('build') || l.startsWith('sent'))).toEqual([]);
+  });
+
+  it('A PUBLIC PAYMENT IS TOLD ON THE CHAIN BY THE ACCOUNT RECORDING IT, SO NOBODY PAYS ITS FEE AGAIN', async () => {
+    const looks: (readonly [boolean, boolean])[] = [];
+    const over = doorsFor([], [false, true]);
+    await payPubliclyFromCompanyVault({ ...over, handOver: lookedAtAround(over.handOver, looks) }, order());
+    /* RED WHEN: a payment not made is taken as made, or one made is paid a fee for again. */
+    expect(looks).toEqual([[false, true]]);
   });
 
   it("A PUBLIC PAYMENT IS BUILT ON THE BLOCK THIS DEVICE READ AT THE WALLET'S INDEXER", async () => {

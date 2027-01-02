@@ -207,6 +207,8 @@ export type SendState =
   | {
       readonly name: 'failed';
       readonly message: string;
+      /** Only the node refused it, so it may still land. */
+      readonly atTheDoor?: true;
       readonly details?: string;
       readonly identifiers: readonly string[];
       readonly facts: SendFacts;
@@ -258,7 +260,7 @@ export interface SendDoors {
   readonly inHand: ChoosesCoins;
   /** Saves the wallet with this payment in it, just before it is submitted. */
   readonly saveNow?: () => Promise<boolean>;
-  /** Told of the node's refusal, with the DUST the payment spent. */
+  /** Called when the node refuses the payment, with the DUST it spent. */
   readonly refused?: RunningWallet['refused'];
   /** The payment's record: looked at when Send is pressed, written before it is submitted, settled with its outcome. */
   readonly pending: SendRecords;

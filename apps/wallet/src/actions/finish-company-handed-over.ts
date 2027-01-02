@@ -1,4 +1,4 @@
-/** A company's creation recorded with our service, and each transaction of it sent by this wallet, its ending told. */
+/** Records a company's creation with our service and sends each of its transactions from this wallet. */
 import type { CreationUpdate } from 'midnight-identity/profile/contract-keys';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { canNoLongerLand, mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
@@ -28,8 +28,8 @@ const notRecorded = async <K, I, U extends CreationUpdate>(
 };
 
 /**
- * Records the creation as it is kept. A deploy our service never held stops here, before any payer: the company would
- * be on the chain at an address our service does not know. Once it held one, nothing stops for it.
+ * Records the creation with our service before any payer is asked. If it never held this deploy, the action stops, as
+ * the company would be at an address the service does not know; once it has held one, a failure stops nothing.
  */
 export const recordedWithUs = async <K, I, U extends CreationUpdate>(
   run: CreationRun<K, I, U>,
@@ -47,7 +47,9 @@ export const recordedWithUs = async <K, I, U extends CreationUpdate>(
   if (copy.carriedAgain) run.press.newestUnrecorded = true;
 };
 
-/* What the person reads of a send that did not land, by what may still happen to it; `left` is its life from now, ms. */
+/*
+ * The words for a send that did not land, by what may still happen to it. `left` is how long it can still land, in ms.
+ */
 const notLanded = <K, I, U extends CreationUpdate>(
   run: CreationRun<K, I, U>,
   e: unknown,
@@ -67,7 +69,7 @@ const notLanded = <K, I, U extends CreationUpdate>(
   return new StepRefused(why(handed ? 'may-be-sent' : 'not-sent', { says }));
 };
 
-/** The creation keeps its own record of what was sent, so nothing more is kept as a fee is asked for. */
+/** Nothing more is saved when a fee is asked for, because the creation already records what was sent. */
 const kept = (heldBefore: boolean): CallKept => ({
   heldBefore,
   feeAdded: async () => undefined,
@@ -75,8 +77,8 @@ const kept = (heldBefore: boolean): CallKept => ({
 });
 
 /**
- * Sends one transaction of the creation from this wallet: our service asked for its fee, the person's own DUST after.
- * One that did not land is told by what may still happen, unless `landed` reads on the chain what it was sent for.
+ * Sends one transaction of the creation from this wallet. Our service is asked for the fee first, then the person's own
+ * DUST. `landed` reads the chain before the person is asked for a fee, and before they are told that it did not land.
  */
 export const sentFromHere = async <K, I, U extends CreationUpdate>(
   run: CreationRun<K, I, U>,
@@ -92,10 +94,10 @@ export const sentFromHere = async <K, I, U extends CreationUpdate>(
   const over = handOverMarked(handOverOfAStep(ctx, step), handed);
   const heldBefore = press.mayHaveGone && call.kind !== 'account-call';
   try {
-    await handedOver(over, { tx, call, before: RECORDED_ALREADY, kept: kept(heldBefore) });
+    await handedOver(over, { tx, call, before: RECORDED_ALREADY, kept: kept(heldBefore), shown: landed });
   } catch (e) {
     if (e instanceof StepRefused) throw e;
-    /* An earlier copy, or this one after all, may be what the chain holds: then the creation goes on. */
+    /* An earlier copy, or this one after all, may be on the chain already. Then the creation goes on. */
     const there = landed().catch(() => {
       /* A chain not read shows nothing landed. */
       return false;

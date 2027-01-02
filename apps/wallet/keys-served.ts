@@ -4,8 +4,10 @@ import type { Plugin } from 'vite';
 
 import { KEYS_DIR } from './scripts/vendor-places.mjs';
 
-/** A key whole, asked for again each time since an old one proves nothing; for anything else a plain 404 that nothing
- * keeps, since one kept would stop a person's payments after the key is there. */
+/**
+ * Answers a key file whole, checked for a newer one each time, because an outdated key makes proofs the chain refuses.
+ * Any other path gets a 404 never cached: a cached one would go on stopping payments once the key is there.
+ */
 export function keysFrom(folder: string) {
   const keys = express();
   keys.disable('x-powered-by');
@@ -23,14 +25,20 @@ export function keysFrom(folder: string) {
     res.status(404).set('Cache-Control', 'no-store').type('text').send('This wallet has no such key.');
   };
   keys.use(notThere);
-  /* Four parameters are how a handler of failures is known: a file that cannot be read is as good as not there. */
+  /*
+   * Express recognises an error handler by its four parameters, so all four stay. A file that cannot be read is
+   * answered as a missing one.
+   */
   keys.use((_failure: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     notThere(req, res);
   });
   return keys;
 }
 
-/** The plugin that has both servers answer them. The build leaves them out: they are copied nowhere. */
+/**
+ * A Vite plugin that serves the keys from the development server and the preview server. It copies no key into the
+ * build.
+ */
 export function keysServed(folder: string = KEYS_DIR): Plugin {
   return {
     name: 'keys-served',

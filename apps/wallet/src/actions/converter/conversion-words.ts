@@ -51,7 +51,7 @@ const words = (key: string, values?: Values): Words => ({
   ...(values === undefined ? {} : { values })
 });
 
-/** How a token is told to a person: by the name it has on our list, or as one nobody here knows. */
+/** How a token is described to a person: by its name on our list, or as one we do not know. */
 interface Told {
   readonly symbol: string;
   readonly figure: string;
@@ -90,7 +90,10 @@ function whatMoves(direction: Direction, moved: Moved): readonly Words[] {
   ];
 }
 
-/** Before the passkey. Whose address it is can only be read with the wallet open, so the account is named by the pick below. */
+/**
+ * What is shown before the passkey. The account's address can be read only once the wallet is open, so here the account
+ * is the one picked below.
+ */
 function linesBefore(direction: Direction, asked: Asked): readonly Words[] {
   if (asked.isLook) {
     const known = toldOf(asked);
@@ -135,11 +138,11 @@ export function linesAsked(about: AboutToSend): readonly Words[] {
   ];
 }
 
-/** What became of the one before, said with the question for the next. */
+/** What became of the earlier payment, shown with the question about the next one. */
 export const earlierEnded = (moved: Moved, became: ConversionEnd['became']): Words =>
   either(toldOf(moved), `asks.earlier-${became}`, moved.amount);
 
-/** Every reason for which a run stops, in one word: a state it ended in, or why it went no further. */
+/** Every reason a run can stop, in one word: the state it ended in, or why it got no further. */
 export type WhyStopped = ConversionStop | Exclude<ConversionState, 'landed'> | 'stopped' | 'not-looked';
 
 /** Why an action stopped, as the window says it. The page reads the word itself and nothing else. */
@@ -154,11 +157,11 @@ const refusedAsNight = (direction: Direction, { token }: Moved): Said | null =>
     ? { title: words('night.title'), lines: [words('night.why'), words('night.nothing-sent')] }
     : null;
 
-/** Which account a landed conversion is in. Only this wallet's window says it: the page is never told. */
+/** Which account a converted amount is now in. Only the wallet's window says this; the page is never told. */
 export const landedIn = (direction: Direction, account: string): Words =>
   words(`over.landed-${direction}-in`, { account });
 
-/** A stop and an end that nobody planned have no words of their own: what is true then is how the conversion stands. */
+/** The action was stopped or failed without words of its own, so the window says how the conversion stands. */
 function cutShort(direction: Direction, state: ConversionState | undefined, why: ActEnded['why']): Words {
   if (state === undefined || state === 'landed') return words('why.not-looked');
   if (state !== 'not-sent') return whyWords(state, direction);
@@ -168,11 +171,11 @@ function cutShort(direction: Direction, state: ConversionState | undefined, why:
 /** What the window says once it is over, by how the conversion stands and never by what a library said of it. */
 function saidAtTheEnd(direction: Direction, moved: Moved, ended: ActEnded, says: Words | null): Said {
   const told = CONVERSION_STATES.find((state) => state === ended.outcome?.['state']);
-  /* An end that was withheld keeps its count: what this wallet sent may still arrive, whatever else is not known. */
+  /* If the page was not given the end, the count is still there: something this wallet sent may yet arrive. */
   const state = told ?? (ended.unconfirmed > 0 ? 'may-still-land' : undefined);
   const known = toldOf(moved);
   const its = either(known, `shown.payment-${direction}`, moved.amount);
-  /* A name is in the payment's own line, and an id has one to itself. */
+  /* The payment's line already names a token that has a name. A token with only an id gets a line for it. */
   const which = known === null ? [its, words('over.token', { token: moved.token })] : [its];
   if (state === 'landed')
     return {

@@ -16,7 +16,7 @@ export { readOutcome } from './act-channel.js';
 export type { ReadKeysReleased } from './read-keys-release.js';
 
 /** How a request gets in and the answer gets out: the one value this channel trusts is the browser's `MessageEvent.origin`, handed to `parseAsk` with the untouched message.
- * It branches on no kind of ask but `act`, which hands the page transactions and sealed saved keys one at a time and hears what the page did with each. */
+ * It treats every kind of ask alike except `act`, which hands the page sealed saved keys and calls to the service, one at a time, and hears the answer to each. */
 
 export const READY_PING = 'midnight-identity/wallet-ready/v1';
 
@@ -298,7 +298,7 @@ const answeredIn = (view: ChannelWindow): Set<string> => {
   return answered;
 };
 
-/** Listens for one request and answers it once; a second is ignored, and after an `act` ask only the page's word on what it did with a transaction or saved keys is heard, from the same window and origin.
+/** Listens for one request and answers it once; a second is ignored, and after an `act` ask only the page's answers about saved keys and calls are heard, from the same window and origin.
  * A page saying it will not ask ends the channel the same way. */
 export function listen(
   view: ChannelWindow,

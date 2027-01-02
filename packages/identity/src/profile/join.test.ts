@@ -65,10 +65,9 @@ const joinIn = (ask: ReturnType<typeof parseAsk>): JoinRequest => {
 
 describe('a join is one of the kinds this wallet answers', () => {
   it('THE KIND IS IN `ASK_KINDS`, AND IT IS APPENDED RATHER THAN INSERTED', () => {
-    /* The order is read out onto a screen by `namedKinds`. Appending is what
-     * keeps the sentence the other three kinds already produced unchanged. */
-    /* `keyring` was appended after it, so `join` is still fourth and the four
-     * before it are still where they were. */
+    /*
+     * The order is read out on a screen by `namedKinds`, so a new kind goes at the end.
+     */
     expect(ASK_KINDS.slice(0, 4)).toEqual(['disclosure', 'sign-in', 'unlock', 'join']);
   });
 

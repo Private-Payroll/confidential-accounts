@@ -4,8 +4,8 @@ import { bare, type SubmittedTransaction } from '../midnight/account-deploy.js';
 import { refusalForProven, refusalUnlessOnlyACallTo } from './proven-submission.js';
 
 /**
- * Why a call is not one taking the seat of a proposal open on the account, or null. The chain takes the seat only
- * with that proposal's own invitation, which the call closes: this service never knows which proposal it was.
+ * Why a call does not take the seat that one open proposal on the account offers, or null. The chain seats only the
+ * holder of that proposal's own invitation, and the call closes it; this service never learns whose it was.
  */
 export const seatCallRefusal = (
   tx: SubmittedTransaction,

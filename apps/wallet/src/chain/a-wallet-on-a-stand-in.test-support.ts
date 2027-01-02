@@ -67,7 +67,7 @@ export function aWalletHere(): WalletHere {
 
 const neverAnswers = (): Promise<never> => new Promise(() => undefined);
 
-/** Proves what holds no proof, which is all a payment of public coins with no fee holds. */
+/** A prover for a public payment with no fee, which has no proof in it: asked for a real proof, it fails. */
 export const doorsHere = (services: WalletDoors['services'] = {}): Required<WalletDoors> => {
   const nothingToProve = () => Promise.reject(new Error('this payment holds no proof'));
   return {
@@ -87,7 +87,7 @@ export const doorsHere = (services: WalletDoors['services'] = {}): Required<Wall
   };
 };
 
-/** The library's records of sends, kept nowhere, whose state fails when `records` does. */
+/** Stands in for the library's history of sends: it stores nothing, and its state fails when `records` does. */
 export const recordsThatFail = (records: Observable<{ records: never[] }>) => {
   const done = async (): Promise<void> => undefined;
   return {

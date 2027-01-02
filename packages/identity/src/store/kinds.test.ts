@@ -68,7 +68,9 @@ it('sends to another device every payment whose end is not known or not told, wh
     unseen: payment({ name: 'sent', at: 5, unseen: true }),
     overrules: payment({ name: 'sent', at: 5, overrules: true }),
     never: payment({ name: 'never', at: 5 }),
-    letGo: payment({ name: 'let-go', at: 5 })
+    letGo: payment({ name: 'let-go', at: 5 }),
+    madeAnEarlierOneAgain: { ...payment({ name: 'sent', at: 5 }, true), again: ['b'] },
+    refusedByTheNode: payment({ name: 'failed', at: 5, reason: 'refused', atTheDoor: true }, true)
   };
   /* RED WHEN: a payment that may have landed after its hour can be made a second time on the new device. */
   for (const row of Object.values(ends)) expect(what(row)).toBe(row);

@@ -14,7 +14,7 @@ import { adoptionSaltOf } from 'vaults-core/midnight/vault-start.js';
 import { ViewEnded } from './company-view-probe.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { raiseTold } from './governed-call-on-device.js';
-import { handedOver, type HandOver, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
+import { handedOver, type HandOver, type ShownAlready, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import type { MoneyOnChain } from './money-on-chain.js';
 import { closedAs } from './proposal-standing-here.js';
 import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
@@ -213,8 +213,10 @@ async function nothingOnItsWay(doors: RetireDoors, vault: Hex): Promise<void> {
   await paymentSettledFirst(doors, vault);
 }
 
-/** How many runs open on the chain are this vault's, by the records this device believes; null when either cannot be
- * read, or an open run has no record here, since it may be this vault's. */
+/**
+ * How many runs open on the chain belong to this vault, by the records this device believes. Null when either cannot be
+ * read, or when an open run has no record here, because it may be this vault's.
+ */
 async function openRunsHere(doors: CreateVaultDoors, vault: Hex): Promise<number | null> {
   const p = doors.proposals;
   try {
@@ -323,6 +325,15 @@ export async function retiredBy(doors: CreateVaultDoors, named: RetireNamed): Pr
   return found.round.chainId;
 }
 
+const isClosed = (r: RoundOnChain): boolean => r.held === 'closed';
+const retireApproved = (r: RoundOnChain): boolean => r.approvedHere === true || isClosed(r);
+
+/** One look at whether the chain shows `seen` of the retire. */
+const retireShows =
+  (doors: CreateVaultDoors, found: RetireFound, seen: (r: RoundOnChain) => boolean): ShownAlready =>
+  async () =>
+    seen(await roundHere(doors, found.vault, found.round.chainId));
+
 /** Reads the retire again until `seen` holds, within the doors' wait; refuses once the wait is over. */
 async function untilTheRetireShows(
   doors: CreateVaultDoors,
@@ -380,6 +391,7 @@ export async function retireRaisedHere(
           half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: ZERO_HEX }
         },
         heldNow: held,
+        shown: held,
         sentUnder: (id: string) => {
           under = id;
         }
@@ -448,14 +460,10 @@ export async function approveRetireHere(
   await handedOver(doors.handOver, {
     tx,
     call: { kind: 'account-call', contract: String(doors.account), circuit: 'approve' },
-    before: THE_CHAIN_IS_THE_RECORD
+    before: THE_CHAIN_IS_THE_RECORD,
+    shown: retireShows(doors, found, retireApproved)
   });
-  await untilTheRetireShows(
-    doors,
-    found,
-    'approving the retire',
-    (n) => n.approvedHere === true || n.held === 'closed'
-  );
+  await untilTheRetireShows(doors, found, 'approving the retire', retireApproved);
   return 'approved';
 }
 
@@ -483,7 +491,7 @@ export async function carryRetireHere(
     refuseUnprovable(doors);
     await nothingOnItsWay(doors, found.vault);
     await retireSent(doors, found);
-    const shown = await untilTheRetireShows(doors, found, 'the retire', (n) => n.held === 'closed');
+    const shown = await untilTheRetireShows(doors, found, 'the retire', isClosed);
     if (!carriedOut(shown)) throw closedNotCarried();
   }
   const said = await retireWrittenDown(doors, found);
@@ -504,7 +512,8 @@ async function retireSent(doors: RetireDoors, found: RetireFound): Promise<void>
   } catch (e) {
     throw new RetireRefused(`the retire could not be built in your wallet (${saidWithoutStop(e)}). Nothing was sent.`);
   }
-  await toChain(tx, { kind: 'vault-retire', contract: found.vault, circuit: 'retire', account });
+  const call = { kind: 'vault-retire', contract: found.vault, circuit: 'retire', account } as const;
+  await toChain(tx, call, undefined, retireShows(doors, found, isClosed));
 }
 
 /** Writes the retire down as carried out; a sentence saying why it is not, or null. */

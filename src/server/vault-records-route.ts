@@ -1,5 +1,7 @@
-/** Where the server keeps a vault's sealed records, and nothing here can open one: each filing's signature is checked first, and who
- * may read or file is a required argument with no default, asked behind the sign-in; the reading device checks the key is the filer's. */
+/**
+ * Where the server keeps a vault's sealed records, which nothing here can open. Each filing's signature is checked
+ * first. The caller must say who may read and file; the reading device checks that the signing key is the filer's.
+ */
 import express from 'express';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
@@ -28,11 +30,16 @@ import { entriesSentWith, notEnteredSaid } from './entered-with-its-filing.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { companyScopeOf } from './request-scope.js';
 
-/** How large a filed record may be: a journal, sealed whole on every write and growing about half a kilobyte a line, keeps
- * about a hundred thousand lines (a one-megabyte body stopped a fifty-person payroll's journal in under two years). */
+/**
+ * How large a filed record may be. A journal is sealed whole on every write and grows by about half a kilobyte a line,
+ * so this holds about a hundred thousand lines.
+ */
 export const VAULT_RECORD_BODY_LIMIT = '64mb';
 
-/** Whether this member of the checked company may read, or file, these records of this vault, answered once for the vault. */
+/**
+ * Whether this member of the checked company may read, or file, these records of this vault. One answer covers all the
+ * records asked for.
+ */
 export type MayTouchVaultRecords = (
   scope: CompanyWriteScopeOf,
   person: string,
@@ -44,7 +51,10 @@ export type MayTouchVaultRecords = (
 
 const vaultRecordAsked = z.object({ vault: z.unknown(), record: z.unknown(), every: z.boolean().optional() }).strict();
 
-/** The vault records a list read names, each vault and record checked as the single routes check the path's, or why it names none. */
+/**
+ * The vault records a list read asks for, each vault and record checked as the single routes check their paths; or why
+ * the body names none.
+ */
 const vaultRecordsAsked = (body: unknown): readonly VaultRecordAsked[] | string => {
   const entries = listAsked(body, 'records', vaultRecordAsked);
   if (entries === null) return 'this is not a list of vault records to read';
@@ -64,7 +74,7 @@ export interface VaultRecordsKept {
   under(scope: CompanyWriteScopeOf): VaultRecordsUnder;
 }
 
-/** Said to a member when the vault is not kept here as their company's: which vault is never said by its address. */
+/** Shown to a member when the vault is not recorded here as their company's. It never gives the vault's address. */
 const NOT_RECORDED =
   'our service has not recorded this vault as one of this company\x27s yet. If it is still being set up, press Finish on it, and it is recorded then.';
 
@@ -255,7 +265,10 @@ export const vaultRecordsRoutes = (deps: {
       return filer;
     });
     if (!g || sealed === undefined) return;
-    /* The entry goes in the write that files the record: a filing kept without it stops every payment of its vault. */
+    /*
+     * The entry goes in the same write as the record, because a record filed without its entry stops every payment from
+     * its vault.
+     */
     const sent: unknown =
       typeof req.body === 'object' && req.body !== null ? Reflect.get(req.body, 'entries') : undefined;
     const own = vaultRecordEntry(g.record, sealed);
@@ -265,8 +278,10 @@ export const vaultRecordsRoutes = (deps: {
       res.status(422).json(refusal);
       return;
     }
-    /* The version this filing may take, from the newest filed: the store decides again, atomically, when it files; this answers
-       the two ordinary refusals in the words both ends share before anything is sent to it. */
+    /*
+     * The version this filing may take, from the newest one filed. The store decides again, atomically, when it files;
+     * checking first lets the two ordinary refusals be given in the words the page and the service share.
+     */
     let newest: SealedPool | null;
     try {
       newest = await g.store.get(g.vault);

@@ -1,6 +1,6 @@
 /**
- * A vault's spending policies as this wallet's seat reads and files them. Only an act that sets a policy is given the
- * filing door, which signs with the seat; a payment, or an approval of another seat's policy, files none.
+ * Reads and files a vault's spending policies with this wallet's seat. Only an act that sets a policy is given a way to
+ * file; a payment or an approval is not.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
@@ -15,8 +15,7 @@ import { StepRefused } from './definition.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 
 /**
- * Files one version of a policy's sealed record through the step's view, signed with this wallet's seat and judged as
- * every company record it files is, with its entry.
+ * Files one version of a policy, signed with this wallet's seat, and enters it in the company's records.
  */
 const policyFiledBy =
   (r: CompanyReach) =>
@@ -27,8 +26,8 @@ const policyFiledBy =
   };
 
 /**
- * Many versions of policies' sealed records filed as one checked batch through the step's view, each signed with this
- * wallet's seat and sent with its entry (`filedTogetherThrough`).
+ * Files several versions of policies as one batch, each signed with this wallet's seat and entered
+ * (`filedTogetherThrough`).
  */
 const policiesFiledTogetherBy =
   (r: CompanyReach): NonNullable<SpendingPoliciesReach['fileEach']> =>

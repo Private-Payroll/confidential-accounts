@@ -155,8 +155,10 @@ export interface SecretRun {
   readonly path: readonly SumStep[];
 }
 
-/** A secret run for a vault, from the secret it sets, the seats' published sealing keys it is sealed to and the
- * commitment it replaces; the run's leaf binds `previous`, so it sets its secret only over that one. */
+/**
+ * A run that sets a vault's secret, made from the secret, the seats' published sealing keys and the commitment it
+ * replaces. The run's leaf binds `previous`, so it can set its secret only in place of that one.
+ */
 export function secretRunOf(
   circuits: { readonly vault: VaultStartPure; readonly account: AccountStartPure },
   input: {
@@ -327,8 +329,10 @@ export interface RoundStanding {
   readonly approvals: number;
   /** How many approvals carrying it out needs now. */
   readonly needed: number;
-  /** A governance round outrun by a removal, which the account never carries out; always false for a run, whose bar rises
-   * instead (`needed`). */
+  /**
+   * A governance proposal that a removal has overtaken, which the account will never carry out. Always false for a run,
+   * because a removal raises the approvals it needs instead (`needed`).
+   */
   readonly stale: boolean;
   /** Read at a time: a governance round open past its deadline, or too near it for an approval sent now to reach the chain. */
   readonly expired?: true;
@@ -364,8 +368,10 @@ export interface StartStanding {
     readonly held: Hex;
     /** Every identity the account holds this run under, over any window, landed whether or not in its window now. */
     readonly landed: readonly Hex[];
-    /** Asked with secrets to try: the one last fully written, which a replacement carries; null when none was, `unheld`
-     * when none handed over is it. */
+    /**
+     * Given when secrets were handed over to try: the one the vault last wrote in full, which a replacement carries.
+     * Null when none was ever written in full, `unheld` when it is none of those handed over.
+     */
     readonly earlier?: { readonly secret: Hex } | { readonly unheld: true } | null;
     /** The approved root of copies on the chain is this run's. */
     readonly rootIsThisRuns: boolean;
@@ -418,8 +424,10 @@ export const standingOf = (
   };
 };
 
-/** The run a read reports: the one under `wanted`, else the first in its window, else the last; two runs of one secret
- * can be open at once, so the ledger's order must not decide. */
+/**
+ * The run a read reports: the one under `wanted`, or else the first whose window is open, or else the last. Two runs of
+ * one secret can be open at once, so the order the ledger lists them in must not decide.
+ */
 export const runFor = <R extends { readonly proposal: Hex; readonly inWindow: boolean }>(
   runs: readonly R[],
   wanted?: Hex
@@ -474,8 +482,10 @@ const secretRunsOn = (
   return runs;
 };
 
-/** How far a vault's start or secret run has got on one block of both ledgers; a run raised before a removal
- * (`beforeARemoval`) seals copies to former seats, so a device never approves or carries it. */
+/**
+ * How far a vault's start or secret run has got, read from both ledgers at one block. `beforeARemoval` marks a run
+ * raised before a signer was removed: its copies go to seats that are gone, so no device approves it or carries it out.
+ */
 export function startStandingOf(
   circuits: { readonly vault: VaultStartPure; readonly account: AccountStartPure },
   input: {

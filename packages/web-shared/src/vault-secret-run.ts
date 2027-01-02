@@ -46,6 +46,7 @@ import {
   proposedAndWrittenDown,
   raisedAndShown,
   sent,
+  shownNow,
   standingNow,
   type StartStanding,
   untilTheChainShows,
@@ -57,7 +58,9 @@ import type { SecretRunOnTheWire } from './vault-worker-client.js';
 /** A run of the secret run as the account holds it, as a vault's start reads it. */
 type RunOnChain = NonNullable<NonNullable<StartStanding['standing']['secret']>['run']>;
 
-/** A run's window, as a read of the chain names it: the run read is then that one, whatever else the chain holds. */
+/**
+ * A run's window. Once a read of the chain names it, the read is about that run, whatever other runs the chain holds.
+ */
 type Window = { readonly opensAt: bigint; readonly closesAt: bigint };
 const windowOf = (r: { readonly opensAt: string | bigint; readonly closesAt: string | bigint }): Window => ({
   opensAt: BigInt(r.opensAt),
@@ -148,20 +151,16 @@ export async function everyCopyWritten(
         parameters: at.chain.parameters
       })
     );
+    const written = (n: StartStanding) => n.standing.secret?.written[place] === true;
     await sent(vault, 'writing a sealed copy of its secret', () =>
       handedOver(doors.handOver, {
         tx,
         call: { kind: 'vault-copy', contract: vault, circuit: 'writeSecretCopy' },
-        before: THE_CHAIN_IS_THE_RECORD
+        before: THE_CHAIN_IS_THE_RECORD,
+        shown: shownNow(doors, vault, written, secret)
       })
     );
-    at = await untilTheChainShows(
-      doors,
-      vault,
-      'writing a sealed copy of its secret',
-      (n) => n.standing.secret?.written[place] === true,
-      secret
-    );
+    at = await untilTheChainShows(doors, vault, 'writing a sealed copy of its secret', written, secret);
   }
   if (at.standing.secret?.started !== true) {
     at = await untilTheChainShows(
@@ -234,8 +233,8 @@ async function startTheSecretAgain(
 }
 
 /**
- * Raises the secret run once, never beside another signer's run that may still set a secret and never while the chain holds one open.
- * The copies tree is kept in this wallet first; the answer is where it stands once the chain holds it.
+ * Raises the secret run once: never beside another signer's run that may still set a secret, nor while the chain holds
+ * one open. The tree of copies is kept in this wallet first. Returns where the start stands once the chain holds it.
  */
 async function secretRunRaisedHere(
   doors: CreateVaultDoors,
@@ -260,6 +259,7 @@ async function secretRunRaisedHere(
   if (first) await stillTheNewestFiled(doors, vault, secret, 'its first secret run');
   await runKeptHere(doors, vault, run);
   const id = raise.proposal;
+  const raised = (n: StartStanding): boolean => landedOrSet(n, id);
   /* The secret goes only to the call built here (`made`); the record is sealed from the run's public parts and copies. */
   const { at, said } = await raisedAndShown(
     doors,
@@ -288,9 +288,10 @@ async function secretRunRaisedHere(
         half: { assetId: run.asset, changeAmount: '0', changeBatchDigest: ZERO_HEX },
         made: madeOf(vault, secret, raise)
       },
-      heldNow: async () => landedOrSet(await standingNow(doors, vault, secret), id)
+      heldNow: async () => landedOrSet(await standingNow(doors, vault, secret), id),
+      shown: shownNow(doors, vault, raised, secret, window)
     },
-    () => untilTheChainShows(doors, vault, `raising ${named(secret)}`, (n) => landedOrSet(n, id), secret, window)
+    () => untilTheChainShows(doors, vault, `raising ${named(secret)}`, raised, secret, window)
   );
   return { at, said, window };
 }
@@ -306,6 +307,9 @@ export async function secretRunApprovedHere(
 ): Promise<StartStanding> {
   const run = at.run!;
   await runKeptHere(doors, vault, run);
+  const approved = (n: StartStanding) =>
+    n.standing.secret?.set === true ||
+    (n.standing.secret?.run?.proposal === r.proposal && n.standing.secret.run.approvedHere === true);
   await accountStep(
     doors,
     vault,
@@ -320,18 +324,10 @@ export async function secretRunApprovedHere(
       half: { assetId: run.asset, changeAmount: '0', changeBatchDigest: ZERO_HEX },
       made: madeOf(vault, secret, r)
     },
-    `approving ${named(secret)}`
-  );
-  return untilTheChainShows(
-    doors,
-    vault,
     `approving ${named(secret)}`,
-    (n) =>
-      n.standing.secret?.set === true ||
-      (n.standing.secret?.run?.proposal === r.proposal && n.standing.secret.run.approvedHere === true),
-    secret,
-    windowOf(r)
+    shownNow(doors, vault, approved, secret, windowOf(r))
   );
+  return untilTheChainShows(doors, vault, `approving ${named(secret)}`, approved, secret, windowOf(r));
 }
 
 /**
@@ -358,6 +354,7 @@ export async function secretSetHere(
     );
   }
   const run = at.run!;
+  const isSet = (n: StartStanding) => n.standing.secret?.set === true;
   const { tx } = await buildOrOwe(vault, what, () =>
     doors.builder.setNonceSecret({
       vault,
@@ -381,10 +378,11 @@ export async function secretSetHere(
     handedOver(doors.handOver, {
       tx,
       call: { kind: 'vault-secret', contract: vault, circuit: 'setNonceSecret', account: at.chain.account },
-      before: THE_CHAIN_IS_THE_RECORD
+      before: THE_CHAIN_IS_THE_RECORD,
+      shown: shownNow(doors, vault, isSet, secret)
     })
   );
-  return untilTheChainShows(doors, vault, what, (n) => n.standing.secret?.set === true, secret);
+  return untilTheChainShows(doors, vault, what, isSet, secret);
 }
 
 type Awaiting = Extract<VaultCreated, { readonly state: 'awaiting-approvals' }>['awaiting'];

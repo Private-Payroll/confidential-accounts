@@ -58,7 +58,7 @@ export async function openedWallet(
     saved === null
       ? new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries)
       : InMemoryTransactionHistoryStorage.restore(saved.history, WalletEntrySchema, mergeWalletEntries);
-  /** What lets go of each thing opened so far: the library lets go of none when it cannot make the whole. */
+  /** How to stop each thing opened so far. The library stops none of them when it fails to make the whole wallet. */
   const opened: (() => Promise<void>)[] = [];
   const noted = async <Part extends { stop(): Promise<void> }>(opening: Part | Promise<Part>): Promise<Part> => {
     const part = await opening;
@@ -116,7 +116,10 @@ export async function openedWallet(
   return {
     facade,
     history,
-    /* The library writes a record and an entry after the wallet has moved, so the wallets are taken first. */
+    /*
+     * The library writes its send records and its history after the wallets have changed, so the wallets are written
+     * out first and the records after them.
+     */
     texts: async () => {
       const [a, b, c] = await Promise.all([
         facade.shielded.serializeState(),

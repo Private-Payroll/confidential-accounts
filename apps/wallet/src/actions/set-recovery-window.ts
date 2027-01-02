@@ -1,5 +1,7 @@
-/** Sets the company's recovery window, or adds this seat's signature to a change of it already gathering them. It
- * comes into force once signatures of seats the chain holds reach the seat bar. */
+/**
+ * Sets the company's recovery window, or signs a change of it that is already gathering signatures. The change is in
+ * force once enough seats the chain holds have signed it (the seat bar).
+ */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { type Hex, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
@@ -60,7 +62,7 @@ export const secondsOf = (intent: ActIntent): number | Words => {
       });
 };
 
-/** The change this seat files: the waiting change to the same length with its signature added, else a new change it starts. */
+/** The change this seat files: a waiting change to the same length with its signature added, or else a new change. */
 const changeFiled = (
   read: WindowRead,
   seconds: number,

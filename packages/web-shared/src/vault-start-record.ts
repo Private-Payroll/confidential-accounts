@@ -7,7 +7,7 @@ import type { SealedProposal } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 
-import { handedOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import { handedOver, type HandOverStep, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import { filedWithItsEntries } from './record-entered-here.js';
 import type { CreateVaultDoors, VaultStartProposals } from './vault-doors.js';
 import type { StartRound } from './vault-start-steps.js';
@@ -162,11 +162,16 @@ export async function writtenDownAfresh(
   doors: CreateVaultDoors,
   vault: Hex,
   round: StartRound,
-  at: { readonly writtenAt: string; readonly tx: string | undefined; readonly notWrittenDown: (why: string) => string }
+  at: {
+    readonly writtenAt: string;
+    readonly tx: string | undefined;
+    readonly notWrittenDown: (why: string) => string;
+    readonly shown: HandOverStep['shown'];
+  }
 ): Promise<{ readonly id: string } | string> {
   const p = doors.proposals;
   const chainId = round.chainId.toLowerCase();
-  const { writtenAt, tx, notWrittenDown } = at;
+  const { writtenAt, tx, notWrittenDown, shown } = at;
   const filed = (): {
     readonly filing: ReturnType<typeof signProposalFiling>;
     readonly body: Omit<Parameters<VaultStartProposals['service']['file']>[1], 'entries'>;
@@ -222,7 +227,8 @@ export async function writtenDownAfresh(
       handedOver(doors.handOver, {
         tx: raised,
         call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
-        before: () => writtenDown(made)
+        before: () => writtenDown(made),
+        shown
       })
     );
   }

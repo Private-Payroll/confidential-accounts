@@ -1,6 +1,6 @@
 /**
- * An approved run charged to its vault's period, built and proved on a signer's device against the period's running
- * total worked out again here from the chain's marks and the company's records, taken only where it opens the chain's.
+ * Charges an approved run to its vault's period, built and proved on a signer's device. The period's total is worked
+ * out again here from the chain's marks and the company's records, and used only when it opens the chain's.
  */
 import type { Ledger, pureCircuits, RunTerms } from 'vaults-contracts/account';
 import type { AccountPrivateState, PolicyOpening } from 'vaults-contracts/witnesses';
@@ -181,8 +181,8 @@ const treeOf = (run: RunTreeOnTheWire, asset: string): { root: string; total: bi
 };
 
 /**
- * Where the chain keeps a vault's policy for one token and one period's running total, and the blinding that total is
- * kept under, made by the contract's own functions.
+ * The blinding a running total is kept under, and where the chain keeps two things for one vault and one token: the
+ * policy, and one period's running total. All made by the contract's own functions.
  */
 interface PeriodKeys {
   readonly policyKey: Uint8Array;
@@ -246,8 +246,8 @@ function blindingThatOpens(
 }
 
 /**
- * The period's running total worked out again: the sum of the distinct runs the chain marks charged in it, whatever their
- * proposals' status now, taken only when it opens the commitment the chain holds.
+ * Works the period's running total out again: the sum of every distinct run the chain marks as charged in it, whatever
+ * became of their proposals since. Used only when it opens the commitment the chain holds.
  */
 function periodTotalIn(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
@@ -313,8 +313,8 @@ const standingIn = (view: ChargeLedgerView, id: Uint8Array): RunChargeStanding =
 };
 
 /**
- * What a leg's retries have taken, found among the leg's other retries in the records as the total that opens the
- * chain's commitment; where none does, a retry the chain counted is missing and nothing is charged.
+ * What the earlier retries of a leg have taken: the sum of some of its other retries in the records that opens the
+ * chain's commitment. If none does, a retry the chain counted is missing here, and nothing is charged.
  */
 function legTakenHere(
   P: ChargePure,

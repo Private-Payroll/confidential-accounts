@@ -44,7 +44,10 @@ export type EntryStatement = Omit<DirectoryEntryStatement, 'signature'>;
 
 /** One seat's entry: what anyone may read, its proof sealed under the roster key, and its filing key's signature. */
 export interface DirectoryEntry {
-  /** The signed-in person who filed it. The server's attribution, checked against who is signed in; a device does not rest on it. */
+  /**
+   * The signed-in person who filed it. The server sets this and checks it against who is signed in; a device does not
+   * rely on it.
+   */
   readonly person: string;
   readonly statement: EntryStatement;
   /** The seat's proof, sealed under the company's roster key: only a member's device opens it. */
@@ -102,8 +105,8 @@ const STATEMENT_FIELDS = ['account', 'seat', 'signingKey', 'wrappingKey'];
 const PROOF_FIELDS = ['body', 'iv', 'tag'];
 
 /**
- * Why an entry is not in its shape, for this account, signed by the filing key it names, or null: the first rule the
- * service and a member's device both apply. Nothing here opens the proof.
+ * Why an entry is not well formed, for this account, and signed by the filing key it names; or null. The service and a
+ * member's device both apply this rule first. It opens no proof.
  */
 export const entryFilingRefusal = (
   company: string,
@@ -154,8 +157,8 @@ export type DirectoryChange =
   /** A seat's own entry, signed by its filing key and its proof by its wallet. */
   | { readonly kind: 'claim'; readonly entry: DirectoryEntry }
   /**
-   * A seat retired as the removal the chain carried recorded it; `statement`, the leaving seat's records-key statement,
-   * keeps what it filed up to its removal's raise readable.
+   * A seat retired, as the removal the chain carried out recorded it. `statement` is the leaving seat's records-key
+   * statement; it keeps what the seat filed before its removal was raised readable.
    */
   | {
       readonly kind: 'retire';
@@ -164,8 +167,8 @@ export type DirectoryChange =
       readonly threshold: number;
     }
   /**
-   * The company's new pay key sealed to each staying seat, the company key it replaces sealed under the one derived from
-   * it, and the link to the pay key it replaces; `replaces` names a key older than the newest.
+   * The company's new pay key sealed to each staying seat, the old company key sealed under the new one, and the link
+   * to the pay key it replaces. `replaces` is given when that key is not the newest one.
    */
   | {
       readonly kind: 'rotate';
@@ -243,8 +246,8 @@ export interface Directory {
   /** Every change of the company's key a member's device believed, oldest first; absent until one is. */
   readonly rotations?: readonly DirectoryRotation[];
   /**
-   * The filing keys of the entries a member's device could not open while it lacks a key of the company: nothing is
-   * believed of them, and nothing is said against them. Absent on a device that holds every key.
+   * The filing keys of the entries a member's device could not open while it lacks one of the company's keys. Nothing
+   * is believed of them and nothing is held against them. Absent on a device that holds every key.
    */
   readonly unopened?: readonly Hex[];
 }
@@ -364,8 +367,8 @@ export interface AccountHeld {
 export type RetiredOnChain = (seat: string) => string | null;
 
 /**
- * Who judges an entry: the service, which holds no roster key, keeps every entry in its shape and opens no proof; a
- * member's device opens each proof and believes the entry only when it proves its wallet key for the seat.
+ * Who judges an entry. The service holds no roster key, so it keeps every well-formed entry and opens no proof. A
+ * member's device opens each proof and believes the entry only when the proof shows its wallet key belongs to the seat.
  */
 export type EntryJudge =
   | { readonly by: 'the-server'; readonly retiredOnChain: RetiredOnChain }
@@ -389,8 +392,8 @@ export const atTheServer = (retiredOnChain: RetiredOnChain): EntryJudge =>
   Object.freeze({ by: 'the-server', retiredOnChain });
 
 /**
- * Every entry's proof opened once with each roster key this device holds in turn, since a seat seated after the key
- * changed seals under a later one: null where none opens it.
+ * Each entry's proof, opened once by trying every roster key this device holds, because a seat seated after a change of
+ * key seals under a later one. Null where no key opens it.
  */
 export const proofsOpenedWith = (
   company: string,

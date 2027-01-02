@@ -50,7 +50,10 @@ export function openSealed(input: {
   }
 }
 
-/** The sealed copy the cells hold; refused as unopened unless they are the copy's cells, zero past the seal. */
+/**
+ * Puts a sealed copy together from its cells. It is refused as unopened when they are not the right cells, or are not
+ * zero after the seal.
+ */
 function sealedCopyIn(parts: readonly Uint8Array[]): Uint8Array {
   try {
     return bytesOfCells(parts, SEALED_KEY_BYTES);
@@ -79,7 +82,10 @@ export function openSecretCopy(input: {
   return toHex(secret);
 }
 
-/** Opens a pay key sealed to `leaf` at `account` with that seat's sealing secret: the key, or null when it is not. */
+/**
+ * Opens a pay key sealed to `leaf` at `account` with that seat's sealing secret. Returns the key, or null when it is
+ * not sealed to that seat.
+ */
 export const payKeyOpenerOf =
   (secretKey: Uint8Array, at: { readonly account: Hex; readonly leaf: Hex }) =>
   (sealed: Hex): Hex | null => {

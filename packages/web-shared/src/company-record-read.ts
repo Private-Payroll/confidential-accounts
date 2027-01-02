@@ -23,7 +23,10 @@ import {
 } from './sealed-store-reach.js';
 import { FilingNotBelieved, ReadFilesNothing, RecordWithheld } from './sealed-store-refusals.js';
 
-/** A version of a company record the company's records passed over, listed without its bytes so nothing opens it. */
+/**
+ * A version of a company record that the company's records passed over. It is listed without its bytes, so nothing can
+ * open it.
+ */
 interface CompanyVersionPassedOver {
   readonly company: string;
   readonly kind: CompanyRecordKind;
@@ -89,8 +92,8 @@ export class CompanyRecordRead {
   }
 
   /**
-   * One version of a record, as the service holds it under that number, judged as that version and not as the newest:
-   * what is read of a record filed once (a one-off), whatever later version anyone put over it.
+   * One version of a record, judged as that version and not as the newest. It is how a record filed only once (a
+   * one-off) is read, whatever later version somebody filed above it.
    */
   async at(kind: CompanyRecordKind, id: string, version: number): Promise<SealedCompanyRecord | null> {
     const filed = await this.oneOfEvery(kind, id, version);

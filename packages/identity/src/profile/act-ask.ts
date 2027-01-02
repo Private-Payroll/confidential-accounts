@@ -39,8 +39,10 @@ const ACT_FIELDS: ReadonlySet<string> = new Set([
  * zero. */
 const AMOUNT = /^(?:0|[1-9][0-9]{0,38})$/u;
 
-/** A field a page may still name on an action with calls and the wallet reads nothing from: where an action's calls go is the
- * company's own setting, never the page's or the person's at the moment of signing. */
+/**
+ * A field a page may still put on an action that makes calls. The wallet ignores it: where an action's calls go is the
+ * company's own setting, never the page's or the person's choice while signing.
+ */
 export const HAND_OVER_FIELD = 'path';
 
 /** Reads one field of an action by the kind its entry gives it: an id or an amount the wallet checks on its own, never
@@ -127,7 +129,7 @@ export function actAskOf(body: Record<string, unknown>, asking: Asking): ActRequ
   }
   const shape: IntentShape = ACT_INTENTS[name];
   const wanted = Object.keys(shape.fields);
-  /* An action that has no call at all has no way for one to go. */
+  /* An action that makes no calls has nothing to hand over, so `path` is refused on it. */
   const isWayTaken = shape.calls?.length !== 0;
   const given = Object.keys(named).filter((k) => k !== 'name' && !(k === HAND_OVER_FIELD && isWayTaken));
   const unasked = given.filter((k) => !Object.prototype.hasOwnProperty.call(shape.fields, k));

@@ -77,10 +77,14 @@ describe.each([
   });
 });
 
-it('a wallet brought here asks the browser to keep what it holds', async () => {
+it.each([
+  ['made here', made],
+  ['brought here', cameWith()]
+])('a wallet %s asks the browser to keep what it holds', async (_how, keeps) => {
   const now = aSession();
-  await cameWith()(now);
+  await keeps(now);
   await reachesPhase(now, 'unlocked');
+  /* RED WHEN: a browser short of space may clear a new wallet, its money and its seats, and was never asked not to. */
   expect(persist).toHaveBeenCalledTimes(1);
 });
 

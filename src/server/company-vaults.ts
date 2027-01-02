@@ -1,6 +1,6 @@
 /**
- * A company's vaults as its signers' devices create, hand over and fund them: nothing sent here carries a secret, and this
- * service builds and signs no transaction; it refuses what a route is not for and pays only the network fee.
+ * The routes signers' devices use to create, change and fund a company's vaults. Nothing sent here carries a secret.
+ * This service builds and signs no transaction: it refuses what a route is not for, and pays only the network fee.
  */
 import express from 'express';
 import type { ReleasedKeysAnswer } from 'midnight-identity/profile/contract-keys';
@@ -49,7 +49,10 @@ export interface CompanyVaultDeps {
   readonly member: express.RequestHandler;
   readonly store: SuperAdminChangesStore &
     Pick<PostgresStore, 'ownerOfAddress' | 'superAdminScopeOf' | 'openInvitation'>;
-  /** The company's account contract address, its approval threshold, how many seats it holds and every vault's own, as the chain holds them. */
+  /**
+   * The company as the chain holds it: its account's address, its approval threshold, how many seats it holds, and the
+   * threshold of every vault that has its own.
+   */
   readonly company: (accountId: string) => Promise<{
     address: Hex;
     threshold: number;
@@ -61,7 +64,10 @@ export interface CompanyVaultDeps {
     openProposals: readonly Hex[];
   } | null>;
   readonly ledger: Pick<Ledger, 'feeAddedTo'>;
-  /** The private registries this deployment's network lists: the only contracts besides the company's own whose call it pays a fee for. */
+  /**
+   * The private registries this deployment's network lists. They are the only contracts, besides the company's own, for
+   * whose calls it pays a fee.
+   */
   readonly registries?: readonly string[];
   readonly chain: VaultChain;
   /** Every vault circuit's verifying key, as this build compiled it. */

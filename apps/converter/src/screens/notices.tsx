@@ -1,4 +1,7 @@
-/** What the form says before anything is typed: what is unfinished, what the wallet could not say, and what stands in the way. */
+/**
+ * What the form says before anything is typed: unfinished payments, what the wallet could not read, and what stops a
+ * payment.
+ */
 import { Button } from 'vaults-ui/components/button';
 import { useLanguage, useText } from 'vaults-ui/i18n/provider';
 

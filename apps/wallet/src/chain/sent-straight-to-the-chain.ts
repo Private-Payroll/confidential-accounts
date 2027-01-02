@@ -1,6 +1,6 @@
 /**
- * The one way a transaction leaves this wallet: finished here, its fee added by a fee payer or paid from the person's own
- * DUST, sent by the wallet, and its ending read from the chain.
+ * How a company's deploys, committee changes and calls leave this wallet: the fee added by a payer or from the person's
+ * DUST. NIGHT payments, DUST registrations and conversions leave by other paths.
  */
 import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
@@ -21,7 +21,8 @@ import {
   refusedAsOutrun,
   refusedForItsProof,
   saysNothingWasSent,
-  serviceNotReached
+  serviceNotReached,
+  type ShownAlready
 } from 'vaults-web-shared/hand-over.js';
 
 import { onlyTheFeeAddedRefusal } from './a-sponsored-call-held-to-its-fee-only.js';
@@ -37,7 +38,7 @@ import {
   type TakenElsewhere
 } from './own-wallet.js';
 import { seenLanded } from './seen-landed.js';
-import { answerFor, ownPartOf } from './seen-on-the-chain.js';
+import { answerFor, LOOK_EVERY_MS, ownPartOf, SHOWN_ONCE_FINAL_MS, watchedOnTheChain } from './seen-on-the-chain.js';
 import { networkSaid, submittedAndSeen } from './submitted-and-seen.js';
 import { arrivesFinished, notWhatIsSentRefusal } from './what-is-sent-straight.js';
 
@@ -68,6 +69,8 @@ export interface FeeAndSubmit {
   readonly wentBefore?: () => boolean;
   /** For a call whose finished bytes its step keeps: whether they were handed over before, and where the end of a fee is kept. */
   readonly kept?: CallKept;
+  /** Whether the chain shows what the call does, whichever copy of it landed. */
+  readonly shown?: ShownAlready;
 }
 
 /** What one send tells its step: whether it was handed over, and whether the wallet had too little DUST to pay for it. */
@@ -115,7 +118,10 @@ async function finishedHere(
   };
 }
 
-/** Whether a failure left this device: a company that changed while the call was made ready stops it before it goes. */
+/**
+ * Whether the failure came before the transaction left this device: the company changed while the call was being
+ * prepared, so it was stopped.
+ */
 const neverLeft = (e: unknown): boolean => fieldOf(e, 'thisSendNotSent') === true;
 
 /** One send as it runs: what is sent, who is asked, and what was said so far. */
@@ -131,6 +137,8 @@ interface Sending {
   left: boolean;
   /** What `handed` said before this very transaction left; null while a payer may hold it. */
   overBefore: boolean | null;
+  /** When the chain was last looked at for what the call does, and whether it showed it. */
+  looked: { readonly at: number; readonly shown: boolean };
 }
 
 /** Marks the transaction as handed over, once: from here it may land, whatever anyone answers. */
@@ -160,10 +168,19 @@ const badProof = (s: Sending, refusal: PoolRefusal): FeeRefused => {
 /** Whether a send ended in that refusal. */
 const isBadProof = (e: unknown): e is FeeRefused => e instanceof FeeRefused && proofWasRefused(e);
 
-/** What the fee payer's part of a send came to: landed, or why it did not, in words the person is shown (null: it could not pay now). */
+/**
+ * What came of asking the fee payer: the call landed, or why it did not, in words for the person. The words are null
+ * when nobody answered.
+ */
 type PayerPart =
   | { readonly landed: true }
-  | { readonly refused: string | null; /** Its answer said that it sent nothing. */ readonly sentNothing?: true };
+  | {
+      readonly refused: string | null;
+      /** Its answer said that it sent nothing. */
+      readonly sentNothing?: true;
+      /** The network refused what the payer paid for. */
+      readonly byTheNetwork?: true;
+    };
 
 /** When a payer that said no can pay again, if it named a time. */
 const canPayAgainAt = (e: unknown): number | null => {
@@ -178,7 +195,10 @@ const whyNotPaid = (e: unknown): string | null => {
   return until === null ? said(e) : `${said(e)} It can pay for you again at ${new Date(until).toLocaleTimeString()}.`;
 };
 
-/** Whether the payer itself said no, in its own words: a gateway's error, a silence or a late answer says nothing of a fee. */
+/**
+ * Whether the payer itself said no, in its own words. A gateway's error, silence or a late answer does not show whether
+ * a fee was added.
+ */
 const saidNo = (e: unknown): boolean => typeof fieldOf(e, 'error') === 'string';
 
 /** What a payer handed back, held to this very call with only its fee added: why it is not that, or until when it can land. */
@@ -231,7 +251,10 @@ async function handedToTheService(
   }
 }
 
-/** What that service threw is no refusal of the network: whoever sends says that by its answer. */
+/**
+ * An error thrown by the company's service is never read as the network's refusal. Whoever hands the transaction to the
+ * node reports a refusal in its answer.
+ */
 const noRefusal = (): null => null;
 
 /** A call a payer paid for, sent by the company's own service, or by the wallet's own node when that is not reached. */
@@ -257,8 +280,8 @@ interface PaidFor {
 }
 
 /**
- * The fee payer asked, and what it paid for sent, by the wallet's node or by the company's own service. No answer of a payer
- * ends the send, and none is read as nothing sent: the payer has held a transaction it can send.
+ * Asks the fee payer, then sends what it paid for, through the wallet's node or the company's service. No answer of the
+ * payer ends the send or means that nothing was sent, because it has held a transaction it can send itself.
  */
 async function paidByThePayer(s: Sending, sponsor: NonNullable<FeeAndSubmit['sponsor']>): Promise<PayerPart> {
   if (!s.stillWanted()) throw nothing('the window was stopped before the call was sent');
@@ -280,7 +303,10 @@ async function paidByThePayer(s: Sending, sponsor: NonNullable<FeeAndSubmit['spo
     return 'tx' in answer ? partOf(s, await sentByTheService(s, answer.tx)) : answer;
   } catch (e) {
     if (asked.answer === undefined) throw nothing(`this wallet could not get ready to send the call (${said(e)})`);
-    /* What the asking itself threw stands as it is, and so does a no: nothing went to the node then. */
+    /*
+     * If asking the payer failed, that error stands. If the payer said no, its answer stands. Nothing went to the node
+     * in either case.
+     */
     const answer = await asked.answer;
     if ('tx' in answer) throw mayHaveLeft(e);
     return answer;
@@ -294,7 +320,9 @@ function partOf(s: Sending, ended: Ended): PayerPart {
   /* An anchor the account outran is made again, so nobody is asked to pay for this one. */
   if (s.expected.circuit === 'anchor' && callNoLongerRuns(ended.refusal))
     throw refusedAsOutrun(new MayStillLand(networkSaid(ended.refusal)));
-  return { refused: networkSaid(ended.refusal) };
+  /* A refusal of the payer's own DUST says nothing of another copy. */
+  const ofItsDust = dustWasJustUsed(ended.refusal);
+  return { refused: networkSaid(ended.refusal), ...(ofItsDust ? {} : { byTheNetwork: true as const }) };
 }
 
 /** Has the payer pay: the call with its fee, or why there is none. */
@@ -318,7 +346,6 @@ async function askedToPay(s: Sending, sponsor: NonNullable<FeeAndSubmit['sponsor
     );
   } catch (e) {
     if (neverLeft(e)) throw e;
-    if (await seenLanded(s.o, s.mine)) return { landed: true };
     /* A payer that said no added no fee, so the next press may ask it again; a write that fails only makes it wait. */
     if (saidNo(e)) await Promise.allSettled([s.way.kept?.payerSaidNo(canPayAgainAt(e))]);
     return { refused: whyNotPaid(e), ...(saidNo(e) && saysNothingWasSent(e) ? { sentNothing: true as const } : {}) };
@@ -326,11 +353,27 @@ async function askedToPay(s: Sending, sponsor: NonNullable<FeeAndSubmit['sponsor
   const paid = onlyItsFee(s, back.tx);
   if ('refused' in paid)
     return { refused: `what the fee payer handed back is not the call with only its fee: ${paid.refused}` };
-  /* The longest a fee lives is kept already, so an end that cannot be kept only makes a second press wait longer. */
+  /*
+   * The longest time a fee can live was recorded before the payer was asked. If this exact end cannot be recorded, a
+   * second press only waits longer.
+   */
   if (paid.until !== null) await Promise.allSettled([s.way.kept?.feeAdded(paid.until)]);
   if (!s.stillWanted()) throw new MayStillLand('the window was stopped before this wallet sent the call');
   return back;
 }
+
+/** One look at whether the chain shows what the call does. A chain that is not read, or not in time, shows nothing. */
+async function shownNow(s: Sending): Promise<boolean> {
+  const { shown } = s.way;
+  if (shown === undefined) return false;
+  const [read] = await Promise.allSettled([withinItsTime(shown(), SHOWN_ONCE_FINAL_MS, () => false)]);
+  s.looked = { at: Date.now(), shown: read.status === 'fulfilled' && read.value };
+  return s.looked.shown;
+}
+
+/** Looked for again when the last look is old: opening the wallet and working out its fee can take minutes. */
+const shownSinceTheLastLook = async (s: Sending): Promise<boolean> =>
+  s.looked.shown || (Date.now() - s.looked.at >= LOOK_EVERY_MS && (await shownNow(s)));
 
 /**
  * The same bytes, their fee paid from the person's own DUST. Only a refusal at the network's door of a transaction no
@@ -348,7 +391,9 @@ async function paidByThePerson(s: Sending, asked: boolean, before: string | null
   let unreached = false;
   const ended = await s.o.fee(s.mine.bytes, s.mine, {
     stillWanted: s.stillWanted,
-    ...(offer === undefined ? {} : { confirm: (fee: bigint) => offer(fee, before) }),
+    ...(offer === undefined
+      ? {}
+      : { confirm: async (fee: bigint) => !(await shownSinceTheLastLook(s)) && (await offer(fee, before)) }),
     handedOver: () => handOver(s),
     notHandedOver: () => notHandedOver(s),
     ...(submit === undefined
@@ -396,9 +441,39 @@ const heldElsewhere = (mine: OnItsWay, aPayer: boolean, sentNothing: boolean): s
   return until === null ? holder : `${holder}, which it can send until ${new Date(until).toLocaleTimeString()}`;
 };
 
+/** Whether the chain or the network turned this copy down, as it does when another copy came first. */
+const didNotApply = (e: unknown): boolean =>
+  e instanceof FailedOnTheChain || (e instanceof OwnFeeNotPaid && e.why === 'not-paid');
+
+/** A send whose copy was turned down has landed where the chain shows what it does by another. @throws `e` otherwise */
+const unlessShown = async (s: Sending, e: unknown): Promise<PayerPart> => {
+  if (didNotApply(e) && (await shownNow(s))) return { landed: true };
+  throw e;
+};
+
+/* The network may refuse a copy before the indexer shows the block that holds the earlier one. */
+const AFTER_A_REFUSAL_EVERY_MS = 5_000;
+
+/**
+ * Whether the chain holds this very call, where somebody else may have sent it, or shows what it does by another copy.
+ *
+ * @throws FailedOnTheChain when this copy failed there and no other did what it does.
+ */
+async function onTheChainBefore(s: Sending, held: boolean, byTheNetwork: boolean): Promise<boolean> {
+  const [own] = await Promise.allSettled([held ? seenLanded(s.o, s.mine) : false]);
+  if (own.status === 'fulfilled' && own.value) return true;
+  if (await shownNow(s)) return true;
+  if (own.status === 'rejected') throw own.reason;
+  if (!byTheNetwork || s.way.shown === undefined) return false;
+  const everyMs = Math.min(s.o.pace?.lookEveryMs ?? AFTER_A_REFUSAL_EVERY_MS, AFTER_A_REFUSAL_EVERY_MS);
+  const mostMs = Math.min(s.o.pace?.noAnswerAfterMs ?? SHOWN_ONCE_FINAL_MS, SHOWN_ONCE_FINAL_MS);
+  const watch = watchedOnTheChain(async () => ((await shownNow(s)) ? true : s.stillWanted() ? null : false), everyMs);
+  return withinItsTime(watch.answered, mostMs, () => false).finally(watch.stop);
+}
+
 /**
  * Sends one transaction this wallet built: a fee payer is asked first unless the person chose their own wallet, and
- * whatever it answers the person's own DUST is offered for the same bytes.
+ * whatever it answers the person's own DUST is offered for the same bytes, unless the chain already shows the call.
  *
  * @throws FeeRefused when nothing left this wallet, or the network refused at its door the proof, or what no payer had held.
  * @throws MayStillLand for every other ending that is not on the chain.
@@ -412,23 +487,39 @@ export async function sentFromTheOwnWallet(
   way: FeeAndSubmit = {}
 ): Promise<void> {
   const { ledger, mine } = await finishedHere(o, tx, expected);
-  const s: Sending = { o, ledger, mine, expected, stillWanted, handed, way, left: false, overBefore: null };
+  const s: Sending = {
+    o,
+    ledger,
+    mine,
+    expected,
+    stillWanted,
+    handed,
+    way,
+    left: false,
+    overBefore: null,
+    looked: { at: 0, shown: false }
+  };
   const payer = way.ownWalletChosen === true || way.kept?.payerNotAsked !== undefined ? undefined : way.sponsor;
   let sentNothing = false;
+  let byTheNetwork = false;
   let before: string | null = way.kept?.payerNotAsked ?? null;
   if (payer !== undefined) {
-    const part = await paidByThePayer(s, payer);
+    const part = await paidByThePayer(s, payer).catch((e: unknown) => unlessShown(s, e));
     if ('landed' in part) return;
     before = part.refused;
     sentNothing = part.sentNothing === true;
+    byTheNetwork = part.byTheNetwork === true;
   } else await way.ready?.();
+  /* Bytes a payer, or an earlier press, had in hand may land whatever this press was told. */
+  const held = payer !== undefined || way.kept?.heldBefore === true;
+  if (await onTheChainBefore(s, held, byTheNetwork)) return;
   try {
     await paidByThePerson(s, payer !== undefined, before);
   } catch (e) {
+    if (s.looked.shown || (didNotApply(e) && (await shownNow(s)))) return;
     if (e instanceof OwnFeeNotPaid && e.why === 'too-little-dust') handed.noDust = true;
-    /* Bytes a payer, or an earlier press, had in hand may land whatever this press was told. */
     if (e instanceof MayStillLand || e instanceof FailedOnTheChain || isBadProof(e)) throw e;
-    if (payer === undefined && way.kept?.heldBefore !== true) throw e;
+    if (!held) throw e;
     const why = said(e instanceof FeeRefused ? new Error(e.reason) : e);
     const paid =
       way.wentBefore?.() === true
@@ -444,7 +535,8 @@ export async function sentFromTheOwnWallet(
 /** The hand-over's way for one window. */
 export const straightFromTheOwnWallet =
   (own: () => OwnWalletDoors, stillWanted: () => boolean, handed: Handed = { over: false }, way: FeeAndSubmit = {}) =>
-  async (tx: string, expected: ChainCall, kept?: CallKept): Promise<void> => {
+  async (tx: string, expected: ChainCall, kept?: CallKept, shown?: ShownAlready): Promise<void> => {
     const o = own();
-    await sentFromTheOwnWallet(o, tx, expected, stillWanted, handed, kept === undefined ? way : { ...way, kept });
+    const told = { ...(kept === undefined ? {} : { kept }), ...(shown === undefined ? {} : { shown }) };
+    await sentFromTheOwnWallet(o, tx, expected, stillWanted, handed, { ...way, ...told });
   };

@@ -3,7 +3,7 @@ import { FEE_SPONSORED, listsRoute } from 'midnight-identity/profile/act-intents
 import { intentShapeOf } from 'midnight-identity/profile/act-shape';
 import { OUR_SERVICE, serviceAddressRefusal } from 'vaults-core/midnight/company-service-record.js';
 import type { FeeKind } from 'vaults-core/wiring/paid-for-kinds.js';
-import { type CallKept, type ChainCall, type HandOver } from 'vaults-web-shared/hand-over.js';
+import type { CallKept, ChainCall, HandOver, ShownAlready } from 'vaults-web-shared/hand-over.js';
 import { type Answered, takenOrThrown } from 'vaults-web-shared/service-asks.js';
 
 import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
@@ -68,7 +68,7 @@ export function handOverFor(
   const sent = (submit?: FeeAndSubmit['submit']) =>
     account === undefined || own === undefined
       ? undefined
-      : async (tx: string, call: ChainCall, kept?: CallKept): Promise<void> => {
+      : async (tx: string, call: ChainCall, kept?: CallKept, shown?: ShownAlready): Promise<void> => {
           /* Through the runner's door: the company is read again before anybody is asked to pay and before the call leaves. */
           await ctx.sendStraight(
             (door) =>
@@ -88,7 +88,7 @@ export function handOverFor(
                   ownWalletChosen,
                   offer: (fee, sponsorSaid) => ownFeeConfirmed(ctx, ownFeeOfferLines(fee, sponsorSaid), door.ready, fee)
                 }
-              )(tx, call, kept),
+              )(tx, call, kept, shown),
             /* Money goes only into a vault the account adopts when the company is read again. */
             isDeposit(call) ? [{ vault: call.contract }] : [],
             [{ circuit: call.circuit, contract: call.contract }],
@@ -111,9 +111,9 @@ export function handOverFor(
   const toChain =
     straight === undefined || choice !== null
       ? straight
-      : async (tx: string, call: ChainCall, kept?: CallKept) => {
+      : async (tx: string, call: ChainCall, kept?: CallKept, shown?: ShownAlready) => {
           note('unread');
-          await straight(tx, call, kept);
+          await straight(tx, call, kept, shown);
         };
   return Object.freeze({ path: 'chain' as const, ...(toChain === undefined ? {} : { toChain }) });
 }
@@ -197,9 +197,9 @@ export const handOverMarked = (over: HandOver, handed: Handed): HandOver => {
   };
   return Object.freeze({
     ...over,
-    toChain: async (tx: string, call: ChainCall, kept?: CallKept): Promise<void> => {
+    toChain: async (tx: string, call: ChainCall, kept?: CallKept, shown?: ShownAlready): Promise<void> => {
       try {
-        await toChain(tx, call, kept);
+        await toChain(tx, call, kept, shown);
       } catch (e) {
         if (fieldOf(e, 'nothingWasSent') !== true && fieldOf(e, 'thisSendNotSent') !== true) mark();
         throw e;

@@ -92,8 +92,10 @@ const takenUpHere = new Set<string>();
 /** Creations this tab sent to the service, so a later press does not send them again. */
 const sentHere = new Set<string>();
 
-/** This person's creation of the company as the wallet last read it, less what this tab asked to drop or saw finished;
- * one set aside only once this tab took it up again. */
+/**
+ * This person's creation of the company as the wallet last read it. Undefined when this tab asked to drop it or saw it
+ * finish. One that was set aside counts only after this tab took it up again.
+ */
 const theCreation = (accountId: string): SavedCreation | undefined => {
   if (tidyOwed.has(accountId) || finishedHere.has(accountId)) return undefined;
   const c = keptKeyring().creations?.[accountId];

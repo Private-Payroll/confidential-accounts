@@ -1,4 +1,4 @@
-/** What the wallet keeps of one conversion: whether a row of it can be read, and how it goes with the wallet to another browser. */
+/** What the wallet keeps of one conversion: which rows can be read, and which go with the wallet to another browser. */
 import type { ConversionState } from '../profile/act-intents-converter.js';
 import { isFields } from '../value-checks.js';
 
@@ -19,7 +19,10 @@ const isRequest = (value: unknown): boolean =>
   (value.kind === 'wrap' || value.kind === 'redeem') &&
   ['networkId', 'converter', 'token', 'amount', 'to', 'nonce'].every((field) => isText(value[field]));
 
-/** Whether a row is a conversion, whole. One that is not may be of any conversion, so it is counted and never passed over. */
+/**
+ * Whether a row is a complete conversion. A row that is not could be about any conversion, so it is counted and never
+ * ignored.
+ */
 export const isConversion = (value: unknown): boolean =>
   isFields(value) &&
   isText(value.payment) &&
@@ -36,13 +39,18 @@ export const triesOf = (value: unknown): readonly string[] =>
 
 const isOnItsWay = (value: unknown): boolean => isFields(value) && value.ended === null && triesOf(value).length > 0;
 
-/** One that was tried and has not ended goes: what became of it is the chain's to say, and any browser can ask it. */
+/**
+ * Only a conversion that was tried and has not ended goes to another browser. The chain can tell any browser what
+ * became of it.
+ */
 export const conversionThatGoes = (value: unknown): unknown => (isOnItsWay(value) ? value : undefined);
 
 const numberOf = ({ request }: Fields): unknown => (isFields(request) ? request.nonce : undefined);
 
-/** The one of two to keep. One on its way here stays; the same one, ended here, is never opened again. Any other that comes is
- * taken, whatever the clocks say: if it is over, the next look ends it, while one that is dropped is known to nobody. */
+/**
+ * Which of two conversions to keep. One on its way here stays; one that ended is not replaced by its own older, still
+ * open copy. Any other that arrives is taken, as a finished one is soon found out but a dropped one never is.
+ */
 export function conversionToKeep(here: unknown, coming: unknown): unknown {
   if (isOnItsWay(here) || !isOnItsWay(coming) || !isFields(coming)) return here;
   const isOver = isFields(here) && here.ended !== null && numberOf(here) === numberOf(coming);

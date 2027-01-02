@@ -2,13 +2,13 @@
 import { RELEASED_CONVERTERS } from 'native-token-converter';
 import { isNetworkId, networkIsReal } from 'vaults-core/core/networks.js';
 
-/** True for a test network that the converter's library names a converter on, and for no other. */
+/** True for a test network that the library names a converter on, and for no other network. */
 export const laceIsOffered = (networkId: string): boolean =>
   isNetworkId(networkId) &&
   !networkIsReal(networkId) &&
   RELEASED_CONVERTERS.some(({ networks }) => networks.includes(networkId));
 
-/** What the bundler writes in the page's code. A build that is given nothing offers no Lace. */
+/** The setting the bundler writes into the page's code. A build given no setting offers no Lace. */
 export const laceSetting = (networkId: string): { readonly __LACE_OFFERED__: string } => ({
   __LACE_OFFERED__: JSON.stringify(laceIsOffered(networkId))
 });

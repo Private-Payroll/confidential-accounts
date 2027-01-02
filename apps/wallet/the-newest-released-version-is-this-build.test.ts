@@ -160,7 +160,7 @@ describe.skipIf(!KEYS_HERE)(
     }, 600_000);
 
     it('SERVES THE KEYS THIS BUILD COMPILED, AND REFUSES COPIES AN EARLIER COMPILE MADE', () => {
-      /* RED WHEN: the wallet serves keys this build did not compile (the VENDOR-KEYS door copies them). */
+      /* RED WHEN: the wallet serves keys this build did not compile (`npm run vendor-keys:account` copies them). */
       expect(walletKeysProblems()).toEqual([]);
       const dir = mkdtempSync(join(tmpdir(), 'wallet-keys-'));
       const put = (file: string, bytes: string) => {

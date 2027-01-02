@@ -1,4 +1,4 @@
-/** What an action does, as its window shows it before the passkey: what it acts on, its steps and what is checked. */
+/** What the window shows of an action before the passkey: what it acts on, its steps, and what is checked. */
 import type { ActRequest, Ask } from 'midnight-identity/profile/request';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
@@ -17,7 +17,9 @@ export type ShownState =
   | { readonly of: 'read'; readonly lines: readonly ShownLine[]; readonly own: OwnWords | null }
   | { readonly of: 'refused' };
 
-/** Reads the lines the window shows before the passkey; any read behind them is this wallet's own and needs no seed. */
+/**
+ * Reads the lines shown before the passkey. Anything they need is read by this wallet itself, without opening the seed.
+ */
 export function useShown(request: ActRequest | null, action: ActionDefinition | null): ShownState {
   const [found, setFound] = useState<{ request: ActRequest; action: ActionDefinition; shown: ShownState } | null>(null);
   useEffect(() => {
@@ -34,12 +36,14 @@ export function useShown(request: ActRequest | null, action: ActionDefinition | 
       alive = false;
     };
   }, [request, action]);
-  /* What was read for another ask or action is not this one's. */
+  /* What was read for an earlier ask or another action is not shown for this one. */
   return found !== null && found.request === request && found.action === action ? found.shown : { of: 'reading' };
 }
 
-/** Draws with an action's own sentences, where it has any: what is said in them is worked out inside. With `said`, those
- * words stand over the rest, and `onClose` puts them away. */
+/**
+ * Draws an action's window in the action's own sentences, where it has them. With `said`, those words stand above the
+ * rest, and `onClose` closes them.
+ */
 export function InItsOwnWords({
   own,
   said,
@@ -66,7 +70,7 @@ export function InItsOwnWords({
   );
 }
 
-/** The headline of a window that asks: an action's own where it has one for this ask, else the common one. */
+/** The headline of a window that asks: the action's own, where it has one for this ask, or else the common one. */
 export function AskHeadline({
   kind,
   common,
@@ -129,7 +133,10 @@ function StepsAndChecks({
   );
 }
 
-/** What the action does, as its window shows it before the passkey and before it runs. One with its own words folds the rest. */
+/**
+ * What the action does, shown before the passkey and before it runs. For an action with its own words, the steps and
+ * checks are folded away.
+ */
 export function ActWhatItDoes({
   request,
   action,

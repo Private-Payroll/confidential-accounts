@@ -25,8 +25,10 @@ const decodedHere = async (served: ServedState | null): Promise<DecodedContractS
   return decodedState(served, ContractState);
 };
 
-/** A contract's state now, and its own or an account's at the END of its deploy's block, the one state the indexer keeps of a
- * block. `deployBlockOf` names the block: the indexer's own reads of a deploy answer an update's transaction as one. */
+/**
+ * A contract's state now, or its own or an account's at the end of its deploy's block, the one state the indexer keeps
+ * of a block. `deployBlockOf` finds the block: the indexer's own deploy read can name an update's.
+ */
 export const contractStatesOver = (
   reader: ContractStatesReader | Promise<ContractStatesReader>,
   deployBlockOf: (address: string) => Promise<string>

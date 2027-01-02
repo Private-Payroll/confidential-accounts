@@ -1,4 +1,7 @@
-/** The upkeep's seal of the newest pay key to every seat owed it, from this seat's own wrap on the chain. */
+/**
+ * Seals the newest pay key to the seats owed it, in the upkeep and right after a change of the key. The key comes from
+ * this seat's own copy on the chain, or from the key changes it holds.
+ */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
@@ -11,7 +14,7 @@ import type { StepContext } from './definition.js';
 import { ActionStopped } from './run.js';
 import type { watchedSteps } from './upkeep-watched.js';
 
-/* Each seal goes from the person's own wallet, its fee only paid, never handed to a service to send. */
+/* Each seal is sent from the person's own wallet. A service may pay its fee, but is never handed the seal to send. */
 /** The person's own wallet's send of a call to the chain. @throws NotHandedOver when this wallet reaches none. */
 export const sentFromTheOwnWallet = (r: Pick<CompanyReach, 'handOver'>) => {
   const over = r.handOver;
@@ -30,12 +33,14 @@ const sealedFromTheOwnWallet = (ctx: Pick<StepContext, 'doing'>, r: CompanyReach
   await send(tx, call);
 };
 
-/** Why a seat still holds no copy on the chain where no seal to it was refused here. */
+/** Why a seat has no copy on the chain, when no seal to it failed here. */
 const NO_COPY_YET =
   'no copy of it is on the chain yet; a signer holding a copy seals it to their own seat at their next seat action';
 
-/** What the sealing reads beyond the chain: keys held from changes of the key, the seats that seal to themselves, and
- * whether every seat must hold a copy before the step is done (the carrier's, right after the change lands). */
+/**
+ * What the sealing may also use: keys held from earlier key changes, the seats that seal to themselves, and whether
+ * every seat must hold a copy before the step is done. The seat that carries a change out asks for that, right after.
+ */
 export interface PayKeySealing {
   readonly held?: () => Promise<readonly Hex[]>;
   readonly selfSealing?: () => Promise<ReadonlyMap<string, string>>;

@@ -1,5 +1,7 @@
-/** Finishing a company founded in this wallet, as one action in three steps (the account sent, then finished, then the
- * founding seat's seal), each sent by this wallet and reading from the chain where it stands. */
+/**
+ * Finishes a company founded in this wallet, in three steps: send its account, finish the account, and seal the pay key
+ * to the founding seat. Each step reads from the chain how far the company has got.
+ */
 import { type AccountAddress, readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { CreationUpdate } from 'midnight-identity/profile/contract-keys';
 import { accountOfCreation } from 'vaults-web-shared/keyring-blob.js';
@@ -26,7 +28,7 @@ const NO_ACCOUNT_YET = '00'.repeat(32);
 const builtIn = ({ f }: { readonly f: Found }): BuiltCreation =>
   isBuilt(f.creation) ? f.creation : refuse('not-sent-yet');
 
-/* Taken up after it was set aside: its account is known and its transactions were let go. */
+/* True for a creation taken up again after it was set aside: its account is known, and its transactions are gone. */
 const letGo = (f: Found): boolean => f.creation.deploy === null && f.creation.account !== undefined;
 
 const accountIn = ({ f }: { readonly f: Found }): AccountAddress =>
@@ -59,7 +61,11 @@ const accountSent = async <K, I, U extends CreationUpdate>(run: CreationRun<K, I
   run.press.mayHaveGone = true;
 };
 
-/** The one later step the chain shows owed, sent as it is kept, or carried again first when it is short of life. */
+/** Whether the account is past the step `owed`. An indexer a block behind may still name an earlier one. */
+export const stepLanded = (seen: { readonly owed: number | null } | null, owed: number): boolean =>
+  seen !== null && (seen.owed === null || seen.owed > owed);
+
+/** Sends the later step the chain shows is owed, built again first when it would soon expire. */
 const stepSent = async <K, I, U extends CreationUpdate>(run: CreationRun<K, I, U>, owed: number): Promise<void> => {
   const account = accountIn(run);
   const clock = await chainClock(run.reach, account);
@@ -69,8 +75,7 @@ const stepSent = async <K, I, U extends CreationUpdate>(run: CreationRun<K, I, U
   const call = { kind: 'creation-step' as const, contract: account, circuit: `step-${owed + 1}`, expect };
   const { tx } = letGo(run.f) ? await stepSigned(run, account, owed, clock) : builtIn(run).signed[owed - 1]!;
   await sentFromHere(run, tx, call, clock, async () => {
-    const seen = await run.reach.chain.account(account);
-    return seen !== null && seen.owed !== owed;
+    return stepLanded(await run.reach.chain.account(account), owed);
   });
 };
 
@@ -95,7 +100,7 @@ function stepsOf<K, I, U extends CreationUpdate>(
   asked: string
 ): readonly ActionStep[] {
   let found: { readonly f: Found; readonly press: Press } | null = null;
-  /* What every step stands on, worked out once per press from the saved keys and this wallet's words. */
+  /* What every step needs, worked out once for the press from the saved keys and this wallet's words. */
   const over = (step: (run: CreationRun<K, I, U>) => Promise<void>) => async (ctx: StepContext) => {
     if (found === null) {
       const f = await foundingRead(ctx, asked);

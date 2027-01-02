@@ -72,7 +72,10 @@ export interface Standing {
   readonly state: 'opening' | 'open' | 'closed';
   /** Why it is closed. */
   readonly error: StorageError | null;
-  /** Wallets open in this tab and no longer in this browser, with no forget heard: this tab may hold the last copy. */
+  /**
+   * Wallets open in this tab that are no longer in this browser, though this tab heard of no forget: it may hold the
+   * last copy.
+   */
   readonly gone: readonly string[];
   /** Wallets another tab forgot: this tab drops every copy of their roots at once. */
   readonly forgotten: readonly string[];
@@ -87,7 +90,10 @@ export interface Decided<T> {
 
 /** What a write is worth. */
 export interface Worth {
-  /** For what can be done without: on a full disk it is refused at once, and no saved balance or proving key goes for it. */
+  /**
+   * For a write that can be done without. On a full disk it is refused at once, and no saved balance or proving key is
+   * deleted to make room for it.
+   */
   readonly onlyIfThereIsRoom: boolean;
 }
 
@@ -179,7 +185,10 @@ export class WalletStore {
   /** The wallets of this browser, oldest first. */
   readonly wallets = (): readonly ListedWallet[] => this.#listed;
 
-  /** The passkeys that open a wallet, each with what its sign-ins left. For an open wallet they outlive its data. */
+  /**
+   * The passkeys that open a wallet, each with what its sign-ins left. For a wallet open in this tab they are still
+   * known after its data is gone from the browser.
+   */
   passkeysOf(id: string): readonly Passkey[] {
     const wallet = this.#held.get(id)?.wallet ?? this.#listed.find((w) => w.id === id);
     const uses = this.of(id).drawn(WalletKinds.passkeyUse) ?? [];
@@ -333,8 +342,8 @@ export class WalletStore {
   }
 
   /**
-   * What closes a wallet as it is open now: opened again before that is called, it stays open. One found `gone` meanwhile is
-   * closed too, for whoever calls this has left it.
+   * Answers a function that closes the wallet as it is open now. If the wallet is opened again before that function is
+   * called, it stays open. If it was found `gone` meanwhile, it is closed too, since whoever calls this has left it.
    */
   closerOf(id: string): () => void {
     const key = this.#held.get(id)?.key;
@@ -551,7 +560,10 @@ export class WalletStore {
     this.#start().catch(this.#report);
   }
 
-  /** Over both stores. A write refused for want of space is tried once more after the caches are emptied, if it is worth it. */
+  /**
+   * Runs a transaction over both stores. If there is no space, the caches are emptied and the write is tried once more,
+   * unless `worth` says that it can be done without.
+   */
   async #transaction<T>(mode: IDBTransactionMode, act: (step: Step<T>) => void, worth?: Worth): Promise<T> {
     const run = async () => runTransaction(await withinLimit(this.#connect()), [WALLETS, RECORDS], mode, KEPT, act);
     try {
@@ -659,7 +671,8 @@ export class WalletStore {
       if (here && (kind.kept !== 'sealed' || this.#held.has(id))) this.#memory.set(memoryKey(id, kind), found);
       else this.#memory.delete(memoryKey(id, kind));
     }
-    // Read before the data was taken away: what was written then is known here, and says nothing of what is here now.
+    // This was read before the data was taken away: the rows are worth keeping in memory, and the list says nothing of
+    // what is here now.
     if (cutOff) return;
     this.#listed = Object.freeze(
       [

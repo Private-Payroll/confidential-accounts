@@ -1,7 +1,13 @@
-/** What the node's refusals say of the DUST a wallet holds: whether no reading on will mend it, and it must be read again. */
+/**
+ * Reads from the node's refusals whether the wallet's DUST must be read again from the start, because reading further
+ * would not put it right.
+ */
 import { DUST_DOUBLE_SPEND, DUST_SPEND_PROOF_REFUSED, type PoolRefusal } from 'vaults-core/midnight/pool-refusal.js';
 
-/** A coin called spent, looked for again in this many passes and called spent once more, is one no pass will find. */
+/**
+ * When the node still calls a coin spent after this many passes have looked for its spend, no later pass will find that
+ * spend either.
+ */
 const PASSES_THAT_SHOULD_FIND_IT = 2;
 
 /** One account's refusals, kept from one running wallet to the next, since each may last no longer than one press. */

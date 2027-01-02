@@ -1,8 +1,10 @@
 /** Where a deposit got to and why one was not made, by name: loads nothing, so the wallet that tells them and the page that
  * words them share it. */
 
-/** Where a deposit is, as every ending of its action tells the page: said before each part that can stop, so an action cut
- * off in the middle has said it too. */
+/**
+ * Where a deposit is. The action tells the page this before each part that can stop, so a deposit cut off in the middle
+ * has already said how far it got.
+ */
 export const DEPOSIT_STATE = {
   /** Nothing of it left this wallet, or the network never took it: no money moved. */
   notSent: 'not-sent',
@@ -14,8 +16,10 @@ export const DEPOSIT_STATE = {
   notYetSpendable: 'not-yet-spendable'
 } as const;
 
-/** What a vault whose deposit the chain refused does now, read again after the refusal: takes deposits, takes none for being
- * retired, or not known. */
+/**
+ * What the vault does now, read again after the chain refused a deposit into it: it takes deposits, it is retired and
+ * takes none, or this is not known.
+ */
 export const AFTER_REFUSAL = {
   takesDeposits: 'refused-takes-deposits',
   retired: 'refused-retired',

@@ -7,7 +7,10 @@ import { mayApproveOn } from 'vaults-core/core/vault-approvers.js';
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 
-/** Tells the window, from the rights the seat's own leaf commits to, as the account counts a proposer (`raisesAndApproves`). */
+/**
+ * Tells the window whether proposing also approves, from the rights in the seat's own leaf, counted as the account
+ * counts a proposer's (`raisesAndApproves`).
+ */
 export const saidWhetherProposingApproves = (
   ctx: StepContext,
   seat: Pick<CompanyReach['seat'], 'scope' | 'rights'>,

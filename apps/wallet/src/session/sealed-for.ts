@@ -1,4 +1,5 @@
-// A wallet on its way to another device: done here alone, and only with the passkey asked for it. Loaded with its one screen.
+// Seals a wallet to send it to another device. This is the only place that does it, and only with a passkey asked for
+// that purpose. Loaded with the one screen that uses it.
 import type { PendingOffer, Secret } from 'midnight-identity';
 import { fromBase64Url, sealKeys } from 'midnight-identity';
 import { bundleOf, type FoundRow, walletIdOf, WalletKinds } from 'midnight-identity/store';
@@ -13,9 +14,15 @@ export interface SealedToGo {
   readonly sealed: string;
   /** Whether the person's details were too long to go with it. */
   readonly isWithoutDetails: boolean;
-  /** The names of the payments that were on record as it was sealed: any other left later, and did not go. */
+  /**
+   * The names of the payments on record when the wallet was sealed. A payment not among them left later and did not go
+   * with it.
+   */
   readonly sendsSeen: ReadonlySet<string>;
-  /** The ids of the tries of conversions that were on record before it was sealed: any other was made later, and did not go. */
+  /**
+   * The ids of the conversion tries on record before the wallet was sealed. A try not among them was made later and did
+   * not go with it.
+   */
   readonly triesSeen: ReadonlySet<string>;
 }
 
@@ -35,7 +42,8 @@ export async function walletSealedFor(
   proved.use('add-device', id);
   const store = walletStore();
   const sealedWith = async (without?: typeof WalletKinds.profile): Promise<SealedToGo> => {
-    // Read before the records are: a try made in between is told of as one that left later, and never the other way round.
+    // Conversions are read first. A try saved between the two reads then counts as sent later, never as one that went
+    // with the wallet.
     const [conversions = []] = await store.of(id).read([{ kind: WalletKinds.conversions, under: [] }]);
     const { bytes, seen } = await bundleOf(store, id, 'pairing', without === undefined ? {} : { without });
     const sends = seen.filter(({ kind }) => kind === WalletKinds.sends.name);
@@ -49,6 +57,6 @@ export async function walletSealedFor(
   const whole = await sealedWith();
   if (codesFor(fromBase64Url(whole.sealed).length) <= MOST_CODES) return whole;
   const without = await sealedWith(WalletKinds.profile);
-  // Not shorter, it had no details to leave, and nobody is told of any.
+  // Leaving the details out made it no shorter, so there were none, and the person is not told that any were left out.
   return without.sealed.length < whole.sealed.length ? without : whole;
 }

@@ -49,8 +49,10 @@ export function contractsForMe(view: CommitteeChangeView, mine: Key): CommitteeC
   );
 }
 
-/** WHY THERE IS NOTHING FOR THIS PERSON TO SIGN, told apart: they hold no seat on any contract that is behind, or
- * they have signed on every one they hold a seat on. */
+/**
+ * Why this person has nothing to sign, as one of two reasons: they hold no seat on any contract that is behind, or they
+ * have already signed for every one where they do.
+ */
 export function nothingForMe(view: CommitteeChangeView, mine: Key): string {
   const holdsASeat = view.contracts.some((c) => c.now.committee.some((k) => sameCommitteeKey(k, mine)));
   return holdsASeat
@@ -60,8 +62,10 @@ export function nothingForMe(view: CommitteeChangeView, mine: Key): string {
         'admins who hold those contracts now sign it.';
 }
 
-/** WHICH KIND OF REFUSAL IT IS, as a code a screen compares: nothing for this person to sign, which is not a fault;
- * or anything else, which stops the change being signed from here. */
+/**
+ * The kind of refusal, as a code a screen can compare: either this person has nothing to sign, which is not a fault, or
+ * something stops the change being signed from here.
+ */
 export const COMMITTEE_CHANGE_REFUSAL = { nothingToSign: 'nothing-to-sign', refused: 'refused' } as const;
 export type CommitteeChangeRefusalCode = (typeof COMMITTEE_CHANGE_REFUSAL)[keyof typeof COMMITTEE_CHANGE_REFUSAL];
 

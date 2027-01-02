@@ -160,7 +160,7 @@ const INVITING = Object.freeze({
  */
 const readingChain = (): CompanyChain => liveCompanyChain(WALLET_INDEXER);
 
-/** What a conversion reaches: the worker that pays for it, for that alone, and the wallet's records of conversions. */
+/** What a conversion may reach: the wallet's worker, for that one ask, and the wallet's records of conversions. */
 const CONVERTING: DoorsGiven<'conversion'> = {
   worker: theWalletsWorker,
   asks: 'conversion',

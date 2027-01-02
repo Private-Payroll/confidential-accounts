@@ -62,7 +62,7 @@ export interface ChangeThresholdReach {
 /** What the page is told the raise got to. */
 export const CHANGE_THRESHOLD_STATE = { waiting: 'waiting-for-approvals', atItsBar: 'ready-to-carry' } as const;
 
-/** Refused here, before anything was sent: the chain would refuse the change, or it would leave a vault unable to pay. */
+/** Refused before anything is sent, because the chain would refuse the change or a vault could no longer pay. */
 export class ThresholdRefused extends Error {
   readonly nothingWasSent = true;
   constructor(why: string) {
@@ -83,7 +83,10 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
 const said = (e: unknown): string => String(fieldOf(e, 'message') ?? e);
 const WHOLE = /^[1-9][0-9]{0,8}$/u;
 
-/** The change the intent names, as the page showed it; `which` null takes a vault's when the intent names a vault. */
+/**
+ * The change the page's ask names. With `which` null, it is a vault's change when the ask names a vault, and the
+ * company's otherwise.
+ */
 const askedOf = (intent: ActIntent, which: Which | null): Asked | Words => {
   const f = intent.fields;
   if (!WHOLE.test(f['threshold'] ?? '')) return why('not-a-threshold');
@@ -109,8 +112,8 @@ const isAsked = (g: RoundChangeOnTheWire | undefined, a: Asked): boolean => {
 };
 
 /**
- * Every check of a threshold change against the chain and the roster this wallet opens, as they stand now.
- * @throws ThresholdRefused when the chain would refuse the change or it would leave a vault unable to pay.
+ * Checks a threshold change against the chain and the roster as they stand now. @throws ThresholdRefused when the chain
+ * would refuse it or a vault could no longer pay.
  */
 export const refuseAThresholdChangeHere = async (r: CompanyReach, a: Asked): Promise<void> => {
   const [roster, held, wide] = await Promise.all([
@@ -132,7 +135,7 @@ export const refuseAThresholdChangeHere = async (r: CompanyReach, a: Asked): Pro
   if (no !== null) throw new ThresholdRefused(no);
 };
 
-/** The change taken through the shared code as far as `steps` say, with every check before every send. */
+/** Runs the change through the shared code, as far as `steps` says, and checks it again before every send. */
 const onDevice = async (
   doors: GovernanceDoors,
   r: CompanyReach,
@@ -152,7 +155,10 @@ const onDevice = async (
       );
 };
 
-/** The shared code's doors, with the directory anchored first by this wallet when a rise finds a change of it not yet anchored. */
+/**
+ * What the shared code reads and sends through. When raising the threshold finds a directory change not yet anchored,
+ * this wallet anchors it first.
+ */
 const doorsOf = (
   r: CompanyReach,
   reach: Pick<ChangeThresholdReach, 'pause' | 'waitMs' | 'everyMs'>,
@@ -166,7 +172,10 @@ const doorsOf = (
   anchorDirectory: anchorDirectoryDoorIn(r, handed)
 });
 
-/** A stop in the shared code, in the words of `notSent` when nothing was handed over to be sent. */
+/**
+ * Ends the step in the words of `notSent` when nothing was handed over to be sent, and otherwise says it may have been
+ * sent.
+ */
 const stoppedAs = (
   e: unknown,
   handed: Handed,
@@ -181,7 +190,10 @@ const stoppedAs = (
   );
 };
 
-/** Carries a threshold change out at its bar, approving nothing; refused when the chain shows it short. */
+/**
+ * Carries out a threshold change that has its approvals, and approves nothing. Refused when the chain shows too few
+ * approvals.
+ */
 const carryOutFor =
   (reach: Pick<ChangeThresholdReach, 'pause' | 'waitMs' | 'everyMs'>, which: Which | null): CarryOut =>
   async (ctx, r, intent, round, handed) => {
@@ -307,8 +319,8 @@ export function thresholdKind(
 }
 
 /**
- * The threshold change in one window and one passkey: the company's upkeep first, then the change raised or approved,
- * and carried out once the chain counts its bar; the page gets back the proposal's approvals as the chain reads them.
+ * The threshold change in one window and one passkey: the company's upkeep, then the raise or the approval, then the
+ * change itself once the chain counts enough approvals. The page is told the approvals the chain shows.
  */
 export function changeThresholdAction(reach: ChangeThresholdReach): ActionDefinition {
   return Object.freeze({

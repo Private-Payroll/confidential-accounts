@@ -28,8 +28,10 @@ export interface PaidByAPayment {
   readonly leaf: string;
 }
 
-/** A private payment handed over to be sent and not yet in the vault's record, sealed on this device until it is. It keeps
- * what nothing else gives back: the change coin, or its transaction's identifiers, the only names a landed payment has. */
+/**
+ * A private payment handed over to be sent and not in the vault's record yet, kept sealed on this device until it is.
+ * It holds what is nowhere else: the change coin, or the identifiers the chain knows the transaction by.
+ */
 export interface PaymentInFlight {
   /** The note the payment spends first. */
   readonly spent: { readonly nonce: Hex; readonly token: Hex; readonly value: string };
@@ -86,8 +88,10 @@ export interface StepOnItsWay {
   readonly blockTime: number;
 }
 
-/** An earlier step out of this vault may still land, so no other note is chosen. `unread`: held until the chain can be read,
- * whatever the time. `mayGoAgain`: the kept step, whose notes the chain shows unspent, so its very bytes may go again. */
+/**
+ * An earlier step out of this vault may still land, so no other note is chosen. `unread`: held until the chain can be
+ * read, whatever the time. `mayGoAgain`: the step's notes are unspent, so the same transaction may be sent again.
+ */
 export class PaymentStillInFlight extends Error {
   readonly unread: boolean;
   readonly mayGoAgain?: StepOnItsWay;
@@ -145,8 +149,10 @@ export class PaymentNotYetSeen extends Error {
   }
 }
 
-/** The payment landed and the vault's record was not written: the person is paid, and the sealed note of the payment is
- * kept for the next look from this browser to write the record. */
+/**
+ * The payment landed but the vault's record was not written. The person is paid. This browser keeps the sealed details
+ * of the payment and writes the record the next time it looks.
+ */
 export class PaymentLandedUnrecorded extends Error {
   constructor(
     readonly vault: Hex,

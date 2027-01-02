@@ -52,8 +52,8 @@ export interface RoundToCheck {
 }
 
 /**
- * What a raise already read for the proposal it checks, so the checks decide on that one read: the company's proposals,
- * and the spending policy read for exactly the vault, currency, total and window of the payroll round checked.
+ * What a raise has already read for the proposal it checks, so the checks use that one read: the company's proposals,
+ * and the spending policy for exactly the vault, currency, total and window being checked.
  */
 export interface ReadForTheRound {
   readonly proposals?: readonly SealedProposal[];
@@ -114,8 +114,8 @@ const addressOfIn =
     people.people.find((p) => p.person.id === e.id)?.person.address?.bech32 ?? null;
 
 /**
- * A leg is paid by one round: refused while another round for the leg is not withdrawn, a retry on it can still pay, or
- * an earlier round may still be on chain. Each check reads its own inputs and relies on no other.
+ * Refuses a second proposal for a leg while another for it is not withdrawn, a retry on it can still pay, or an earlier
+ * one may still be on the chain. Each check here reads its own inputs and relies on no other.
  */
 const legRaisedOnce: RaiseCheck = {
   name: 'leg-raised-once',
@@ -236,10 +236,6 @@ const ceiling: RaiseCheck = {
   }
 };
 
-/**
- * A run from a vault under a spending policy is one the chain will charge: in one period, within a band and the period's
- * limit, needing at least its band's approvals. The one statement of it, for payroll and one-off payments alike.
- */
 /** The refusals of a payroll run, and of a one-off payment in its own words: it is one payment, in a time the wallet sets. */
 const POLICY_REFUSALS = {
   run: {
@@ -287,6 +283,10 @@ const POLICY_REFUSALS = {
   }
 } as const;
 
+/**
+ * A run from a vault under a spending policy is one the chain will charge: in one period, within a band and the period's
+ * limit, needing at least its band's approvals. The one statement of it, for payroll and one-off payments alike.
+ */
 export const refuseWhatThePolicyWouldNotCharge = (
   p: PolicyForARun,
   total: bigint,

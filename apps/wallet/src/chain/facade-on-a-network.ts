@@ -1,6 +1,6 @@
 /**
- * How a wallet's facade is read on a live network, apart from the run so each rule is checked without a chain: a part is
- * judged only by the progress the SDK reports, and a verdict says only what the run showed.
+ * Judges and words what a test of the wallet's facade saw on a live network, kept apart from that test so each rule can
+ * be checked without one. A part counts as read only when the SDK reports it has read everything.
  */
 import type * as Ledger from '@midnightntwrk/ledger-v9';
 import { FEE_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';

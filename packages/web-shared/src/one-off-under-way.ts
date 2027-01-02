@@ -58,8 +58,10 @@ export interface OneOffRaisedHere {
   readonly createdAt: string;
   /** When its window ends, whole seconds as digits: past it the chain neither charges nor pays it. */
   readonly closesAt: string;
-  /** Its raise has not left this device: written before anything is filed, taken off before a payer or the chain is asked.
-   * Absent, the raise may have left. */
+  /**
+   * Set when the raise has not left this device. It is written before anything is filed, and removed before a payer or
+   * the chain is asked. When absent, the raise may have left.
+   */
   readonly notLeft?: true;
 }
 
@@ -122,8 +124,10 @@ const ONE_OFF_IS_OVER_AFTER_S = RAISE_WINDOW_SECONDS + ONE_OFF_WINDOW_CAP_SECOND
 /** Where a proposal is: held open, not there yet, paid, or closed in a way that does not say whether it was paid. */
 type Stands = 'held' | 'not-yet' | 'paid' | 'closed-unsaid';
 
-/** Where a proposal is at `at`, null when it is over with nothing paid: withdrawn, cleared, or never held and past its
- * raise. The status the service gives it is never asked. */
+/**
+ * Where a proposal stands at `at`; null when it is over and paid nothing: withdrawn, cleared, or never on the chain and
+ * past its raise deadline. The status the service gives is never used.
+ */
 const standsAt = (round: RoundOnChain, createdAt: string, at: number): Stands | null => {
   if (round.held === 'open' || round.held === 'cleared') return 'held';
   if (round.held === 'closed') return closedAsPaid(round.closedBy ?? []);
@@ -236,13 +240,17 @@ export interface OneOffFound {
   readonly under: OneOffUnderWay | null;
   /** Whether this browser already keeps that it raised it. */
   readonly kept: boolean;
-  /** The claim of an earlier one kept here for the same payment that is over, or whose raise never left, to be put aside;
-   * null when there is none. */
+  /**
+   * The claim of an earlier record of the same payment kept here, to be replaced because it is over or its raise never
+   * left; null when there is none.
+   */
   readonly over: string | null;
 }
 
-/** The one this browser raised the payment as before, while it stands; a claim to replace when it is over; null for none.
- * @throws OneOffPaidAlready when it was paid and its window has not ended */
+/**
+ * Looks up whether this browser raised this payment before: that raise while it stands, its claim to replace when it is
+ * over, or null. @throws OneOffPaidAlready when it was paid and its window has not ended
+ */
 async function raisedFromHere(
   doors: Doors,
   slot: Hex,

@@ -315,8 +315,7 @@ export function keyringView(v: Keyring): ReactNode {
 
       {keyringSeenElsewhere({ ...v, elsewhere })}
 
-      {/* More than the ability to read: these keys hold the secrets the person approves payments with, and the
-       * screen says so. */}
+      {/* Reading, and nothing more: the keys that approve payments stay in the wallet, and the screen says both. */}
       {keyringAgreeing(v)}
 
       {keyringHowLong()}

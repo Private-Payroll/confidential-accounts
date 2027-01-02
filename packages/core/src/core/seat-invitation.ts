@@ -1,5 +1,7 @@
-/* A seat invitation: who a seat is for, as the seat that invited signed it, the salt of the proposal raised to seat
- * it, and the one rule a signer is seated under. */
+/*
+ * A seat invitation: who a seat is for, as the seat that invited them signed it; the salt of the proposal raised for
+ * that seat; and the one rule by which a signer is seated.
+ */
 import { sha256 } from '@noble/hashes/sha2.js';
 
 import { canonical, type Hex, HEX64, HEX128, sign, signingPublicKeyOf, toHex, utf8, verify } from './crypto.js';
@@ -8,8 +10,10 @@ import { isReaderRole, isRole, type Role } from './roles.js';
 import { seatScopeRefusal, vaultsRefusal } from './seat-rights.js';
 import { messageOf } from './what-was-thrown.js';
 
-/** Who a seat is for, as the seat that invited signed it; the payload every signer approves is made from these terms
- * and nothing the raiser says beside them, and only a seat's filing key can sign them. */
+/**
+ * Who a seat is for, as the seat that invited signed it. The payload every signer approves is made from these terms and
+ * from nothing else the raiser says, and only a seat's filing key can sign them.
+ */
 export interface SeatInvitationTerms {
   /** The company's id on this service. */
   readonly company: string;
@@ -25,18 +29,24 @@ export interface SeatInvitationTerms {
    */
   readonly vaults?: readonly Hex[];
   /**
-   * The leaf of a seat added from a code, which the code carries, or of one that joined by a link, which the seat
-   * raising its proposal names when it signs the invitation again; absent on an invitation by address.
+   * The leaf of the seat. A seat added from a code has it in the code. For a person who joined by a link, the seat that
+   * raises the proposal names it when it signs the invitation again. Absent on an invitation by address.
    */
   readonly leaf?: Hex;
-  /** On an invitation by address, or signed again to raise the seat of one who joined by a link or a code: the
-   * hiding commitment to the address, its salt and the seat's rights, all hex; the payload is made from these. */
+  /**
+   * On an invitation by address, and on one signed again to raise the seat of a person who joined by a link or code:
+   * the hiding commitment to the address, its salt and the seat's rights, all hex. The payload is made from these.
+   */
   readonly invite?: SeatInvitationAddress;
-  /** Only beside `invite`: the proposal raised to seat the address, made under `invitationProposalSalt`, which binds
-   * the seat taken with `seatInvited` to this invitation. */
+  /**
+   * Only beside `invite`: the proposal raised to seat the address. Its salt is `invitationProposalSalt`, which binds
+   * the seat taken with `seatInvited` to this invitation.
+   */
   readonly proposal?: Hex;
-  /** Only on a re-issue: the invitation it replaces, by id and signature; it verifies only where every other term is
-   * exactly the one that seat was proposed with (`replacedBy`). */
+  /**
+   * Only on a re-issue: the invitation it replaces, by id and signature. It verifies only when every other term is
+   * exactly the one that seat was proposed with (`replacedBy`).
+   */
   readonly replaces?: { readonly invitation: Hex; readonly signedBy: Hex; readonly signature: Hex };
 }
 
@@ -76,7 +86,7 @@ const PERSON = /^[A-Za-z0-9_-]{1,64}$/u;
 export const seatInvitationMessage = (terms: SeatInvitationTerms): string =>
   canonical({ domain: SEAT_INVITATION_DOMAIN, terms });
 
-/** The terms as a signature covers them: every hex value in lower case, and nothing the terms do not name. */
+/** The terms as a signature covers them: every hex value in lower case, and no field that is not a known term. */
 const termsAsSigned = (terms: SeatInvitationTerms): SeatInvitationTerms => ({
   company: terms.company,
   invitation: terms.invitation.toLowerCase() as Hex,
@@ -176,8 +186,10 @@ const seatInvitationTermsRefusal = (t: Partial<SeatInvitationTerms> | null | und
   return t.invite === undefined ? null : seatScopeRefusal(t.role, t.vaults, String(t.invite.scope));
 };
 
-/** Why this is not a seat invitation signed by the filing key it names, or null; whether that key is a believed seat
- * is the reader's to ask of its own directory. */
+/**
+ * Why this is not a seat invitation signed by the filing key it names, or null when it is. Whether that key belongs to
+ * a believed seat is for the reader to check in its own directory.
+ */
 export const seatInvitationRefusal = (x: unknown): string | null => {
   if (typeof x !== 'object' || x === null || Object.keys(x).sort().join(',') !== 'signature,signedBy,terms')
     return 'it is not a signed seat invitation';
@@ -188,8 +200,10 @@ export const seatInvitationRefusal = (x: unknown): string | null => {
   return verify(seatInvitationMessage(s.terms!), s.signature!, s.signedBy!) ? null : 'the key it names did not sign it';
 };
 
-/** The invitation a re-issue replaces, as its seat signed it, or null; whether it verifies and whether a seat of the
- * company signed it is the reader's to ask. */
+/**
+ * The invitation a re-issue replaces, as its seat signed it, or null. The reader checks whether it verifies and whether
+ * a seat of the company signed it.
+ */
 export const replacedBy = (reissue: SignedSeatInvitation): SignedSeatInvitation | null => {
   const r = reissue.terms.replaces;
   if (r === undefined) return null;
@@ -214,8 +228,10 @@ export const signSeatInvitation = (terms: SeatInvitationTerms, signingSecret: He
 
 const PROPOSAL_SALT_DOMAIN = 'confidential-accounts/seat-invitation-proposal-salt/v1';
 
-/** The salt of the proposal raised to seat a signer invitation: the digest of its terms but `proposal`, and of its
- * filing key, so the proposal commits to the whole invitation and no second invitation names it. */
+/**
+ * The salt of the proposal raised to seat an invited signer: the digest of the invitation's terms (all but `proposal`)
+ * and of its filing key. The proposal therefore commits to the whole invitation, and no other invitation can name it.
+ */
 export const invitationProposalSalt = (invited: Pick<SignedSeatInvitation, 'terms' | 'signedBy'>): Hex => {
   const { proposal: _named, ...terms } = termsAsSigned(invited.terms);
   return toHex(
@@ -249,8 +265,10 @@ export const approvedInvitationOf = (invited: SignedSeatInvitation): SignedSeatI
 /** Why a signer invitation is not the one its approvers agreed to (`approvedInvitationRefusal`). */
 export type NotApproved = 'not-raised' | 'not-its-salt' | 'not-its-proposal' | 'another-leaf';
 
-/** Why a signer is not seated under `invited`, or null: the address and proposal it names, the proposal its own salt
- * makes, and the leaf the chain shows it took; every raising, approving and admitting device asks this. */
+/**
+ * Why a signer is not seated under `invited`, or null: checks the address and proposal it names, the proposal its own
+ * salt makes, and the leaf the chain shows was taken. Every device that raises, approves or admits runs this.
+ */
 export const approvedInvitationRefusal = (
   invited: SignedSeatInvitation,
   made: { readonly chainId: string | null; readonly salt?: string } | null,
@@ -283,8 +301,10 @@ export const proposalItsSaltMakes = async (
   ).toLowerCase();
 };
 
-/** The proposal each signer invitation's salt makes, worked out once up front for a synchronous reader; null for one
- * not asked about or not signed as it says; a working-out that fails is thrown. */
+/**
+ * The proposal each signer invitation's salt makes, worked out in advance so it is read without waiting. Null for an
+ * invitation not asked about or whose signature does not hold. A failure to work one out is thrown.
+ */
 export const proposalsTheirSaltsMake = async (
   invitations: readonly SignedSeatInvitation[],
   identity: ProposalIdentityOf | undefined

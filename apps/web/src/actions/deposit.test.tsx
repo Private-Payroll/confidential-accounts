@@ -578,7 +578,7 @@ describe('how it ended', () => {
     expect(view.container.textContent).not.toMatch(/[0-9a-f]{64}/u);
   });
 
-  /* RED WHEN: the vault's balances are not read again when a deposit finishes, are read again at every redraw. */
+  /* RED WHEN: the vault's balances are not read again when a deposit finishes, or are read again at every redraw. */
   /* RED WHEN: the panel, as well as the vault page's line about the deposit, tells the page that the deposit finished, so the company's records and the vault's balances are both read again for one deposit. */
   it("leaves telling the page that the deposit finished to the vault page's own line, so one deposit is read for once", async () => {
     dp.now = running(2);

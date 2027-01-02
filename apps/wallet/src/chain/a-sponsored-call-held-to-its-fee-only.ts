@@ -1,4 +1,6 @@
 /** The fee sponsorship's answer held to being the proven call with only a DUST fee added. */
+import { sameBytes } from 'midnight-identity';
+
 import { fieldOf, isMethod } from './fields-read-off-unknown-values.js';
 
 interface OfferLike {
@@ -57,29 +59,23 @@ export const readable = (t: TxLike): boolean =>
         (Array.isArray(i.dustActions.spends) && Array.isArray(i.dustActions.registrations)))
   );
 
-/*
- * Same byte for byte: by the bytes the ledger writes, else by the full written form (which carries every field and the proof).
- * Both absent is the same; a part that can be written neither way is never the same as anything.
- */
-const sameContent = (a: unknown, b: unknown): boolean => {
-  if (a === undefined || a === null || b === undefined || b === null) return (a ?? null) === (b ?? null);
-  const bytesOf = (x: unknown): Uint8Array | null => {
-    const f = fieldOf(x, 'serialize');
-    if (!isMethod(f)) return null;
-    const out = f.call(x);
-    return out instanceof Uint8Array ? out : null;
-  };
-  const ba = bytesOf(a);
-  const bb = bytesOf(b);
-  if (ba !== null || bb !== null)
-    return ba !== null && bb !== null && ba.length === bb.length && ba.every((v, i) => v === bb[i]);
-  const textOf = (x: unknown): string | null => {
-    const f = fieldOf(x, 'toString');
-    return isMethod(f) && f !== Object.prototype.toString ? String(f.call(x, false)) : null;
-  };
-  const ta = textOf(a);
-  return ta !== null && ta === textOf(b);
+/** The bytes the ledger writes of a part, or null for one it writes none of. */
+const bytesOf = (x: unknown): Uint8Array | null => {
+  const f = fieldOf(x, 'serialize');
+  if (!isMethod(f)) return null;
+  const out = f.call(x);
+  return out instanceof Uint8Array ? out : null;
 };
+
+/** Whether both parts are written as bytes, and as the same ones: a part that cannot be written is the same as nothing. */
+const writtenTheSame = (a: unknown, b: unknown): boolean => {
+  const [ba, bb] = [bytesOf(a), bytesOf(b)];
+  return ba !== null && bb !== null && sameBytes(ba, bb);
+};
+
+/** Whether two offers are both absent, or the same bytes. */
+const sameOffer = (a: OfferLike | null | undefined, b: OfferLike | null | undefined): boolean =>
+  (a ?? null) === null || (b ?? null) === null ? (a ?? null) === (b ?? null) : writtenTheSame(a, b);
 
 /** A value as a transaction to read, or null where it is not an object. */
 export const txOf = (value: unknown): TxLike | null => (typeof value === 'object' && value !== null ? value : null);
@@ -109,28 +105,20 @@ export function onlyTheFeeAddedRefusal(call: unknown, back: unknown): string | n
       .every((id) => carried.has(id))
   )
     return 'it changes how the call is bound';
-  if (!sameContent(c.guaranteedOffer, b.guaranteedOffer)) return 'it changes the coins the call spends or makes';
+  if (!sameOffer(c.guaranteedOffer, b.guaranteedOffer)) return 'it changes the coins the call spends or makes';
   const mineFallible = [...(c.fallibleOffer?.entries() ?? [])];
   if (
     mineFallible.length !== (b.fallibleOffer?.size ?? 0) ||
-    mineFallible.some(([k, o]) => !sameContent(o, b.fallibleOffer?.get(k)))
+    mineFallible.some(([k, o]) => !sameOffer(o, b.fallibleOffer?.get(k)))
   )
     return 'it changes the coins the call spends or makes';
   for (const [segment, mine] of c.intents) {
     const theirs = b.intents.get(segment);
     if (theirs === undefined) return 'it drops part of the call';
-    const mineCalls = mine.actions ?? [];
-    const theirCalls = theirs.actions ?? [];
-    if (mineCalls.length !== theirCalls.length || mineCalls.some((a, i) => !sameContent(a, theirCalls[i])))
-      return 'it changes the call itself';
-    if (
-      !sameContent(mine.guaranteedUnshieldedOffer, theirs.guaranteedUnshieldedOffer) ||
-      !sameContent(mine.fallibleUnshieldedOffer, theirs.fallibleUnshieldedOffer)
-    )
-      return 'it changes the public money the call moves';
-    if (!sameContent(mine.dustActions, theirs.dustActions)) return 'it changes the call itself';
     const ttl = (i: IntentLike): number | null => (i.ttl instanceof Date ? i.ttl.getTime() : null);
     if (ttl(mine) !== ttl(theirs)) return 'it changes the deadline the call was built with';
+    /* By the ledger's own bytes, which hold each call's proof: its written form prints every proof as the same word. */
+    if (!writtenTheSame(mine, theirs)) return 'it changes the call itself';
   }
   let spends = 0;
   for (const [segment, added] of b.intents) {

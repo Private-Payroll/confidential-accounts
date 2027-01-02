@@ -20,9 +20,9 @@ let posted: {
   readonly savedStateKey?: Uint8Array;
 }[];
 let spawned: number;
-/** Whether a worker says that it stopped as it is told to. */
+/** Whether the stand-in worker answers a stop by saying that it has stopped. */
 let stops: boolean;
-/** Says that it stopped, for the one that did not. */
+/** Sends the 'stopped' answer by hand, for a worker that was told to stop and did not answer. */
 let stopsNow: () => void;
 let letGo: () => void;
 
@@ -80,7 +80,7 @@ const kinds = () => posted.map(({ kind }) => kind);
 
 it('is one for every asker, hears from which block an open payment is to be looked for, and ends with the wallet', async () => {
   const records = sendRecordsFor(secret, 3);
-  await records.write(draft('aa', '40'), new Set());
+  await records.write(draft('aa', '40'), new Map());
   void asks();
   void asks('shielded');
   await vi.waitFor(() => expect(posted.filter(({ kind }) => kind === 'ask')).toHaveLength(2));
@@ -88,7 +88,7 @@ it('is one for every asker, hears from which block an open payment is to be look
   expect(spawned).toBe(1);
   expect(kinds()).toEqual(['open', 'open-sends', 'account', 'ask', 'ask']);
   expect(from()).toEqual([[[3, 40n]]]);
-  await records.write(draft('bb', '12'), new Set());
+  await records.write(draft('bb', '12'), new Map());
   /* RED WHEN: DUST spent by a payment from another tab is looked for only from the last block read. */
   await vi.waitFor(() => expect(from().at(-1)).toEqual([[3, 12n]]));
   await records.settle('bb', { name: 'unconfirmed', at: 1 });

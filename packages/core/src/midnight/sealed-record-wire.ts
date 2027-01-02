@@ -39,8 +39,8 @@ export const COMPANY_RECORD_KINDS = [
 ] as const;
 export type CompanyRecordKind = (typeof COMPANY_RECORD_KINDS)[number];
 
-/* The kinds sealed under one of the company's own keys, and which (the state under the company key of its epoch): such a
- * record carries no per-reader wraps; every other kind is sealed under a fresh key wrapped to each reader. */
+/* The kinds sealed under one of the company's own keys, and which one (`state`: its epoch's company key), with no key
+ * for each reader. Every other kind has a fresh key wrapped to each reader. */
 export const PURPOSE_OF_KIND = Object.freeze({
   person: 'people',
   roster: 'roster',
@@ -57,8 +57,10 @@ export const SEALED_UNDER_PURPOSE: Readonly<Partial<Record<CompanyRecordKind, Pu
 export const PERSON_STANDINGS = ['active', 'pending', 'leaver'] as const;
 export type PersonStanding = (typeof PERSON_STANDINGS)[number];
 
-/* What a person record says in plain text beside its seal, covered by the filer's signature: where the person stands, and
- * nothing else (their payslip key stays inside the seal, or the service could tell which slips are whose). */
+/*
+ * The one thing a person record says in plain text beside its seal, covered by the filer's signature: where the person
+ * stands. Their payslip key stays inside the seal, because with it the service could tell whose each payslip is.
+ */
 export interface PersonFacts {
   readonly status: PersonStanding;
 }
@@ -114,8 +116,10 @@ export const toWire = (record: WireRecord, sealed: SealedPool): WireVersion => {
   return { record, version: sealed.version, digest: digestOfBody(body), body };
 };
 
-/** The body a message carries, its digest and the record in it: refused unless the digest is the body's and the body
- * is JSON written the one way a record is written. */
+/**
+ * The body a message carries, its digest and the record in it. Refused unless the digest matches the body and the body
+ * is JSON in the one form a record is written in.
+ */
 function carried(message: object): { readonly body: string; readonly digest: string; readonly parsed: unknown } {
   const body = 'body' in message ? message.body : undefined;
   if (typeof body !== 'string') throw new SealedRecordWireRefused('it carries no body');
@@ -143,8 +147,8 @@ function assertSealedPool(parsed: unknown, vault: string): asserts parsed is Sea
   if (why !== null) throw new SealedRecordWireRefused(why);
 }
 
-/* A version that arrived, checked against what the receiver expects, and the sealed record inside it; `expect.version` is
- * the version the path names or the receiver asked for, omitted only where any version is an answer. */
+/* Checks a version that arrived against what the receiver expects, and gives the sealed record inside it.
+ * `expect.version` is the one the path names or the receiver asked for, left out only where any version will do. */
 export const fromWire = (
   message: unknown,
   expect: { readonly vault: string; readonly record: WireRecord; readonly version?: number }
@@ -225,8 +229,10 @@ export const signFiling = (record: WireRecord, rec: SealedPool, signingSecret: H
   };
 };
 
-/** The signing key that filed this record as this kind, or null for one nobody signed or a signature that does not
- * cover exactly this record, kind, vault and version. */
+/**
+ * The signing key that filed this record as this kind. Null when nobody signed it, or when the signature does not cover
+ * exactly this record, kind, vault and version.
+ */
 export const verifiedFiler = (record: WireRecord, rec: SealedPool): Hex | null => {
   const f = rec.filedBy;
   if (!f || typeof f.publicKey !== 'string' || typeof f.signature !== 'string') return null;
@@ -251,8 +257,10 @@ export interface SealedCompanyRecord {
   /** A person record's plain facts (`PersonFacts`); absent on every other kind. */
   facts?: PersonFacts;
   filedBy?: { publicKey: Hex; signature: Hex };
-  /** The filer's own signed entry for this version, carried outside what the signature covers, so any seat's device can
-   * enter a version whose entry never reached the records (`carriedEntryRefusal`). */
+  /**
+   * The filer's own signed entry for this version. The record's signature does not cover it. It is carried so that any
+   * seat's device can enter a version whose entry never reached the records (`carriedEntryRefusal`).
+   */
   entry?: ManifestEntry;
 }
 
@@ -345,7 +353,10 @@ function assertCompanyRecord(
   if (why !== null) throw new SealedRecordWireRefused(why);
 }
 
-/** `parsed` as a sealed company record for this company, kind and id, or why it is not one, the rule run once. */
+/**
+ * Gives `parsed` as a sealed company record for this company, kind and id, or says why it is not one. The check runs
+ * once.
+ */
 export const companyRecordOr = (
   parsed: unknown,
   expect: { readonly company: string; readonly kind: CompanyRecordKind; readonly id: string }
@@ -368,8 +379,8 @@ export const companyFilingMessage = (rec: SealedCompanyRecord): string => {
 };
 
 /**
- * The record, signed by the seat filing it, carrying no entry: an entry carried from an earlier version is dropped, as
- * it names other bytes. The signing secret stays on the device.
+ * The record, signed by the seat that files it, with no entry. An entry left from an earlier version is removed,
+ * because it names other bytes. The signing secret stays on the device.
  */
 export const signCompanyFiling = (rec: SealedCompanyRecord, signingSecret: Hex): SealedCompanyRecord => {
   const { filedBy: _replaced, entry: _earlier, ...unsigned } = rec;
@@ -458,8 +469,8 @@ export type FiledVaultVersions = readonly (FiledPoolVersion | PassedOverVersion)
 export interface VaultRecordsUnder {
   of(record: WireRecord): SealedPoolStore;
   /**
-   * Files the next version with its filer's entries in one write, or keeps neither; the newest version filed again as
-   * it is answers as filed.
+   * Files the next version and its filer's entries in one write, or keeps neither. Filing the newest version again
+   * unchanged is answered as filed.
    */
   file(record: WireRecord, vault: string, rec: SealedPool, entries: readonly ManifestEntry[]): Promise<void>;
   /** Each record asked, in order, from one read of the company: its newest version alone (none if never filed), or every version. */

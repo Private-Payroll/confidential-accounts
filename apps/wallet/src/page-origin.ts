@@ -1,7 +1,13 @@
-/** What the wallet's own page says of where it is and which app opened it, read from the page, so only a screen may load it. */
+/**
+ * Works out which app opened this wallet, from the page's own address and the page around it. It reads the page as it
+ * loads, so only a screen may import it.
+ */
 import { appsAnsweredAt } from 'midnight-identity/profile/apps';
 
-/* An address of payroll's that this wallet could not trust stops the page here; another app's only leaves that app out. */
+/*
+ * A payroll address this wallet cannot trust stops the page here. If another app's address is at fault, only that app
+ * is left out.
+ */
 const { passkeyName, apps } = appsAnsweredAt(window.location.hostname, (why) => console.warn(why));
 
 /** The address of the page around this one or, where the browser names none, of the page that led here. */
@@ -12,8 +18,10 @@ function openedFrom(): string | null {
   return URL.canParse(document.referrer) ? new URL(document.referrer).origin : null;
 }
 
-/** The one page this window answers for its whole life, or null for a wallet that stands alone: the listed app that opened it, else
- * payroll's. It only chooses whom to listen to: a message still has to come from this address, so a wrong guess hears nobody. */
+/**
+ * The one page this window answers while open: the listed app that opened it, or else payroll's; null for a wallet that
+ * stands alone. It only chooses whom to listen to, so a wrong guess means that nobody is heard.
+ */
 export const EMBEDDER: string | null = (() => {
   const from = openedFrom();
   return (apps.find(({ origin }) => origin === from) ?? apps[0])?.origin ?? null;

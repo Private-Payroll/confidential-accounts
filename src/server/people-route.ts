@@ -42,8 +42,8 @@ const filedIn = (given: unknown, key: 'person' | 'vendor') => {
 };
 
 /*
- * Empties what waited on the invitations `matches` picks and drops their offers, in one transaction, each on the version
- * read, so neither is a second standing copy.
+ * Empties what waited on the invitations `matches` picks and drops their offers, all in one transaction and each on the
+ * version read, so that no second copy of either is left.
  */
 const handoversLetGo = (
   store: PeopleRouteStore,
@@ -261,7 +261,10 @@ const vendorHandoversIn = (deps: PeopleRouteDeps) => {
   const vendorWaiting = async (scope: CompanyWriteScopeOf, vid: string): Promise<Invite['handover']> =>
     (await deps.store.at(scope).read((r) => r.handoversFor([vid], 'vendor')))[0] ?? null;
 
-  /** What the vendor `vid` handed over to the company, sealed, as both reads of it answer; nothing for a vendor it has not invited. */
+  /**
+   * What the vendor `vid` handed over to the company, sealed, as both reads give it. Nothing for a vendor the company
+   * has not invited.
+   */
   const vendorHandoverOf = async (scope: CompanyWriteScopeOf, vid: string) => ({
     inbox: await vendorWaiting(scope, vid)
   });

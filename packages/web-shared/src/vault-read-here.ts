@@ -224,8 +224,8 @@ export type VaultStandingHere =
       readonly onChain: true;
       readonly view: VaultChainView;
       /**
-       * Why the read cannot be relied on (the account or the start flag could not be read, or the ledger is not this build's), or
-       * null when it can: `says` is the answer's sentence, `refuses` the words the doors that move money and the start give.
+       * Why this read cannot be relied on (the account or the start flag could not be read, or the ledger is not this
+       * build's), or null. `says` is the sentence the answer carries; `refuses`, what a start, deposit or payment says.
        */
       readonly unread: { readonly says: string; readonly refuses: string } | null;
       readonly pinned: boolean;

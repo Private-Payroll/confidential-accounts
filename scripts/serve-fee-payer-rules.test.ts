@@ -48,8 +48,8 @@ describe('what the fee payer needs before it brings a wallet up', () => {
   });
 
   /*
-   * RED WHEN: the seed gets a default - the obvious one is the seed the other
-   * doors on this machine pay from, which would put two processes on one wallet.
+   * RED WHEN: the seed gets a default. The likely default is the seed other scripts on this machine pay from, and two
+   * processes would then spend from one wallet.
    */
   it('has no default seed', () => {
     const { [FEE_PAYER_SEED_SETTING]: _unset, ...rest } = good;

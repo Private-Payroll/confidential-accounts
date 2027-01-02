@@ -30,8 +30,8 @@ export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresSto
         ?.signatures ?? []
     ).map((x) => ({ index: x.index, signature: { tag: x.signature.tag, value: x.signature.value } }));
   /**
-   * Keeps `counted` as the signatures for `to` at `counter`: its places come off every
-   * other committee, an emptied committee is dropped, and so is every committee `sendable` refuses.
+   * Keeps `counted` as the signatures for `to` at `counter`. Its places are removed from every other committee. A
+   * committee left with no signatures is dropped, and so is every other committee that `sendable` refuses.
    */
   const keep = (
     scope: CompanyWriteScopeOf,

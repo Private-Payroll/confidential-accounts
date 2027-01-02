@@ -16,10 +16,16 @@ import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
 import { vaultCalled } from './vault-named.js';
-import { stillOwed, toldOf, type VaultsChanged, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
+import {
+  endOfTheChange,
+  stillOwed,
+  toldOf,
+  type VaultsChanged,
+  vaultSecretsChangedHere
+} from './vault-secrets-changed-here.js';
 
-// Changes a vault's secret that a removal still owes, for the vault the page names or every adopted vault, or gives the
-// one vault a signer asked for a new secret. A run already open on the chain is never raised again.
+// Changes the secret of the vault the page names, or of every adopted vault, where a removal requires it, and of one
+// vault that does not need it when a signer asks. A run open on the chain is never raised again.
 
 /** What the action reads: the company's chain and builder. */
 export interface RotateVaultSecretsReach extends VaultDoorsReach {
@@ -60,14 +66,17 @@ const changeShown = (intent: ActIntent): readonly ShownLine[] =>
         { key: 'act.rotate-vault-secrets.shown.what', from: 'action' }
       ];
 
-/** Stops a press for one vault where a change is open already, or the vault has no secret yet to replace. */
+/**
+ * Refuses a press for one vault when a change of its secret is already open, or when the vault has no secret yet to
+ * replace.
+ */
 const refusedWhenNoneWasMade = (changed: VaultsChanged): void => {
   const state = changed[0]?.state;
   if (state === 'already-open') throw new StepRefused(why('already-open'));
   if (state === undefined || state === 'not-owed') throw new StepRefused(why('no-secret-yet'));
 };
 
-/** What changed, as the page is told it: the press's state, and how many vaults ended in each. */
+/** What the press tells the page: every change is done, or some vault still waits for its own. */
 const STATE = { done: 'done', partial: 'partial' } as const;
 
 /** Change the company's vault secrets: the upkeep, the change raised (and carried where its approvals are met), the upkeep. */
@@ -113,9 +122,7 @@ export function rotateVaultSecretsAction(reach: RotateVaultSecretsReach): Action
           if (newSecretAsked(intent)) refusedWhenNoneWasMade(changed);
           const told = toldOf(changed);
           ctx.tell({ state: stillOwed(changed) ? STATE.partial : STATE.done, ...told });
-          if (told.vaultsNotChanged === 0 && told.vaultsAwaiting > 0) return 'needs-approvals';
-          if (stillOwed(changed)) return 'not-finished';
-          return told.vaultsRotated === 0 ? 'not-needed' : 'done';
+          return endOfTheChange(told) ?? (told.vaultsRotated === 0 ? 'not-needed' : 'done');
         }
       };
       return [upkeep.first, change, upkeep.last];

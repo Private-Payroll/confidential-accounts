@@ -2,16 +2,16 @@
 import type { Hex } from '../core/crypto.js';
 
 /**
- * A key whose directory entry this device cannot open, for want of a key of the company: it says neither that a seat
- * holds the key nor that none does.
+ * The answer for a key whose directory entry this device cannot open because it lacks one of the company's keys. It
+ * does not say whether any seat holds the key.
  */
 export const UNOPENED: unique symbol = Symbol('an entry not opened here');
 
 /** Why a check stopped, and nothing past it is believed. `seq` is the batch it stopped at. */
 export type TransitionStop =
   /**
-   * What the service did not give. `movedBy`: the seat that anchored last in the block of the head not reached, which held
-   * `anchorsInBlock`; `recovery`: a recovery the quorum approved moved the anchor on, so it gave up what is not followed.
+   * The service did not give something. `movedBy`: the last of `anchorsInBlock` to anchor in the block that made the
+   * head not reached. `recovery`: the quorum moved the head, dropping batches nobody can follow.
    */
   | {
       readonly stop: 'not-given';
@@ -23,7 +23,10 @@ export type TransitionStop =
     }
   /** `anchoredBy` is the key whose signature over the header verifies, or null when none does. */
   | { readonly stop: 'dishonest'; readonly seq: number; readonly anchoredBy: Hex | null; readonly why: string }
-  /** A signer of the batch is one whose entry this device cannot open yet (`UNOPENED`): neither honest nor false here. */
+  /**
+   * A signer of the batch has an entry this device cannot open yet (`UNOPENED`), so the batch is judged neither honest
+   * nor false here.
+   */
   | { readonly stop: 'unreadable'; readonly seq: number; readonly anchoredBy: Hex | null };
 
 /** Whose signature a batch carries, in words. */

@@ -66,7 +66,9 @@ function OpenIt(): ReactNode {
   );
 }
 
-/** The way to the words and the pieces. Whoever takes it is done with the page of a wallet that came back, which has that address. */
+/**
+ * The way to the words and the pieces. It also ends the page of a wallet that came back, which has the same address.
+ */
 function UseWords(props: ComponentProps<'a'>): ReactNode {
   const say = useText();
   const { doneComingBack } = useSession();
@@ -91,7 +93,10 @@ const Ways = ({ firstIs }: { readonly firstIs: 'default' | 'outline' }): ReactNo
   );
 };
 
-/** What to do when the passkey is gone, said before it is where nothing on record would bring the wallet back. */
+/**
+ * What to do when the passkey is gone. Where nothing on record would bring the wallet back, it is said before the
+ * passkey is lost.
+ */
 function IfItIsLost({ walletId }: { readonly walletId: string }): ReactNode {
   const say = useText();
   const comesBack = canComeBack(useWaysBack(walletId)) === 'yes';

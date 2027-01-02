@@ -68,8 +68,8 @@ type Answer = { readonly status: number; readonly body: Record<string, unknown> 
 const refused = (status: number, code: string, error: string): Answer => ({ status, body: { code, error } });
 
 /*
- * Files the first version of a company record once; the same record sent again is already there. False when a different
- * first version is kept: it is never written over.
+ * Files the first version of a company record once. Sending the same record again changes nothing. Returns false when a
+ * different first version is kept; that one is never overwritten.
  */
 async function fileTheFirstVersion(
   records: Pick<CompanyRecordsFiledUnder, 'get' | 'put'>,
@@ -80,7 +80,10 @@ async function fileTheFirstVersion(
   try {
     await records.put(rec);
   } catch (e) {
-    /* Another creation of the same company filed it between the read and the write: the same record is no refusal. */
+    /*
+     * Another request creating the same company filed it between the read and the write. If it is the same record,
+     * nothing is refused.
+     */
     const now = await records.get(rec.kind, rec.id);
     if (now === null) throw e;
     return canonical(now) === canonical(rec);
@@ -177,7 +180,7 @@ async function keptAlready(
   if (!sameAccount || held === null || canonical(held) !== canonical(opening)) {
     return refused(409, 'company-taken', 'a different company is already recorded under that id. Nothing was created.');
   }
-  /* A creation whose answer was lost after the company was recorded and before its roster was: the roster is filed now. */
+  /* The company was recorded, but the answer was lost before its roster was filed. The roster is filed now. */
   const records = deps.records.under(access.scope);
   if (!(await fileTheFirstVersion(records, f.state))) {
     return refused(409, 'company-taken', 'a different first state is already kept under that id. Nothing was created.');

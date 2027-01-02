@@ -30,7 +30,10 @@ export interface FoundedHere {
   readonly founded: CompanyFounded;
   readonly sealed: SealedKeyring;
   readonly ifVersion: number;
-  /** What the page is given of the saved keys with the new seat in them: nothing secret (`read-for-the-page.ts`). */
+  /**
+   * What the page is given of the saved keys with the new seat in them: the company's key and what the page shows, and
+   * never the seat's own secrets (`read-for-the-page.ts`).
+   */
   readonly read: KeysRead;
 }
 

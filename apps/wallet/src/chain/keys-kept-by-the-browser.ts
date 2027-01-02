@@ -10,11 +10,14 @@ const isPage = (answer: Response): boolean => (answer.headers.get('content-type'
 export class KeysKept {
   readonly #contract: string;
   readonly #release: string;
-  /** The files last answered from the browser and not from the host. */
+  /** The files whose last read was answered from the browser's copy and not from the host. */
   readonly #fromTheBrowser = new Set<string>();
-  /** The files refused as kept here, which are not looked for again until the host's own is kept in their place. */
+  /**
+   * The files whose kept copy was refused. The browser is not asked for them again until the host's own copy has
+   * replaced it.
+   */
   readonly #refused = new Set<string>();
-  /** The files being written down: a later ask for one is answered from here, so nobody waits for the write. */
+  /** The files still being written to the cache. A read of one is answered from here, so nobody waits for the write. */
   readonly #writing = new Map<string, { readonly whole: ArrayBuffer }>();
   #olderGone: Promise<void> | null = null;
   /** Set once the browser's store did not answer a read in its time: it is asked nothing more here. */
@@ -25,7 +28,10 @@ export class KeysKept {
     this.#release = this.#contract + manifestHash;
   }
 
-  /** The file kept, read whole here: undefined where none is, its bytes cannot be read, or the browser does not answer in time. */
+  /**
+   * Reads a kept file whole. Undefined when none is kept, when its bytes cannot be read, or when the browser does not
+   * answer in time.
+   */
   async #whole(url: string): Promise<ArrayBuffer | undefined> {
     if (this.#isSilent) return undefined;
     try {
@@ -42,7 +48,7 @@ export class KeysKept {
     return (await cache.match(url))?.arrayBuffer();
   }
 
-  /** Changes what is kept, in its own time: nobody waits for it, and one that is slow or fails says nothing about a read. */
+  /** Changes the cache in the background. Nobody waits for it, and a slow or failed change does not affect any read. */
   async #change(change: (cache: Cache) => Promise<unknown>): Promise<void> {
     if (this.#isSilent) return;
     try {
@@ -59,7 +65,10 @@ export class KeysKept {
     await Promise.all(older.map((name) => caches.delete(name)));
   }
 
-  /** Writes a file down for the next ask. One dropped before its write ended is taken out again after it. */
+  /**
+   * Writes a file to the cache for the next read. If the file was dropped while it was being written, it is removed
+   * again afterwards.
+   */
   #keep(url: string, whole: ArrayBuffer): void {
     const entry = { whole };
     this.#writing.set(url, entry);
@@ -73,7 +82,10 @@ export class KeysKept {
     });
   }
 
-  /** A file from the browser, else from the host, which is asked whether one of its own that it kept has changed. */
+  /**
+   * Reads a file from the browser's kept copy, or else from the host. The browser's ordinary HTTP copy is used only
+   * when the host says that it has not changed.
+   */
   readonly read = async (asked: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = asked instanceof Request ? asked.url : String(asked);
     const kept = this.#writing.get(url)?.whole ?? (this.#refused.has(url) ? undefined : await this.#whole(url));
@@ -89,7 +101,10 @@ export class KeysKept {
     return new Response(whole);
   };
 
-  /** Drops a file that was refused; answers whether it had come from the browser, so that the host may have a right one. */
+  /**
+   * Drops a kept file that was refused. Returns whether it had come from the browser, because then the host may still
+   * have a good one.
+   */
   drop(url: string): boolean {
     this.#refused.add(url);
     this.#writing.delete(url);

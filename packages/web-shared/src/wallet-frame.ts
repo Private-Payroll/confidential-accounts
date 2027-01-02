@@ -199,7 +199,10 @@ export function walletInThisPage(view: View): Openable {
     open(url: string): WalletWindow | null {
       if (ask === 'at-work') return null;
       const waits = state === 'away' && page !== null && canTake(page, new URL(url).origin);
-      /* One not yet said yes to gives its place up, sent or not, and hears so once the next one has it. */
+      /*
+       * An ask the person has not yet said yes to gives up its place, sent or not, and is told so once the next ask has
+       * the window.
+       */
       const before = state === 'asking' ? onPutAway : null;
       const mine = waits ? page : load(url, view);
       const target = mine?.element.contentWindow ?? null;

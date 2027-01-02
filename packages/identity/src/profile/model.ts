@@ -160,8 +160,8 @@ export interface Release {
 export const releasesOf = (profile: Profile): readonly Release[] => profile.releases ?? [];
 
 /**
- * Whether this wallet drew the label of a new company: drawing it writes down a key released for a label with no account.
- * A company may be finished here for no other label.
+ * Whether this wallet chose the label of a new company. Choosing one writes down a release for a label that has no
+ * account yet, and a company may be finished here for no other label.
  */
 export function drewTheLabelFor(profile: Profile, company: CompanyLabel): boolean {
   return releasesOf(profile).some((r) => r.company === company && (r.account ?? null) === null);

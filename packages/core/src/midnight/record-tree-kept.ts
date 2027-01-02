@@ -27,7 +27,10 @@ import {
 /** One node of the tree as the service keeps it, by its hash: two children's hashes, or a subtree holding one leaf. */
 export type TreeNode = { readonly l: Hex; readonly r: Hex } | { readonly key: Hex; readonly leaf: Hex };
 
-/** What the service keeps of a company's tree, looked up rather than rebuilt: headers by seq and root, leaves and nodes by hash. */
+/**
+ * What the service keeps of a company's tree, looked up rather than built again: headers by seq and by root, and leaves
+ * and nodes by hash.
+ */
 export interface KeptTree {
   /** Every header kept at `seq`, in the order kept (more than one only where anchors raced). */
   readonly headersAt: (seq: number) => readonly TreeHeader[];
@@ -76,7 +79,7 @@ const put = (nodes: TreeNodes, depth: number, at: Hex, key: Hex, leaf: Hex): Hex
   let r: Hex;
   if ('key' in n) {
     if (n.key === key) return loneAt(nodes, depth, key, leaf);
-    /* Two leaves under one node: the one there moves a level down, on its own side. */
+    /* Two leaves fall under one node: the leaf already there moves one level down, to its own side. */
     const down = loneAt(nodes, depth + 1, n.key, n.leaf);
     [l, r] = bitAt(fromHex(n.key), depth) === 1 ? [emptyAt(depth + 1), down] : [down, emptyAt(depth + 1)];
   } else {
@@ -89,7 +92,10 @@ const put = (nodes: TreeNodes, depth: number, at: Hex, key: Hex, leaf: Hex): Hex
   return h;
 };
 
-/** The root these changes make from `from`, each node they make set in `nodes`, which holds every node on their paths. */
+/**
+ * The root that `from` becomes after these changes. Every node they make is stored in `nodes`, which must already hold
+ * every node on their paths.
+ */
 export const grownRoot = (nodes: TreeNodes, from: Hex, changes: readonly { readonly leaf: TreeLeaf }[]): Hex => {
   let root = from;
   for (const c of changes) root = put(nodes, 0, root, treeKeyOf(c.leaf), leafHashOf(c.leaf));
@@ -132,8 +138,8 @@ export class TreeKept implements KeptTree {
   anchoredVersion = (key: Hex): number => this.newestLeaf.get(key) ?? 0;
 
   /**
-   * The keys of the records that may have an entry waiting at `root`: `waiting`, and those a later or raced header changes.
-   * @returns null for a root no header kept makes.
+   * The keys of the records that may have an entry waiting at `root`: those in `waiting`, and those changed by a later
+   * header or by one that raced it. @returns null when no kept header makes that root.
    */
   openAt(root: Hex, waiting: Iterable<Hex>): Set<Hex> | null {
     const at = root === EMPTY_ROOT ? -1 : this.makingRoot(root)?.seq;
@@ -147,7 +153,10 @@ export class TreeKept implements KeptTree {
     return open;
   }
 
-  /** Keeps a header and its leaves; its root is readable only when it follows a root kept here and its changes make it. */
+  /**
+   * Keeps a header and its leaves. Its root can be read only when it follows a root kept here and its changes do make
+   * it.
+   */
   keep(h: TreeHeader): void {
     for (const [hash, l] of leavesNamedBy(h)) this.leaves.set(hash, l);
     for (const c of h.changes) if (c.leaf.store === 'directory') this.dirs.add(c.leaf.version);
@@ -169,8 +178,8 @@ const parentIn = (kept: KeptTree, h: Pick<TreeHeader, 'seq' | 'previousRoot'>): 
   kept.headersAt(h.seq - 1).find((x) => x.root === h.previousRoot);
 
 /**
- * Why the service does not keep this header, or null, by the checks it can make without a key or the chain.
- * Whose seat anchored it, and whether the chain holds it, are every device's to judge.
+ * Why the service does not keep this header, or null, using only the checks it can make without a key or the chain.
+ * Each device judges for itself whose seat anchored it and whether the chain holds it.
  */
 export const treeHeaderFilingRefusal = (
   kept: KeptTree,
@@ -218,7 +227,10 @@ const olderOf = (
   return into;
 };
 
-/** **A PAGE OF HEADERS AFTER `seq`**, every one filed at each seq it covers, with the entries they name and their records' older leaves. */
+/**
+ * A page of headers after `seq`. It holds every header filed at each seq it covers, the entries they name, and the
+ * older leaves of the records they change.
+ */
 export const headersPageOf = (
   kept: KeptTree,
   entries: (id: Hex) => unknown,
@@ -263,7 +275,10 @@ const onThePathTo = (key: Uint8Array, path: Uint8Array, depth: number): boolean 
   return true;
 };
 
-/** The children of `n` a walk to these keys and kinds goes on into; none below a lone leaf, whose path is worked out. */
+/**
+ * The children of `n` that lead to these keys and kinds. None below a node that holds a single leaf, because that
+ * leaf's path is worked out without reading further.
+ */
 export const walkedInto = (n: TreeNode, at: NodeAt, to: ReturnType<typeof walkedTo>): NodeAt[] => {
   if ('key' in n) return [];
   const depth = at.depth + 1;
@@ -284,7 +299,10 @@ export interface ProofsAsk {
   readonly kinds: readonly KindAsked[];
 }
 
-/** **THE SERVICE'S ANSWER TO ONE READ**: each record's leaf (null for none), each kind's leaves, the older leaves of every record given, and one proof for all. */
+/**
+ * The service's answer to one read: each record's leaf (null for none), each kind's leaves, the older leaves of every
+ * record given, and one proof for all of them.
+ */
 export interface ProofsGiven {
   readonly records: readonly (TreeLeaf | null)[];
   readonly kinds: readonly (readonly TreeLeaf[])[];

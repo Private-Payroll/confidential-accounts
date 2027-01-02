@@ -39,7 +39,7 @@ export const TERMS = { oneOff: 'one-off', monthly: 'monthly' } as const;
 export const VENDOR_TERMS = [TERMS.oneOff, TERMS.monthly] as const;
 export const CLASSIFICATIONS = EMPLOYEE_CLASSIFICATIONS;
 
-/** The fields of the form, named as the draft names them; and the phases the form is in; and the scopes a signer can be offered. */
+/** The names of the form's fields, the states the form is in, and the vaults a signer can be offered. */
 export const FIELD = {
   kind: 'kind',
   way: 'way',
@@ -108,7 +108,7 @@ export function emptyDraft(kind: InviteKind = INVITE_KIND.employee, registry: As
   };
 }
 
-/** What a made ask is: the ask, or the first thing wrong with it; and what an amount typed comes to. */
+/** What making an ask gives: the ask or the first problem with it. `units` is a typed amount that could be read. */
 export const MADE = { ask: 'ask', problem: 'problem', units: 'units' } as const;
 
 export const PROBLEM = {
@@ -208,7 +208,6 @@ function addressProblem(
   }
 }
 
-/** The company an invitation is for, as `namedFor` reads it. */
 /** Whether the address typed is a private (shielded) one on this network: what decides who can take up an invitation made at it. */
 export function addressIsPrivate(entry: string, network: NetworkName = NETWORK as NetworkName): boolean {
   try {
@@ -424,7 +423,7 @@ export type Invited =
       readonly says?: string;
     };
 
-/** What the wallet's end answer is called when it is done, and the outcome it names and says when the invitation was filed before. */
+/** The words the wallet's answer is read by; never shown. */
 const DONE = 'done';
 const STATE = 'state';
 const ALREADY_FILED = 'already-filed';

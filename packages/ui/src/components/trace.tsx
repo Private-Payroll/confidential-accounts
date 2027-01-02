@@ -5,8 +5,8 @@ import type * as React from 'react';
 import { cn } from 'vaults-ui/lib/utils';
 
 /*
- * shadcn's trace, mirrored for a right-to-left language, with its waiting text at full contrast and no title cut off.
- * What it draws opens only to its own detail, so its lines are never links.
+ * shadcn's trace, mirrored for right-to-left languages, with waiting text at full contrast and no title cut off. Its
+ * lines only open their own detail, so they are never links.
  */
 
 function Trace({ className, ...props }: React.ComponentProps<'div'>) {

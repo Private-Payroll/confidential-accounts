@@ -3,7 +3,10 @@ import { useEffect, useState } from 'react';
 
 import type { Tokens } from './tokens-view.js';
 
-/** Null until it has arrived, and nothing that names a token or an amount is drawn before then. Beside it, whether it failed. */
+/**
+ * Gives null until the list has loaded; until then nothing that names a token or an amount is drawn. `failed` says that
+ * it could not be loaded.
+ */
 export function useTokens(load: () => PromiseLike<Tokens>, wanted: boolean) {
   const [tokens, setTokens] = useState<Tokens | null>(null);
   const [failed, setFailed] = useState(false);

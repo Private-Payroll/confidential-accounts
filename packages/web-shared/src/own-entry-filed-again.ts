@@ -4,8 +4,10 @@ import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import type { EntryView } from './directory-filed-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
-/** This seat's own entry to file again, or null: the chain holds the seat, no device believes the entry, and another seat was
- * retired after it was filed. A new entry is refused while the directory holds its person's former seat, and stays refused. */
+/**
+ * This seat's own entry to file again, or null: the chain holds the seat, no device believes its entry, and another
+ * seat retired after it was filed. An entry refused because its person's former seat still stood stays refused.
+ */
 export const ownEntryToFileAgain = (
   here: Pick<DirectoryHere, 'dir' | 'holders'>,
   filings: readonly DirectoryFiling[],

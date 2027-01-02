@@ -10,22 +10,23 @@ import { versionOf } from '../db/postgres-store.js';
 import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import { answerAChange, FILER, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 
-/* This service cannot open a proposal to see its kind, so it waits as long as the longest raise may land. */
+/* This service cannot open a proposal to see its kind, so it assumes the kind whose raise may take longest to land. */
 const UNOPENED: RaiseKind = 'governance';
 
 /** A withdrawal one of these rules refused: nothing was written and nothing was sent. */
 const notWithdrawn = (why: string, options?: ErrorOptions): NothingWasSent =>
   new NothingWasSent(`${why}. Nothing was sent.`, options);
 
-/** Mounts the route that withdraws, from the records alone, a proposal the chain never held, once the chain's time is past its deadline. */
+/**
+ * Adds the route that withdraws a proposal from the records alone. The chain must never have held it, and the chain's
+ * time must be past its deadline.
+ */
 export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, requireProposal, proposalIn, actingSeat, parsed, readTheChain } = steps;
   const gate = steps.proposalGate;
 
-  /*
-   * Returns only when no raise of a proposal the chain never held can land: the chain's time is past its signed deadline and
-   * the history read after that time shows it never held it (the time is read first). Otherwise throws why, and until when.
-   */
+  /* Returns only when no raise of this proposal can still land: the chain's time is past its signed deadline, and the
+   * history, read after it, never held the proposal. Otherwise throws the reason, and until when one may land. */
   const noRaiseCanLand = async (company: string, p: SealedProposal): Promise<void> => {
     const mayStillArrive = 'the chain does not show this proposal, and a raise of it may still arrive';
     const sendItAgain = 'If it was sent, withdraw it once the chain shows it';
@@ -105,7 +106,9 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
           }
           await noRaiseCanLand(scope.company, p);
         }
-        /* Read again in the transaction it is closed in, so one the chain was seen to hold meanwhile is not closed over. */
+        /*
+         * Read again in the transaction that closes it, so a proposal seen on the chain in the meantime is not closed.
+         */
         const closed = await deps.store.at(scope).write(async (ops) => {
           const latest = await proposalIn(ops, id);
           stillWithdrawable(latest);

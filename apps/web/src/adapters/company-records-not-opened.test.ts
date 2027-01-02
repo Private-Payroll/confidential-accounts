@@ -6,10 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as FilingJudge from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 
-/*
- * A COMPANY READ AS A PAGE LOADS NEVER ASKS THE WALLET, and says what it could not open. The keyring and the judges are
- * stood in for; what the adapter does with a company whose key the wallet has not released on this visit is its own.
- */
+/* Reading a company as a page loads never asks the wallet, and the answer says what could not be opened. The keyring
+ * and record checks are replaced here: tested is a company whose key the wallet has not released this visit. */
 const t = vi.hoisted(() => ({
   opened: null as unknown,
   notOpened: [] as number[],

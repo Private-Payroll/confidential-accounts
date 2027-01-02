@@ -5,7 +5,10 @@ export interface CoinsInHand<T> {
   readonly chosen: T;
   /** Asked as its bytes are about to leave. False when the wallet is ending: its coins are given back and nothing may leave. */
   leaves(): boolean;
-  /** Given up: its coins are given back, by `revert` when one is named, unless the wallet as it ends has already begun to. */
+  /**
+   * Gives up the send and returns its coins, with `revert` when one is given. Does nothing more when the wallet is
+   * ending and has already begun to return them.
+   */
   giveBack(revert?: () => Promise<void>): Promise<void>;
   /** Its hand-over has been answered, or its coins came back by themselves. */
   over(): void;
@@ -28,7 +31,7 @@ export const heldAlone: ChoosesCoins = async (choose, giveBack) => {
   };
 };
 
-/** The one door out: whoever answers for the person says that something may leave now. */
+/** Asked just before anything leaves the wallet: whoever speaks for the person says whether it may leave now. */
 export interface TheDoorOut {
   /** Throws when it may not. Once it answers, what was asked about counts as gone. */
   readonly leave: () => Promise<void>;
@@ -38,7 +41,10 @@ export interface TheDoorOut {
   readonly saveNow?: () => Promise<unknown>;
 }
 
-/** Goes through that door with a send's coins, and throws when the send may not leave. They are then still set aside. */
+/**
+ * Asks whether this send may leave, and throws when it may not. After a throw the coins are still set aside, so the
+ * caller must give them back.
+ */
 export async function leftBy(coins: Pick<CoinsInHand<unknown>, 'leaves'>, door: TheDoorOut): Promise<void> {
   await door.leave();
   if (!coins.leaves()) {

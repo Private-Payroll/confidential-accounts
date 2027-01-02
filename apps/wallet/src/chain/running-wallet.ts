@@ -29,13 +29,16 @@ import {
 import { firstBlockHash, privateCoinsMade } from './the-live-chain.js';
 import { PARTS, type StateOf, type WalletPart } from './wallet-parts.js';
 
-/** A wallet that changes is saved this long after, and so no oftener. */
+/** A changed wallet is saved this long after the change, so it is never saved more often than this. */
 export const SAVE_EVERY_MS = 5_000;
 
 /** `saveNow` is waited for no longer than this, since what is saved is a cache; the save itself goes on. */
 const SAVE_NOW_WITHIN_MS = 5_000;
 
-/** How long the end of a wallet waits for a choice of coins under way. One that comes later is of a stopped wallet. */
+/**
+ * How long an ending wallet waits for a choice of coins that is still under way. A choice that finishes later belongs
+ * to a wallet that has already stopped.
+ */
 const CHOICE_WITHIN_MS = 10_000;
 
 /** Once a wallet has read everything, the chain is asked no oftener than this whether it still has. */
@@ -51,17 +54,25 @@ export interface OpenWallet extends MoneyOf {
   readonly lookFrom?: (account: number) => bigint | null;
 }
 
-/** Why it takes no new send and ends with the last it has. `failed`: a part stopped telling its state, and what was saved
- * stays. The others: what was saved cannot go on, and all of it, or its DUST, is read from nothing at the next opening. */
+/**
+ * Why the wallet takes no new send and ends after those it has. `failed`: a part stopped reporting, and the saved copy
+ * stays. The others: the saved copy, or only its DUST, is read from nothing at the next opening.
+ */
 type WalletMark = 'read-again' | 'dust-read-again' | 'failed';
 
-/** A mark may rise and never falls, so that no later loss goes unheard. */
+/**
+ * Ordered from the smallest loss to the largest. A mark is only ever replaced by a later one in this list, so a larger
+ * loss found later is not missed.
+ */
 const MARKS: readonly WalletMark[] = ['failed', 'dust-read-again', 'read-again'];
 
 /** Why it ended: its mark, or `let-go` by its last holder, or `stopped` by a lock, a switch or a forget. */
 export type WalletEnd = WalletMark | 'let-go' | 'stopped';
 
-/** This wallet takes no new send: it is ending, or is marked and ends with the sends it has. None of its coins were chosen. */
+/**
+ * Thrown when the wallet takes no new send: it is ending, or it is marked and will end after the sends it already has.
+ * No coins were chosen.
+ */
 export class WalletTakesNoSend extends Error {
   readonly why: WalletMark | 'ending';
   constructor(why: WalletMark | 'ending') {
@@ -95,8 +106,10 @@ export interface RunningWallet {
   /** Chooses a send's coins, given back as the wallet ends unless it has left. Warning: `choose` is the library's choice alone,
    * never a wait for the chain, a proof or a person. @throws WalletTakesNoSend with nothing chosen, or what `choose` threw. */
   readonly send: ChoosesCoins;
-  /** Waits until these parts have read the chain to its end. A wait given up while it is still wanted, on a chain that answers,
-   * has what was saved of this wallet read again. @throws ChainUnread */
+  /**
+   * Waits until these parts have read the chain to its end. If the wait fails while it is still wanted and the chain
+   * does answer, a saved copy that was not yet read on from is treated as stuck and is read again. @throws ChainUnread
+   */
   readonly untilRead: (parts: readonly WalletPart[], stillWanted?: () => boolean) => Promise<void>;
   /** Told of the node's refusal of a send, with the DUST coins that send spent, each by its nullifier. */
   readonly refused: (refusal: Pick<PoolRefusal, 'custom'>, dust: readonly bigint[]) => void;
@@ -123,7 +136,7 @@ class Running {
   readonly #opened: Promise<OpenedWallet>;
   readonly #sends = new Set<Sending>();
   #holders = 0;
-  /** Counts the sends that began to choose their coins, so a save that was being taken meanwhile is not kept. */
+  /** Counts the sends that began choosing coins, so that a save taken while one began is thrown away. */
   #begun = 0;
   /** The hash of the chain's first block: the saved wallet's own until the chain itself has been asked. */
   #chain: string | null = null;
@@ -267,7 +280,7 @@ class Running {
     if (opened === null) return;
     const dust = await firstValueFrom<StateOf<'dust'>>(opened.facade.dust.state);
     this.#parts.passEnded(dust);
-    /* A pass the wallet has not applied says nothing of what it holds. */
+    /* If the wallet has not yet applied this pass, the pass says nothing about what the wallet holds. */
     if (dust.progress.highestIndex === pass.readTo) this.#parts.dustRead(pass);
     if (Date.now() - this.#parts.agreedAt >= LOOK_AGAIN_MS) await this.#look(PARTS);
   }
@@ -286,7 +299,10 @@ class Running {
       ]);
       const read = Option.getOrNull(coreStateOf(shielded))?.state.firstFree;
       if (made === null || read === undefined || read < made) return;
-      /* As many coins as were made says nothing of a spend still unread: only a part read to its end is known. */
+      /*
+       * Having seen as many coins as were ever made does not prove that every spend was read, so each part must also
+       * have read to its end.
+       */
       if (!shielded.progress.isStrictlyComplete() || !unshielded.progress.isStrictlyComplete()) return;
       this.#parts.agreed({ shielded, unshielded, ...(parts.includes('dust') && { dust }) }, at);
       this.#changed();
@@ -316,7 +332,10 @@ class Running {
         )
       )
     );
-    /* Where coins could not be given back, the row from before they were chosen is the better one. */
+    /*
+     * When some coins could not be given back, the copy saved before they were chosen is the better one, so it is left
+     * in place.
+     */
     if (opened !== null && back.every(Boolean) && this.#mark !== 'failed') await this.#save(true);
     await opened?.facade.stop().catch((cause: unknown) => report('A running wallet did not stop cleanly.', cause));
     await this.#writing;
@@ -336,7 +355,7 @@ class Running {
     return [...this.#sends].some(({ left }) => !left);
   }
 
-  /** One save at a time. An ordinary one is not begun, nor kept, while a send holds coins that have not left. */
+  /** Saves one at a time. An ordinary save neither starts nor is kept while a send holds coins that have not left. */
   #save(now: boolean): Promise<boolean> {
     const saving = this.#writing
       .then(() => this.#saveOnce(now))
@@ -348,7 +367,10 @@ class Running {
     return saving;
   }
 
-  /** Marked for its DUST, only `saveNow` and the last save write, and they leave that DUST out. */
+  /**
+   * When only the DUST is marked to be read again, only `saveNow` and the last save still write, and they leave the
+   * DUST out.
+   */
   async #saveOnce(now: boolean): Promise<boolean> {
     const begun = this.#begun;
     const mayKeep = (): boolean =>
@@ -367,13 +389,16 @@ class Running {
       return false;
     }
     const dust = this.#mark === 'dust-read-again' ? null : taken.dust;
-    /* A part saved half read is no longer what it was at its time, so it is saved with none. */
+    /* A part that changed while it was being saved no longer matches its recorded time, so it is saved without one. */
     const times = this.#parts.timesOf(before, after);
     const asOf = { ...times, dust: dust === null ? null : times.dust };
     return writeSaved(this.#place, { chain: this.#chain, asOf, ...taken, dust });
   }
 
-  /** Asks which chain this is, until it has answered once: another than the saved wallet's means that one is gone. */
+  /**
+   * Asks which chain this is, until it has been answered once. If it is not the chain the saved wallet was read from,
+   * that chain is gone and the saved wallet is dropped.
+   */
   async #askTheChain(): Promise<void> {
     if (this.#chainAsked) return;
     const chain = await firstBlockHash().catch(() => {
@@ -427,7 +452,7 @@ class Running {
     }
   }
 
-  /** An indexer that answers, and still moves nothing on, says that the saved state is stuck. */
+  /** If the indexer answers and the parts still do not move on, the saved copy is what is stuck. */
   async #waitGaveUp(): Promise<void> {
     const answers = await firstBlockHash().then(
       () => true,

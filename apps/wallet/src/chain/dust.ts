@@ -38,7 +38,7 @@ export const DUST_CONFIG = {
     indexerHttpUrl: INDEXER_HTTP_URL,
     indexerWsUrl: INDEXER_WS_URL
   },
-  /* The configuration requires one. This one keeps nothing about payments in any store. */
+  /* The configuration requires a history. This one stores nothing; `openedWallet` puts in the one saved with the wallet. */
   txHistoryStorage: new NoOpTransactionHistoryStorage(),
   forks: DefaultForkSchedule
 } as const;

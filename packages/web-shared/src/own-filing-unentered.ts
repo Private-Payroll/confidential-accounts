@@ -1,6 +1,6 @@
 /**
- * A filing its store kept and the company's records never named, its entry lost between the two: whose it is, and
- * whether the seat that filed it may enter it again.
+ * A record that was filed but never named in the company's records, because its entry was lost: who filed it, and
+ * whether that seat may enter it again.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { recordKeyOf, type RecordRead } from 'vaults-core/midnight/record-manifest.js';
@@ -12,15 +12,15 @@ import { filingRefusalNow, pastItsBoundaryHere } from './record-refused-here.js'
 import type { RecordsKeyAttested } from './records-keys-attested.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
-/** Whether no entry names this version and the records, read to the chain's head, name none as new. */
+/** Whether the records, read up to the chain's head, hold no entry for this version and none for a newer one. */
 const namedNowhere = (held: RecordsHeld, read: RecordRead, filer: Hex): boolean => {
   const s = heldStandingOf(held, read, filer);
   return s.standing === 'not-entered' && read.version !== undefined && s.newest < read.version;
 };
 
 /**
- * Whether a version is this seat's own filing the company's records never named; `filer` is the key its signature
- * verifies under. False too where this page entered that version or a newer one, which the service is then hiding.
+ * Whether this seat filed this version and the company's records never named it. `filer` is the key its signature
+ * verifies under. False when this page entered that version or a newer one: the service is then hiding the entry.
  */
 export const ownFilingNeverEntered = (
   held: RecordsHeld,

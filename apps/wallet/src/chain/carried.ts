@@ -50,8 +50,8 @@ export const actsOnThisWalletsLedger = async (
 };
 
 /**
- * Has the part that pays read up to date on this wallet's ledger, once its first read is over: a part calls itself complete at the
- * fork, before the coins received since. False when the facade never crosses in `waitMs`; nothing is read again then.
+ * Makes sure the paying part has read up to date on this wallet's ledger: at the fork a part calls itself complete
+ * before seeing coins received since, so it is read once more. False if the fork is not crossed in `waitMs`.
  */
 export const readOnThisWalletsLedger = async (
   facade: Pick<WalletFacade, 'state'>,

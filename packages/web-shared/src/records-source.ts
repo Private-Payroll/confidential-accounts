@@ -74,8 +74,8 @@ export const listedRecords = (
 };
 
 /**
- * The facts of an answer with no version that a write is built from: read again before the write, so a step stops when
- * another seat changed them meanwhile. Lists whose rows carry versions, or that the chain checks, are not compared.
+ * The facts that carry no version and that a write is built on. They are read again before the write, so a step stops
+ * when another seat changed them. Lists whose rows carry versions, or that the chain checks, are not compared.
  */
 export type ServedFact = 'account' | 'invites' | 'handover' | 'vendor-handover';
 
@@ -145,8 +145,8 @@ export type RecordRouteKind = Exclude<CompanyRecordKind, 'person' | 'roster'>;
  */
 export type RecordWrite = WriteTo & {
   /**
-   * The signed entries the service writes with it, all or none: a company record carries its own inside it, and the
-   * others are sent beside what they name. The view takes each as this side's own once it is kept.
+   * The signed entries the service writes with this, all or none. A company record carries its own entry inside it;
+   * other records have theirs sent beside them. Once kept, the view takes each entry as this side's own.
    */
   readonly entering?: readonly ManifestEntry[];
 };
@@ -230,7 +230,6 @@ export interface RecordSource {
   standing(proposal: string): Promise<unknown>;
   /** The company's account's call chain as the service reads it on the chain. */
   callState(): Promise<unknown>;
-  /** One vault as the service reads it on the chain, and the state of its payouts. */
   /** Who holds the company's account on the chain, as the service reads it there, and whether a change of its contracts' committee is owed. */
   authority(): Promise<unknown>;
   /** The change of the contracts' committee owed: each contract's update and the signatures it has. */
@@ -303,8 +302,8 @@ const signaturesFor = (body: unknown, addresses: ReadonlySet<string>): unknown =
 };
 
 /**
- * The committee change's signatures given at the change's own route: the one way they are, through a view's write and
- * as a super admin's ask, the latter with the headers its signed request carries.
+ * Gives the signatures on a committee change at that change's own route, the only way they are given. A view's write
+ * uses it, and so does a super admin's ask, which adds the headers of its signed request.
  */
 const committeeSignaturesGiven = async (
   call: ServiceCall,

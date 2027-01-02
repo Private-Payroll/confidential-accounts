@@ -109,7 +109,10 @@ export function startSend(
     if (left && state.name === 'unknown') asked?.letGo();
   };
 
-  /** The worker ended, or could not begin. One gone before its yes sent nothing, though its record may be written. */
+  /**
+   * The worker ended, or could not begin. If it ended before the person's yes, nothing was sent, though the payment's
+   * record may have been written.
+   */
   const gone = (cause: unknown): void => {
     if (last !== null && (isOver(last) || last.name === 'unknown')) return;
     const draft = cause instanceof WalletWorkerGone && !cause.yesGiven ? null : record.written();

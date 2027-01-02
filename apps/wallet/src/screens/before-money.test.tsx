@@ -112,7 +112,11 @@ describe('a payee who accepts to be paid', () => {
     aSession(<App />);
     asks(payeeJoins());
     expect(await screen.findByText(TITLE)).toBeTruthy();
-    expect(says('or clear this browser’s data, you may lose this money for good.')).toBe(true);
+    expect(
+      says(
+        'You may lose this money for good if you lose your passkey or this device, or if this browser’s data is cleared.'
+      )
+    ).toBe(true);
     const link = screen.getByRole('link', { name: 'Write down my words in a new tab' });
     expect([link.getAttribute('href'), link.getAttribute('target')]).toEqual([
       `https://identity.payroll.example/#/words/${id}/waiting`,
@@ -168,7 +172,9 @@ describe('a deposit into a vault', () => {
     aSession(<App />);
     asks(depositInto());
     expect(await screen.findByText(DEPOSIT)).toBeTruthy();
-    expect(says('this money may never be paid out. We cannot do it for you.')).toBe(true);
+    expect(
+      says('and so can a browser short of space, unless it agreed to keep this wallet. We cannot pay it out for you.')
+    ).toBe(true);
     expect(goOn().textContent).toBe('Put the money in anyway');
   });
 

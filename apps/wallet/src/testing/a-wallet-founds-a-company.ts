@@ -177,8 +177,10 @@ export function openedAsTheWalletOpens(
 export const savedKeysSealKey = (identity: Identity, ask: Pick<KeyringRequest, 'requester' | 'person'>): Hex =>
   toHex(keyringSealKeyFor(identity, ask)) as Hex;
 
-/** What the wallet reads from saved keys for a page (`apps/wallet/src/keyring/read-for-the-page.ts`): nothing secret,
- * and every entry `opened` kept unread named. No device mark is modelled, so it is never read only. */
+/**
+ * What the wallet reads from saved keys for a page (`readFor`): keys that open the company's records and no seat's
+ * secret, with every entry `opened` could not read named. No device mark is modelled, so it is never read only.
+ */
 export function readAsTheWalletDoes(
   identity: Identity,
   ask: KeyringRequest,

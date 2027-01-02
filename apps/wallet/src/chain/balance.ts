@@ -36,7 +36,7 @@ export const SHIELDED_CONFIG: Parameters<typeof ShieldedWallet>[0] = {
     indexerWsUrl: INDEXER_WS_URL
   },
   batchUpdates: { size: READ_BATCH_SIZE },
-  /* The configuration requires one. This one keeps nothing about payments in any store. */
+  /* The configuration requires a history. This one stores nothing; `openedWallet` puts in the one saved with the wallet. */
   txHistoryStorage: new NoOpTransactionHistoryStorage(),
   forks: DefaultForkSchedule
 };

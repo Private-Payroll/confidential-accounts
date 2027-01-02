@@ -147,7 +147,10 @@ export const directoryFrom = async (
   if (held === null || label === null || address === null)
     return { dir: emptyDirectory(accountId), chain: null, label };
   const { filings, passed } = held;
-  /* A version the company's records passed over is replayed as no change here too, so its seat may file its entry again. */
+  /*
+   * A version the company's records passed over counts as no change here too, so the seat it named may file its entry
+   * again.
+   */
   const skipped = (v: number) => (passed.has(v) ? null : undefined);
   /* Every seat an entry or a retirement names, believed or not: which seats the chain is asked about, and nothing more. */
   const named = filings.flatMap(seatNamedBy);
@@ -210,7 +213,10 @@ export const holdsASeatNow = (now: DirectoryNow, person: string): boolean => {
   return held === undefined || now.dir.seats.some((x) => x.person === person && held.includes(x.seat.toLowerCase()));
 };
 
-/** The seat whose key signed an entry, judged by that signature and the chain now, never by who hands it in (`signerSeatOf`). */
+/**
+ * The seat whose key signed an entry, judged by that signature and the chain as it is now, never by who sends it in
+ * (`signerSeatOf`).
+ */
 export const signerSeatNow = (now: DirectoryNow, signer: Hex): DirectorySeat | ServerSeatRefusal =>
   signerSeatOf(now.dir, now.chain?.seats ?? null, signer);
 

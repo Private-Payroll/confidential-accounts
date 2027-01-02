@@ -107,9 +107,9 @@ it('killed before the hand-over, it is told as never gone through, and may be ma
   if (outcome === null) return;
   const records = sendRecordsFor(secret, 0);
   await records.settle(record.key, outcome);
-  expect([...(await records.atThePress({ recipientBech32: record.recipientBech32, stars: PLAN.stars }))]).toEqual([
-    record.key
-  ]);
+  expect([
+    ...(await records.atThePress({ recipientBech32: record.recipientBech32, stars: PLAN.stars })).keys()
+  ]).toEqual([record.key]);
 }, 60_000);
 
 it('killed after the hand-over, before its answer, it is told as sent', async () => {

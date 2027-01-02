@@ -108,8 +108,8 @@ const A_DIGIT = /\d/u;
 const TRAILING_ZEROS = /0+$/u;
 
 /**
- * THE AMOUNT `entry` (typed, or `MAX`) OF THE PICKED TOKEN, IN ITS SMALLEST UNITS, checked against `held`; refused when
- * the token, the balance or the entry is not one a deposit can take, or exceeds what is held. `MAX` is the held amount.
+ * The amount typed, or `MAX` for all that is held, in the token's smallest units. Refused when the token, the balance or
+ * the entry cannot be used, or when it is more than `held`.
  */
 export function amountToPutIn(
   entry: string | typeof MAX,
@@ -316,7 +316,7 @@ async function inTheWallet(
   /* Where the company is on the chain, as the screen's view read it at the press: the wallet reads the rest itself. */
   const at = onTheChainIn(opening);
   at.catch(() => {
-    /* said when the deposit reads it */
+    /* A failure here is handled where `at` is awaited below. */
   });
   const failed = (refusal: ActRefusal): Ended => ({
     of: DEPOSITED.failed,
@@ -355,7 +355,10 @@ const wasBeingMade = (vault: string): boolean => {
   return now?.of === DEPOSITED.running && now.step === DEPOSIT_STEP.makingTheDeposit;
 };
 
-/** What a press of Put money in came to: started (with the deposit's end), refused before anything for the amount, since only the wallet says whether the vault takes money, or one already running for this vault, so nothing was sent. */
+/**
+ * What pressing Put money in came to: started, refused for its amount before the wallet is asked, or already running
+ * for this vault so that nothing was sent.
+ */
 export type PutMoneyIn =
   | { readonly of: typeof PUT_IN.started; readonly ended: Promise<DepositNow> }
   | { readonly of: typeof PUT_IN.refused; readonly why: AmountRefusal }
@@ -385,11 +388,11 @@ export function putMoneyIn(
     const n = STEPS.indexOf(to) + 1;
     setNow(vault, { of: DEPOSITED.running, kind, amount, steps: STEPS, step: to, n, since: Date.now() });
   };
-  /* The deposit before it is put away, so this press starts at its first step. */
+  /* The ended deposit is cleared first, so the new one starts at its first step. */
   DEPOSITS.delete(keyOf(vault));
   step(DEPOSIT_STEP.payingInYourWallet);
   const ended = inTheWallet({ personId, opening, vault, pick, units, amount, registry }, step)
-    /* The wallet sends the deposit and says how it ended: an ask cut off while it was made cannot say nothing was sent. */
+    /* If the wallet was cut off while making the deposit, the page cannot say that nothing was sent. */
     .catch((e: unknown): Ended => ({
       of: DEPOSITED.failed,
       kind,
@@ -459,8 +462,8 @@ function privateAmountOf(token: string, value: bigint, registry: AssetRegistry):
 }
 
 /**
- * WHAT CHECKING THE LAST PRIVATE DEPOSIT INTO A VAULT FOUND: where it stands, until when it can arrive, what it was or
- * why no amount is shown, and `earlier` deposits that can still land; `forSupport` is the shared code's sentence.
+ * What checking the last private deposit found: where it stands, until when it can still arrive, and its amount or why
+ * none is shown. `earlier` lists older deposits that can still land; `forSupport` is the shared code's own sentence.
  */
 export type LastDepositChecked =
   | {
@@ -484,8 +487,8 @@ export type LastDepositChecked =
   | { readonly of: typeof CHECKED.refused; readonly why: ActRefusal; readonly reasons: readonly string[] };
 
 /**
- * CHECKS THE LAST PRIVATE DEPOSIT INTO `vault`, for `personId`, against the chain and the vault's record; it files and
- * signs nothing, builds and sends nothing, and a tab without the company's key first asks the wallet to release it.
+ * Checks the last private deposit into `vault` against the chain and the vault's record. It files, signs and sends
+ * nothing. A tab without the company's key first asks the wallet for it.
  */
 export async function checkMyLastDeposit(
   personId: string,

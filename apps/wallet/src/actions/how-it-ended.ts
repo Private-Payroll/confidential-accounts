@@ -1,4 +1,7 @@
-/** What an action's end says: its steps as they were left, its title, and whether a person must read it before it goes. */
+/**
+ * What the window says when an action ends: how each step ended, the title, and whether the person must read it before
+ * the window goes.
+ */
 import type { ActEnded } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
 
@@ -39,13 +42,16 @@ export const listedOnceOver = (
   );
 };
 
-/** An action whose end, with what it proposed still short of its approvals, is told with how many it has and needs. */
+/** The actions that, when their proposal still lacks approvals, end by saying how many it has and how many it needs. */
 const AWAITING: Readonly<Record<string, string>> = Object.freeze({
   'one-off-payment': 'act.one-off-payment.over.awaiting',
   'approve-proposal': 'act.one-off-payment.over.awaiting'
 });
 
-/** The awaiting words for an end that is done with what it proposed still short of its approvals, else null. */
+/**
+ * The words and the counts for an action that finished while its proposal still waits for approvals; null for any other
+ * end.
+ */
 export const awaitingOf = (
   ended: ActEnded
 ): { readonly key: string; readonly approvals: number; readonly needed: number } | null => {
@@ -58,11 +64,14 @@ export const awaitingOf = (
     : null;
 };
 
-/** Whether what a done action proposed or approved still has fewer approvals than it needs, by its own count. */
+/** Whether what a finished action proposed or approved has fewer approvals than it needs, by the action's own count. */
 const shortOfApprovals = (o: ActEnded['outcome']): boolean =>
   typeof o?.['approvals'] === 'number' && typeof o['needed'] === 'number' && o['approvals'] < o['needed'];
 
-/** A run proposed or approved here with nobody paid yet, which another press pays, else null. */
+/**
+ * The title for a run proposed or approved here that has paid nobody yet and is paid by another press; null for
+ * anything else.
+ */
 const stillToPay = ({
   intent,
   outcome
@@ -81,7 +90,7 @@ export const doneTitleOf = (ended: ActEnded, listed: readonly StepShown[]): stri
   return unpaid !== null && title === DONE_TITLE ? unpaid : title;
 };
 
-/** What a done action's title leaves to say, in a sentence of its own: what is missing, and whether to press again. */
+/** The sentences under a finished action's title: what is still missing, and whether to press again. */
 export const doneLinesOf = (ended: ActEnded, listed: readonly StepShown[]): readonly Words[] => {
   const o = ended.outcome ?? {};
   const awaiting = awaitingOf(ended);
@@ -100,6 +109,9 @@ export const doneLinesOf = (ended: ActEnded, listed: readonly StepShown[]): read
   ];
 };
 
-/** Whether the end must stay for the person to read: anything but an action simply done, with nothing given to show. */
+/**
+ * Whether the window stays until the person has read it. It does, unless the action simply finished and has nothing to
+ * show.
+ */
 export const mustBeRead = (end: Pick<RunEnded, 'ended' | 'says' | 'listed'>): boolean =>
   end.ended.ended !== 'done' || end.says !== null || doneTitleOf(end.ended, end.listed) !== DONE_TITLE;

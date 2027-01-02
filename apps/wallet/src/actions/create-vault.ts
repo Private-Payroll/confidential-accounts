@@ -37,15 +37,17 @@ import { vaultCalled } from './vault-named.js';
 export { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor };
 
 /*
- * CREATE A VAULT, IN THE WALLET, AS ONE ACTION: this seat's vault keys, then each step of the vault's start proved and
- * signed and sent here, its secret sealed only to seats the wallet believes from the chain.
+ * Creates a vault in one action: gives this seat its vault keys, then proves, signs and sends each step of the vault's
+ * start from this wallet. The vault's secret is sealed only to seats the wallet believes from the chain.
  */
 
 /** What creating a vault reaches beyond this seat's vault keys: its pauses between reads of the chain, and the indexer. */
 export interface CreateVaultReach extends VaultKeysReach {
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly indexerHttp: string;
-  /** What a new vault's deploy is held to before anybody is asked for its fee; this build's own vault when left out. */
+  /**
+   * What a new vault's deploy must match before anybody is asked to pay for it; this build's own vault when left out.
+   */
   readonly deployExpected?: (of: {
     readonly account: string;
     readonly holders: Committee;
@@ -57,7 +59,10 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   ...(values === undefined ? {} : { values })
 });
 
-/** The kinds of stop a refused start names to the page with its words' key: the start's own, its reads' and a vault not built. */
+/**
+ * The stop codes a refused start may give the page, each with its own words: the start's, its reads' and those of a
+ * vault not built.
+ */
 const NAMED_TO_THE_PAGE = new Set<string>([
   ...Object.values(START_STOP),
   ...Object.values(START_READ_STOP),
@@ -67,8 +72,8 @@ export const namedCode = (code: string | undefined): string | undefined =>
   code !== undefined && NAMED_TO_THE_PAGE.has(code) ? code : undefined;
 
 /**
- * The step's refusal for what stopped the vault's creation or start, with the kind of stop the page may be told, and
- * the vault told when one was sent; null for anything else, which the step throws as it came.
+ * Turns what stopped a vault's creation or start into the step's refusal, with the stop code the page may see, and
+ * tells the page the vault when one was sent. Null for any other error, which the step rethrows unchanged.
  */
 export const startRefusalOf = (e: unknown, ctx: Pick<StepContext, 'tell'>): StepRefused | null => {
   if (e instanceof VaultStartOwed) {
@@ -119,7 +124,10 @@ export const seatsShownFor = (
         );
 };
 
-/** The doors a start acts through: for a retired vault adopted again, carrying the proposal that retired it as the chain shows it. */
+/**
+ * The doors a start uses. For a retired vault adopted again, they also carry the proposal that retired it, as the chain
+ * shows it.
+ */
 const adoptedAgainFrom = async (
   doors: CreateVaultDoors,
   vault: Hex | undefined,
@@ -134,7 +142,9 @@ const adoptedAgainFrom = async (
   }
 };
 
-/** The doors with what a new vault is made with: where this device keeps it, and what its deploy is held to. */
+/**
+ * Adds to the doors what making a new vault needs: where this device keeps its record, and what its deploy must match.
+ */
 const makingDoors = (
   doors: CreateVaultDoors,
   reach: CreateVaultReach,
@@ -148,7 +158,9 @@ const makingDoors = (
   }
 });
 
-/** What the window says for each stage the vault's start names; a stage left out leaves the words before it standing. */
+/**
+ * The window's words for each stage of the vault's start. A stage not listed here leaves the current words in place.
+ */
 const SAID_FOR: Partial<Record<VaultStage, StepStage | null>> = {
   'checking the committee': 'building-vault',
   'building the vault': 'building-vault',
@@ -228,7 +240,10 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
         (intent.fields['vault'] !== undefined || readVaultAddress(intent.fields['beside']) === null)
       )
         return why('not-a-vault');
-      /* A retired vault adopted again names the company's record of the retire that retired it, and is always a vault already made. */
+      /*
+       * A retired vault is adopted again only when the page names both the vault and the company's record of the
+       * proposal that retired it.
+       */
       const retired = intent.fields['retired'];
       if (retired !== undefined && (intent.fields['vault'] === undefined || !/^[A-Za-z0-9_-]{1,64}$/u.test(retired)))
         return why('not-a-retire');
@@ -240,7 +255,10 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
         title: { key: 'act.create-vault.step.start' },
         run: async (ctx) => {
           ctx.doing?.('building-vault');
-          /* The keys the wallet gave in the step before; the company is this step's own read, taken after that step's roster write. */
+          /*
+           * Uses the keys the step before gave. The company is read again here, because that step may have written the
+           * roster.
+           */
           await keys.given(ctx);
           const r = await keys.company(ctx);
           const vault = intent.fields['vault'];

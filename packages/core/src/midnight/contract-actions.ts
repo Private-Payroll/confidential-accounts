@@ -23,7 +23,7 @@ export type ServedAction =
         readonly hash?: unknown;
         readonly raw?: unknown;
         readonly block?: { readonly height?: unknown; readonly timestamp?: unknown };
-        readonly transactionResult?: { readonly status?: unknown };
+        readonly transactionResult?: { readonly status?: unknown; readonly segments?: unknown };
       };
     }
   | null

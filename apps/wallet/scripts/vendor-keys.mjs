@@ -27,7 +27,10 @@ import { pruneOrRefuse } from './vendor-prune.mjs';
 /** A TypeScript module of this repository, by its path from the root. */
 const fromTheRepository = (at) => import(pathToFileURL(path.join(REPO_ROOT, at)).href);
 
-/** What the folders a run filled still hold beside it: moved out with --prune, refused by name without it. */
+/**
+ * Deals with old files left in the folders a run filled: with `--prune` they are moved out, and without it the run is
+ * refused and names them.
+ */
 const leftBehind = ({ keysDir, graveyard, folders, expected, prune, command, refused }) =>
   pruneOrRefuse({
     keysDir,
@@ -111,7 +114,10 @@ async function parameterSizes(kArg, keysDir = KEYS_DIR) {
   return { sizes: [], refused: unread.length + 1 };
 }
 
-/** The network's circuits, and the public parameters this build's circuits need, fetched; returns as contractKeys. */
+/**
+ * Fetches the network's circuits, and the public parameters this build's circuits need. Returns the same as
+ * `contractKeys`.
+ */
 async function networkKeys(kArg, { keysDir, graveyard }) {
   const circuits = await vendorNetworkCircuits({ into: keysDir });
   const { sizes, refused } = await parameterSizes(kArg, keysDir);
@@ -128,7 +134,10 @@ async function networkKeys(kArg, { keysDir, graveyard }) {
   return { refused: failed, all };
 }
 
-/** PRUNE: moves the old files out and does nothing else; nothing moves while a file the wallet reads is lacking. */
+/**
+ * The `--prune` run: moves old files out and does nothing else. Nothing is moved while a file the wallet needs is
+ * missing.
+ */
 async function setAside(account, { keysDir, graveyard, sizesOf }) {
   const expected = account ? servedPathsOf(await contractFiles()) : networkFilesServed;
   const lacking = await missingKeys(keysDir, account ? async () => ({ sizes: [] }) : sizesOf);

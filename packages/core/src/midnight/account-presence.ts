@@ -11,8 +11,8 @@ export interface AccountPresence {
 }
 
 /**
- * Whether the indexer holds a contract at an address, with the chain's own time: `held: false` is only a clean answer
- * with a block and a null contract; a refusal, an error, a missing block or another shape throws.
+ * Whether the indexer holds a contract at an address, with the chain's own time. `held: false` is given only when the
+ * answer names a block and a null contract; a refusal, an error, a missing block or any other shape throws.
  */
 export async function accountPresenceAt(
   indexerUri: string,

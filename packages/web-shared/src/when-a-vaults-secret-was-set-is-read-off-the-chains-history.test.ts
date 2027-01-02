@@ -56,14 +56,15 @@ describe("when a vault's secret was set, read off the chain's history", () => {
     const removals = removalsWhenTheSecretWasSet(
       read,
       {
+        /* The setting's own transaction succeeded only in part: its block holds the secret all the same. */
         vault: [step('a', 1, 1), step('x', 5, 2, false), step('b', 6, 2), step('c', 9, 3)],
-        account: [step('p', 2, 10), step('q', 4, 11), step('r', 5, 13, false), step('other', 6, 12)]
+        account: [step('p', 2, 10), step('q', 4, 11), step('r', 5, 13), step('other', 6, 12)]
       },
       hex(SECOND)
     );
     expect(
       removals,
-      'RED WHEN: a count from the setting block itself, a failed step, or a later step is read as the one the secret was set at'
+      'RED WHEN: the setting is looked for only in transactions that succeeded in full, so a signer removed since counts as gone before it'
     ).toBe(2);
   });
 

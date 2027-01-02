@@ -28,6 +28,7 @@ import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/as
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
+import type { HandOver } from './hand-over.js';
 import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { LegDoors } from './leg-paid-here.js';
 import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
@@ -606,6 +607,17 @@ export interface VaultCallsTaken {
 
 /** The steps into and out of a vault, which the person's own wallet sends to a test's chain and no service is asked for. */
 export type StepsTaken = Pick<VaultCallsTaken, 'vaultDeploy' | 'payout' | 'merge' | 'payoutPublicly' | 'deposit'>;
+
+/** `over`, noting for each call whether the chain shows what it does just before it is taken, and just after. */
+export const lookedAtAround = (over: HandOver, looks: (readonly [boolean, boolean])[]): HandOver => ({
+  ...over,
+  toChain: async (tx, call, kept, shown) => {
+    if (shown === undefined || over.toChain === undefined) throw new Error(`${call.circuit} names no way to be seen`);
+    const before = await shown();
+    await over.toChain(tx, call, kept, shown);
+    looks.push([before, await shown()]);
+  }
+});
 
 /**
  * The person's own wallet over a test's chain: each call goes to the one of `taken` it is, a raise of a proposal to

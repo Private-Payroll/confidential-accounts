@@ -31,24 +31,42 @@ let paidOnTheAccount = new Set<number>();
 let moveOnce: string | null = null;
 /* What the record holds after the notes move: a stand-in for a step another device sent first. */
 let movedTo: { nonce: string; value: bigint }[] | null = null;
-/* How many more times the notes move under a step; a leg that never stopped planning would stop at the last. */
+/*
+ * How many more times the notes move under a step. It is a limited number, so a leg that went on planning without end
+ * would still finish the test and fail it.
+ */
 let movesEveryTime = 0;
 let unnamed = new Set<number>();
 /* The account's read of who is paid lags behind: a payment sent is not shown on it yet. */
 let accountLags = false;
 let poolOf: ((notes: { nonce: string; value: bigint }[]) => Promise<void>) | null = null;
-/* What the vault's record holds once the rebuild before planning has filed what the chain holds; null, it files nothing. */
+/*
+ * What the vault's record holds once it has been rebuilt from the chain, before the leg is planned; null when the
+ * rebuild changes nothing.
+ */
 let rebuiltTo: { nonce: string; value: bigint }[] | null = null;
 let rebuilds = 0;
-/* The payment, by index, whose send stops the leg after it may have gone, as a payment not yet seen does. */
+/*
+ * The index of the payment that stops the leg: its send throws as one that may have gone through and has not been seen
+ * yet.
+ */
 let stopsAt: number | null = null;
 /** What this browser keeps of an earlier step. */
 let keptStep: PaymentInFlight | null = null;
-/* Whether the kept step turns out over once asked about, so nothing of it is sent again. */
+/*
+ * Whether the earlier step kept in this browser turns out to be over when it is asked about, so that it is not sent
+ * again.
+ */
 let keptStepWasOver = false;
-/* Whether the step kept may still land when a leg found short asks what is on its way. */
+/*
+ * Whether the earlier step kept in this browser may still land, as asked when the vault is found short of money for the
+ * leg.
+ */
 let stillOnItsWay = false;
-/* Who the account turns out to have paid already as their payment is about to be made, though the run as read still owed them. */
+/*
+ * The people the account already shows as paid at the moment their payment is about to be made, although the run as it
+ * was read still owed them.
+ */
 let foundPaid = new Set<number>();
 vi.mock('./payments-made-here.js', () => ({
   legToPayHere: async () => ({

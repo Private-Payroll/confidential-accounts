@@ -1,5 +1,7 @@
-/** Which notes a vault holds, what each is worth and which to spend: none of it is on chain or derivable, so a
- * disagreement with the chain leaves the money stuck. Blindings live in the contract; indexes are read from the chain. */
+/**
+ * Which notes a vault holds, what each is worth and which to spend. None of it is on the chain or follows from it, so
+ * if this record is wrong the money is stuck. Blindings are made in the contract; indexes are read from the chain.
+ */
 import type { Witnesses } from 'vaults-contracts/vault';
 
 import { fromHex, type Hex, toHex } from '../core/crypto.js';
@@ -24,13 +26,17 @@ export interface Note {
  * blinding from the coin and the vault's address, so a note an outsider deposits can still be opened. */
 export interface VaultNotes {
   notes: Note[];
-  /** What a rebuild learned from the chain about a nonce its records described more than one way; nothing that
-   * spends reads it, and it is kept because the chain answers only while it still holds the coin. */
+  /**
+   * What a rebuild learned from the chain about a nonce that its records described in more than one way. Nothing that
+   * spends reads this. It is kept because the chain can answer only while it still holds the coin.
+   */
   settled?: readonly SettledByTheChain[];
 }
 
-/** What a walk marks the change it puts back with, until the payment that makes it records a hash: not a hash, so
- * no spend reads it, and it counts only on a note with the walk's own `sim:` nonce. */
+/**
+ * The mark `runCanBePaid` puts on change that does not exist until the payment making it records a transaction. It is
+ * no hash, so no spend can read it, and it counts only on a note with the walk's own `sim:` nonce.
+ */
 const WILL_BE_RECORDED = 'sim:recorded-by-the-payment-that-makes-it' as Hex;
 
 /** Whether a payment can spend this note: it must record the transaction that created it, in the shape of a
@@ -86,8 +92,10 @@ const aPaymentsStep = (
   });
 };
 
-/** Which notes a payment of `amount` in `token` spends, or why none: the run planner's choice (`planRun`), from notes a
- * payment can spend; those it cannot are named, and `stranded` when only they would pay, since that repair differs. */
+/**
+ * The notes a payment of `amount` in `token` spends, or why none. `planRun` chooses among the spendable. Those that
+ * cannot be spent are named, with `stranded` when only they could pay, because the repair is then different.
+ */
 export const choosingNotesToSpend = (notes: readonly Note[], token: Hex, amount: bigint): NoteChoice => {
   const ofToken = notes.filter((n) => n.token === token);
   if (ofToken.length === 0) return { of: 'no-notes-of-token' };
@@ -135,8 +143,10 @@ export const notesToSpend = (notes: readonly Note[], token: Hex, amount: bigint)
   throw new Error(whyNoNote(choice, token, amount));
 };
 
-/** The pool after one step out of the vault: every note it spent (`spent`, in place order) gone and the one coin it
- * kept (`kept`) in their place, worth what they held less what left (`pays`), or a refusal. */
+/**
+ * The pool after one step out of the vault, or a refusal. Every note the step spent is gone, and the one coin it kept
+ * takes their place, worth what they held less what left.
+ */
 export const afterStep = (
   state: VaultNotes,
   step: {
@@ -190,7 +200,10 @@ export const afterStep = (
   }
 
   if (step.kept === undefined) {
-    /* Advancing on the read would drop a note the chain holds; advancing on the arithmetic would invent a nonce. */
+    /*
+     * If the chain's answer and the arithmetic differ, neither is used: taking the read value could drop a note the
+     * chain holds, and taking the worked-out one would invent a nonce.
+     */
     throw new Error(
       `${what} ${held} and the step pays ${step.pays}, so the vault kept ` +
         `${kept} — but the call's outputs carry no coin coming back to it. Something is being ` +
@@ -238,8 +251,10 @@ export const afterPayment = (
   createdIn?: Hex
 ): VaultNotes => afterStep(state, { spent: [spentNonce], pays: amount, kept: change }, createdIn);
 
-/** Whether a run can be paid out of this pool, walking its payments in order through `choosingNotesToSpend`, since
- * a total that covers a run can still stop halfway; it reads the pool only and is no reconciliation with the chain. */
+/**
+ * Whether this pool can pay a run. It walks the payments in order through `choosingNotesToSpend`, because a run can
+ * stop half way even when the total is enough. It reads only the pool and does not compare it with the chain.
+ */
 export const paymentsFitAnswer = (
   state: VaultNotes,
   payments: readonly { token: Hex; amount: bigint }[]
@@ -316,8 +331,10 @@ export const noSecretHere = () => (): never => {
   );
 };
 
-/** The witnesses the compiled vault calls for a call offered `offered` as its first note: the witness chooses
- * nothing, so the note spent first and the notes beside it come from one choice. */
+/**
+ * The witnesses the compiled vault calls, for a call whose first note is `offered`. The witness chooses nothing itself,
+ * so the first note and the notes beside it always come from one choice.
+ */
 export const witnessesOver = (
   get: () => VaultNotes,
   pending: { spending?: Hex },

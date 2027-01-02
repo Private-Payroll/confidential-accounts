@@ -1,4 +1,7 @@
-/** The private registry is deployed held by no one, and only the registry is; the door itself spends a fee and is never run here. */
+/**
+ * The private registry is deployed with no owner, and it is the only contract that is. The deploy script itself spends
+ * a fee, so it is never run here: its rules are tested, and its source is read.
+ */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';

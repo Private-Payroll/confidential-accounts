@@ -22,7 +22,13 @@ import {
   sending,
   type Unproven
 } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
-import { type ChainCall, handedOver, NotHandedOver, THE_CHAIN_IS_THE_RECORD } from 'vaults-web-shared/hand-over.js';
+import {
+  type ChainCall,
+  handedOver,
+  NotHandedOver,
+  ONLY_BY_ITS_IDENTIFIERS,
+  THE_CHAIN_IS_THE_RECORD
+} from 'vaults-web-shared/hand-over.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { StepContext } from '../actions/definition.js';
@@ -33,7 +39,7 @@ import { viewsOfTheStep } from '../actions/step-views.test-support.js';
 import { NOT_ON_THIS_WALLETS_LEDGER } from './carried.js';
 import { ChainUnread } from './chain-read-wait.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
-import type { OwnWalletDoors } from './own-wallet.js';
+import { FailedOnTheChain, type OwnWalletDoors } from './own-wallet.js';
 import { ownWalletOverAFacade, type WalletInATest } from './own-wallet-over-a-facade.test-support.js';
 import { type FeeAndSubmit, straightFromTheOwnWallet } from './sent-straight-to-the-chain.js';
 type SubmittedTransaction = L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish>;
@@ -105,10 +111,12 @@ const readByTheLedger = (made?: ReadonlyMap<string, SubmittedTransaction>) => {
     built.set(key, known);
     return known;
   };
-  const finishedOf = (t: Wire): SubmittedTransaction => {
-    const call = t.ttl === undefined ? callOf(t) : withDeadline(callOf(t), new Date(t.ttl));
+  /* A payer that changes nothing of the call adds its fee to the bytes it was `given`: bound anew they would differ. */
+  const finishedOf = (t: Wire, given?: Uint8Array): SubmittedTransaction => {
+    const named = t.ttl === undefined ? callOf(t) : withDeadline(callOf(t), new Date(t.ttl));
+    const call = given === undefined ? named : finishedFrom(given);
     if (t.fee === undefined || t.fee.spends === 0)
-      return L.Transaction.deserialize('signature', 'pre-proof', 'binding', call.bind().serialize());
+      return given === undefined ? finishedFrom(named.bind().serialize()) : finishedFrom(given);
     const slipped = t.fee.calls !== undefined || (t.fee.registrations ?? 0) > 0;
     return withItsFeeAdded(
       call,
@@ -128,7 +136,10 @@ const readByTheLedger = (made?: ReadonlyMap<string, SubmittedTransaction>) => {
 
 const theLedger = readByTheLedger();
 /** What a fee payer hands back, as base64, for the words that say what it made of the call. */
-const handedBack = (words: Wire): string => Buffer.from(theLedger.finishedOf(words).serialize()).toString('base64');
+const handedBack = (words: Wire, given?: string): string =>
+  Buffer.from(
+    theLedger.finishedOf(words, given === undefined ? undefined : Buffer.from(given, 'base64')).serialize()
+  ).toString('base64');
 
 type FacadeInATest = Awaited<ReturnType<WalletInATest['facade']>>;
 
@@ -294,16 +305,114 @@ describe("A VAULT'S RETIRE SENT STRAIGHT TO THE CHAIN", () => {
   });
 });
 
+describe('BEFORE THE PERSON IS ASKED FOR A FEE, THE CHAIN IS ASKED FOR THE CALL', () => {
+  const pressedAgain = async (way: {
+    readonly shown?: () => Promise<boolean>;
+    readonly heldBefore?: boolean;
+    readonly found?: boolean;
+    readonly failed?: boolean;
+    /** What passes while the wallet gets ready to pay. */
+    readonly gettingReady?: () => void;
+    /** A payer pays for this copy, which is sent and reaches a block. */
+    readonly payerPays?: boolean;
+  }) => {
+    const log: string[] = [];
+    const status = async () =>
+      way.found === true || way.failed === true
+        ? ({ found: true, status: way.failed === true ? 'FAILURE' : 'SUCCESS', segments: [] } as const)
+        : ({ found: false } as const);
+    const inABlockItsPartFailed: NonNullable<OwnWalletDoors['node']> = async (_mine, paid) => {
+      await paid();
+      log.push('sent');
+      throw new FailedOnTheChain();
+    };
+    await straightFromTheOwnWallet(
+      () => ({
+        ...aWallet(log, undefined, [], undefined, async () => way.gettingReady?.()),
+        chain: { status, newestBlock: async () => null },
+        ...(way.payerPays === true && { node: inABlockItsPartFailed })
+      }),
+      () => true,
+      { over: false },
+      {
+        offer: async () => {
+          log.push('asked the person');
+          return true;
+        },
+        sponsor: async (tx) => ({ tx: handedBack({ circuit: 'approve', to: ACCOUNT, fee: { spends: 1 } }, tx) })
+      }
+    )(
+      b64({ circuit: 'approve', to: ACCOUNT }),
+      { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' },
+      {
+        heldBefore: way.heldBefore ?? true,
+        ...(way.payerPays === true ? {} : { payerNotAsked: 'the fee it added may still land' }),
+        feeAdded: async () => undefined,
+        payerSaidNo: async () => undefined
+      },
+      way.shown
+    );
+    return log;
+  };
+
+  it('bytes an earlier press handed over that landed since are paid for by nobody', async () => {
+    /* RED WHEN: a person pays a second fee for a call the chain holds already. */
+    expect(await pressedAgain({ found: true })).toEqual([]);
+    expect(await pressedAgain({ shown: async () => true })).toEqual([]);
+    /* RED WHEN: a call that is on no chain is taken as sent. */
+    expect((await pressedAgain({ shown: async () => false }))[0]).toBe('asked the person');
+  });
+
+  it('a person who pays their own fees is not asked either, and the call itself is looked for only where another had it', async () => {
+    /* RED WHEN: whoever asks no payer pays for what an earlier copy of the call already did. */
+    expect(await pressedAgain({ heldBefore: false, shown: async () => true })).toEqual([]);
+    /* RED WHEN: a call nobody ever had is looked for by its own identifiers, a read that can only say no. */
+    expect((await pressedAgain({ heldBefore: false, found: true }))[0]).toBe('asked the person');
+  });
+
+  it('a copy whose own part failed is not told as failed where another did what it does', async () => {
+    /* RED WHEN: a step that is done is told as failed because its second copy was. */
+    expect(await pressedAgain({ failed: true, shown: async () => true })).toEqual([]);
+    await expect(pressedAgain({ failed: true, shown: async () => false })).rejects.toThrow(FailedOnTheChain);
+    /* RED WHEN: the same is told as failed where a payer paid for the second copy and it reached a block. */
+    expect(await pressedAgain({ failed: true, payerPays: true, shown: async () => true })).toEqual(['sent']);
+    await expect(pressedAgain({ failed: true, payerPays: true, shown: async () => false })).rejects.toThrow(
+      FailedOnTheChain
+    );
+  });
+
+  it('the chain is looked at again just before the question when the last look is old', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let looks = 0;
+    const shown = async () => (looks += 1) > 1;
+    const gettingReady = () => void vi.setSystemTime(Date.now() + 60_000);
+    const log = await pressedAgain({ shown, gettingReady }).finally(() => vi.useRealTimers());
+    /* RED WHEN: a person is asked to pay for what landed while their wallet was getting ready. */
+    expect(log).not.toContain('asked the person');
+    expect(log).not.toContain('sent');
+    expect(looks).toBe(2);
+  });
+
+  it('a read of the step that never answers holds the question up for half a minute', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const sent = pressedAgain({ shown: () => new Promise(() => undefined) });
+    await vi.advanceTimersByTimeAsync(31_000);
+    vi.useRealTimers();
+    /* RED WHEN: an indexer that hangs keeps a person from ever paying for their call. */
+    expect((await sent)[0]).toBe('asked the person');
+  });
+});
+
 describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPONSORSHIP CANNOT PAY", () => {
   const CALL = { circuit: 'approve', to: ACCOUNT };
   const APPROVE = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
   /* A sponsorship that hands the call back with `added` as what it put in, logging that it was asked. */
   const sponsorship =
     (log: string[], added: Wire = { fee: { spends: 1 } }): FeeAndSubmit['sponsor'] =>
-    async () => {
+    async (tx) => {
       log.push('sponsored');
       return {
-        tx: handedBack({ ...CALL, ...added })
+        tx: handedBack({ ...CALL, ...added }, Object.keys(added).every((k) => k === 'fee') ? tx : undefined)
       };
     };
   const send = async (way: (log: string[]) => FeeAndSubmit, tx: unknown = CALL) => {
@@ -523,7 +632,9 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
 describe('THE ACT IS TOLD OF EVERY CALL THIS WALLET HANDS OVER ITSELF', () => {
   const CALL = { circuit: 'approve', to: ACCOUNT };
   const APPROVE = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
-  const sponsored: FeeAndSubmit['sponsor'] = async () => ({ tx: handedBack({ ...CALL, fee: { spends: 1 } }) });
+  const sponsored: FeeAndSubmit['sponsor'] = async (tx) => ({
+    tx: handedBack({ ...CALL, fee: { spends: 1 } }, tx)
+  });
   const down: FeeAndSubmit['sponsor'] = async () => {
     throw Object.assign(new Error('the fee payer did not pay this fee'), { status: 503, nothingWasSent: true });
   };
@@ -606,7 +717,8 @@ describe("WHICH WAY AN ACT'S CALLS GO", () => {
     const e: unknown = await handedOver(over, {
       tx: 'T',
       call: { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' },
-      before: THE_CHAIN_IS_THE_RECORD
+      before: THE_CHAIN_IS_THE_RECORD,
+      shown: ONLY_BY_ITS_IDENTIFIERS
     }).then(
       () => null,
       (x: unknown) => x

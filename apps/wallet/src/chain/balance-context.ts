@@ -5,7 +5,7 @@ import { savedMoney, startBalance, startDustBalance, startUnshieldedBalance } fr
 import type { BalanceEngine, Side } from './balance-state.js';
 import { turnNightIntoDust } from './night-into-dust.js';
 
-/** What reads each of a wallet's three balances. Nothing runs until a person presses "Check the balance". */
+/** What reads each of a wallet's three balances: on a person's press, and by itself for a wallet just brought back. */
 export interface BalanceEngines {
   readonly shielded: BalanceEngine;
   readonly unshielded: BalanceEngine;

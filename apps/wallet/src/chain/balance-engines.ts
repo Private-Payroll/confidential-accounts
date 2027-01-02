@@ -53,8 +53,8 @@ const GAVE_UP =
   'connection is the thing that failed.';
 
 /**
- * Tells one part. A number once shown stands until a fresher one replaces it, since its time says how old it is. A connection
- * that is refused is never reported, so silence is said aloud after a while, and is a failure after a while more.
+ * Reports one part. A number once shown stays until a fresher one, since its time says how old it is. A refused
+ * connection is never reported: the silence is said aloud after a while, and counts as a failure after a while more.
  */
 const engineOf =
   (part: WalletPart): BalanceEngine =>

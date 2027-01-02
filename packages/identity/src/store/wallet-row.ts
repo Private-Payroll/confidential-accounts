@@ -163,8 +163,8 @@ export const namesItsPasskeys = ({ state, passkeys, passkeysDamaged }: ListedWal
   state === 'whole' && passkeysDamaged === 0 && passkeys.length > 0;
 
 /**
- * A wallet open in this tab, as its row now says. What the row can no longer say stays as the tab held it, since this may be
- * the last place that knows the wallet's passkeys.
+ * A wallet open in this tab, updated from its row. What the row can no longer say is kept as the tab held it, since
+ * this may be the last place that knows the wallet's passkeys.
  */
 export function heldStill(was: ListedWallet, now: ListedWallet): ListedWallet {
   if (now.state !== 'whole') return was;
@@ -193,7 +193,10 @@ export function passkeyWhole(kept: PasskeyKept, use: unknown): Passkey {
   });
 }
 
-/** The entries with this passkey in the place of the one it refreshes, or after them; every other is left as it was. */
+/**
+ * The entries with this passkey in the place of its older entry, or added at the end. Every other entry is left as it
+ * was.
+ */
 export function withPasskey(entries: unknown, passkey: PasskeyKept): readonly unknown[] {
   const there: readonly unknown[] = Array.isArray(entries) ? entries : [];
   const isIt = (entry: unknown) => isFields(entry) && entry.credentialId === passkey.credentialId;

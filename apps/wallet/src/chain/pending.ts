@@ -30,7 +30,10 @@ export async function readSends(secret: Secret): Promise<KeptSends> {
   return sendsIn(rows);
 }
 
-/** Its day is one past the payment's own deadline: any confirm screen drawn beside it is worth nothing by then. */
+/**
+ * The record is kept until one day after the payment's own deadline. By then, any confirmation screen opened alongside
+ * it is too old to be used.
+ */
 const rowOf = (record: PendingSend): RowToKeep => ({
   kind: sends,
   sub: [record.key],
@@ -38,9 +41,14 @@ const rowOf = (record: PendingSend): RowToKeep => ({
   until: aDayPast(record.ttlAt)
 });
 
-const isOver = (row: FoundRow, now: number): boolean => {
+/**
+ * Whether a row may go: past its day, its end seen, and no earlier payment that this one repeats still has a card on
+ * the screen.
+ */
+const isOver = (row: FoundRow, now: number, shown: ReadonlySet<string>): boolean => {
   const [record] = sendsIn([row]).records;
-  return record !== undefined && record.understood && record.outcome !== null && row.until !== null && row.until <= now;
+  if (record === undefined || row.until === null || row.until > now) return false;
+  return record.understood && record.outcome !== null && record.again?.some((key) => shown.has(key)) !== true;
 };
 
 /** Changes one record on its own row as it is; one that is gone or cannot be read is left alone. */
@@ -56,10 +64,12 @@ async function changeSend(secret: Secret, key: string, changed: (here: PendingSe
 export const sendRecordsFor = (secret: Secret, account: number): SendRecords => ({
   atThePress: async (payment) => sameAtThePress(await readSends(secret), payment),
   write: async (draft, before) => {
-    const record = recordOf(draft, account);
     await recordsOf(secret).change([EVERY_SEND], ([rows = []]) => {
-      sameAtThePress(sendsIn(rows), draft, before);
-      const over = rows.filter((row) => isOver(row, Date.now()));
+      const kept = sendsIn(rows);
+      const same = sameAtThePress(kept, draft, before);
+      const record = recordOf(draft, account, [...same.keys()]);
+      const shown = new Set(kept.records.filter((r) => !r.understood).map((r) => r.key));
+      const over = rows.filter((row) => isOver(row, Date.now(), shown));
       return { put: [rowOf(record)], drop: over.map((row) => ({ kind: sends, stored: row.sub })), answer: undefined };
     });
   },

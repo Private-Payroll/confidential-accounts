@@ -11,6 +11,7 @@ import { BalanceEnginesContext } from '../chain/balance-context.js';
 import type { RegistryFinder } from '../chain/private-registry-on-chain.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { StatusAlert, StatusBadge } from '../components/status.js';
+import { INDEXER_HOST } from '../config.js';
 import { useFocusHere } from '../lib/focus-here.js';
 import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
@@ -31,9 +32,10 @@ export function CameBackHere({
 }): ReactNode {
   const say = useText();
   const { phase, doneComingBack } = useSession();
-  // Locked meanwhile, it goes on after the next unlock.
+  // The wallet was locked meanwhile. This goes on after the next unlock.
   if (phase.name !== 'unlocked') return <Unlock />;
-  // Its money and its companies are read with the keys that are open, so it is drawn over its own wallet alone.
+  // Money and companies are read with the open wallet's keys, so this is drawn only when the wallet that came back is
+  // the one that is open.
   if (walletIdOf(phase.secret) !== cameBack.walletId) return null;
   return (
     <div className="flex flex-col gap-5" data-came-back={cameBack.how}>
@@ -93,7 +95,7 @@ function ItIsBack({ how }: Pick<CameBack, 'how'>): ReactNode {
   );
 }
 
-/** Whether an account was looked at and not read to its end, so that no figure of it can be the whole of it. */
+/** Whether an account was checked but not read to its end, so that any figure for it may be incomplete. */
 const isUnread = (row: WalletBalanceRow): boolean => row.kind === 'failed' || (row.kind === 'known' && !row.isWhole);
 
 /** Each account that holds money as it is found, each that was not read, and how many are left. */
@@ -148,6 +150,9 @@ function MoneyFound({ walletId, open }: { readonly walletId: string; readonly op
               />
             )}
           </RowItems>
+          <p className="m-0 mt-3 text-sm text-muted-foreground" data-who-learns>
+            {say('came-back.who-learns', { host: INDEXER_HOST })}
+          </p>
           {left.length === 0 && unread.length === 0 && (
             <p className="m-0 mt-3 text-sm text-muted-foreground" role="status">
               {say(holding.length === 0 ? 'came-back.none' : 'came-back.all', { all })}

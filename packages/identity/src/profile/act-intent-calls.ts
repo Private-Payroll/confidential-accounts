@@ -31,8 +31,8 @@ const once = (routes: readonly CallRoute[]): readonly CallRoute[] =>
   );
 
 /**
- * Every read of the company's choice of service an act makes: an act that lists all of them reads the choice, and one
- * that misses any is handed to our service without reading it.
+ * The reads that find the company's choice of service. An action that lists all of them reads the choice; one that
+ * leaves any out uses our service without reading it.
  */
 export const SERVICE_CHOICE_READS: readonly CallRoute[] = Object.freeze(
   (

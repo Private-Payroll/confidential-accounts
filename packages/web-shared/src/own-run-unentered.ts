@@ -1,6 +1,6 @@
 /**
- * A run its raise changed in place and the company's records never named as it is now, its entry lost between the two:
- * entered again by the seat that raised it, and told to every other seat as whose to enter.
+ * A run whose raise changed it and whose new entry was lost, so the company's records do not name it as it is now. The
+ * seat that raised it enters it again; every other seat is told whose it is to enter.
  */
 import { type KeysHeld } from 'vaults-core/core/company-key.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
@@ -36,7 +36,10 @@ export interface OwnRunsEntered {
   readonly nowInSeconds?: () => bigint;
 }
 
-/** The first run served whose bytes no entry names though the records name the run, with the newest version they name. */
+/**
+ * The first served run whose present bytes no entry names, though the records do name the run; with the newest version
+ * they name.
+ */
 const unnamedRunIn = (
   here: DirectoryHere,
   runs: readonly SealedRun[]
@@ -57,8 +60,8 @@ const isSignedBy = (company: string, p: SealedProposal, own: Hex): boolean =>
   p.filedBy?.publicKey.toLowerCase() === own.toLowerCase() && proposalFilingRefusal(company, p) === null;
 
 /**
- * The entries naming `run` as its raise left it, or null where it may be older than the records' own. It has no version:
- * its youngest proposal is this seat's and dates it, and any other that raised it must be older and over.
+ * The entries that name `run` as its raise left it, or null where it may be older than the records' own. Runs carry no
+ * version, so its youngest proposal dates it: that must be this seat's, and any other that raised it older and over.
  */
 const entriesOfTheRaise = (
   here: DirectoryHere,

@@ -43,7 +43,7 @@ function HostsCard(): ReactNode {
           />
           <RowItem
             title="Balances are read from"
-            subtitle="Only when you ask"
+            subtitle="When you ask, and at times by itself"
             trailing={<span className="font-mono break-all">{INDEXER_HOST}</span>}
           />
           <RowItem
@@ -106,10 +106,13 @@ function NetworkNotes(): ReactNode {
   return (
     <div className="max-w-prose text-xs text-muted-foreground">
       <p className="m-0">
-        Nothing above is asked anything until you ask for something. Reading a balance tells the indexer this
-        wallet&rsquo;s address, which is why it happens on a press and not on a page load. Sending dials the node. The
-        proof of a private payment is built in this browser out of key material served by this wallet&rsquo;s own origin
-        and checked against pinned fingerprints first: no third party is asked to prove anything.
+        Whoever runs {INDEXER_HOST} learns each address this wallet asks it about. This wallet asks when you check a
+        balance, pay or act for a company. It also asks by itself in two cases. After a wallet is brought back it looks
+        for money in every account, so the indexer can tell that those addresses are one person&rsquo;s. After you pay
+        it looks for how the payment ended. Sending dials the node. A payment from your own wallet is proved in this
+        browser, with key files served by this wallet&rsquo;s own origin and checked against pinned fingerprints first.
+        No third party is asked to prove it. A company payment is proved here too, unless your company chose a server.
+        That server sees who is paid and how much.
       </p>
       <p className="mt-2 mb-0">
         There is no network switcher and no indexer field you can edit, and the reasons are different. The network name

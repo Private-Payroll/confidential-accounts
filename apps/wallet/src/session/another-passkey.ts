@@ -15,11 +15,14 @@ import { SERVES_FOR_MS } from './proved.js';
 
 const LOOKS_EVERY_MS = 1_000;
 
-/** Two presses, since a browser may show one passkey prompt for a press and no more: the passkey it has, then the new one. */
+/**
+ * Another passkey takes two presses, since a browser may show only one passkey prompt for a press: first a passkey the
+ * wallet has, then the new one.
+ */
 export function useAnotherPasskey(hand: Hand, phase: Phase, askAgain: AskAgain) {
   const proved = useRef<Proved<'make-passkey'> | null>(null);
   const [mayMake, setMayMake] = useState(false);
-  /** Which asking the proof belongs to: one given up meanwhile brings none. */
+  /** Which request a proof belongs to: a request that was given up in the meantime brings none. */
   const asking = useRef(0);
 
   /** Gives the proof up, so that whoever comes next is asked again. */

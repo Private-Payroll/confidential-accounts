@@ -290,7 +290,7 @@ describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED COPIES, AND THE READ CARRIES 
   });
 });
 
-describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED_PAY_KEY PAY-KEY COPIES, AND THE READ CARRIES ONLY THEIR KEYS", () => {
+describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED PAY-KEY COPIES, AND THE READ CARRIES ONLY THEIR KEYS", () => {
   const LABEL = companyLabelOf(new Uint8Array(32).fill(0x3f));
   const ACCOUNT = readAccountAddress('c2'.repeat(32));
   if (ACCOUNT === null) throw new Error('the account of this test is not an account address');

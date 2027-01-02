@@ -73,8 +73,8 @@ import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { vaultCalled } from './vault-named.js';
 
 /*
- * A payroll run raised in the wallet in one window and one passkey: drawn here when the page names none and confirmed, then
- * raised (or a written-down proposal sent again) only when it pays exactly what was shown, its window opening after now.
+ * Raises a payroll run in one window with one passkey. If the page names no run, one is drawn here and confirmed first.
+ * It is raised, or an earlier proposal sent again, only if it pays what was shown and its window opens later.
  */
 
 /** What a payroll run raised in the wallet may reach beyond the one-off payment's doors. */
@@ -86,7 +86,10 @@ const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 
 export const RAISE_RUN_STATE = { raised: 'raised' } as const;
 
-/** The doors a run is raised through: the one-off's raise doors, the one records door, a fresh salt for every raise, and the account's own circuits. */
+/**
+ * The doors a run is raised through: the one-off payment's, with the company's records, a fresh salt for every raise
+ * and the account's own circuits.
+ */
 export function raiseRunDoorsFor(
   ctx: StepContext,
   r: CompanyReach,
@@ -123,8 +126,8 @@ export function raiseRunDoorsFor(
 }
 
 /**
- * The doors a run is drawn and filed through: the company's records as this wallet reads them, sealed under the company key
- * in the step's view, and this seat's filing key, so the run read back is checked as this seat's own filing.
+ * The doors for drawing and filing a run from this wallet, and this seat's public filing key. The run read back must be
+ * one that key filed.
  */
 const drawnHere = (
   r: CompanyReach,
@@ -149,11 +152,16 @@ const drawnHere = (
   filer: signingPublicKeyOf(r.seat.signingSecret as Hex).toLowerCase()
 });
 
-/** A run drawn in the window, not yet filed, and what the person confirmed of it: the leg the page asked for, with the people and total the draw gave it. */
+/**
+ * A run drawn in the window and not yet filed, with what the person confirmed of it: the leg the page asked for, and
+ * the people and total the draw gave it.
+ */
 interface DrawnAndConfirmed {
   readonly run: PayrollRun;
   readonly shown: RunShown;
-  /** The people's or vendors' records the draw read, at the versions it read them: the filing stops if any changed since. */
+  /**
+   * The people's or vendors' records the draw read, at the versions it read. The filing stops if any has changed since.
+   */
   readonly drawnFrom: readonly RecordReadAt[];
 }
 
@@ -340,7 +348,10 @@ export function raiseRunAction(reach: RaiseRunReach): ActionDefinition {
           const r = await read.at(ctx);
           const fromThePage = runAskedOf(intent);
           if ('key' in fromThePage) throw new StepRefused(fromThePage);
-          /* A run to draw is raised only as the person confirmed it in the seat step; nothing else is ever raised in its place. */
+          /*
+           * A run drawn here is raised only as the person confirmed it in the seat step. Nothing else is ever raised in
+           * its place.
+           */
           const asked: (RunShown & RunAsked) | null =
             drawn !== null ? { ...fromThePage, ...drawn.shown } : isShown(fromThePage) ? fromThePage : null;
           if (asked === null) throw new ActionStopped('step-failed');
@@ -358,7 +369,10 @@ export function raiseRunAction(reach: RaiseRunReach): ActionDefinition {
                 : (await fileRunDrawnHere(drawing.doors, drawn.run, drawn.drawnFrom)).id;
             ctx.tell({ run: runId, ...(asked.proposal === undefined ? {} : { proposal: asked.proposal }) });
             const { sealed, run } = await keptRunHere(records, r.accountId, runId, r.companyKeys);
-            /* A run drawn here is raised only as this seat filed it and the person confirmed it: the same people, each at the same pay. */
+            /*
+             * A run drawn here is raised only if this seat filed it and it pays the people the person confirmed, each
+             * the same amount.
+             */
             if (drawn !== null && drawing !== null) {
               if (sealed.filedBy?.publicKey.toLowerCase() !== drawing.filer) {
                 throw new StepRefused(
@@ -426,12 +440,15 @@ const payrollWhy = (stop: ApprovalStop | string, values?: Readonly<Record<string
 };
 
 /**
- * A payroll run approved in the wallet (`approve-proposal`, kind `payroll`): found among the rounds this wallet opens and
- * approved only when its leg or retry pays exactly what the page showed (`approveOnDevice`); `pay-run` carries it out.
+ * Approves a payroll run (`approve-proposal`, kind `payroll`). The proposal is one this wallet opened itself, approved
+ * only when its leg or retry pays exactly what the page showed. `pay-run` carries it out.
  */
 export function payrollKind(reach: RaiseRunReach): ProposalKind {
   const registry = reach.assets ?? theAssets;
-  /* The vault each proposal opened here pays from, as its own sealed record names it and its chain identity binds it: the bar is that vault's. */
+  /*
+   * The vault each proposal opened here pays from, as its sealed record names it, checked against its id on the chain.
+   * The approvals needed are that vault's.
+   */
   const vaultOf = new Map<string, string>();
   return {
     fields: ['period', 'vault', 'token', 'form', 'payees', 'total'],
@@ -520,8 +537,8 @@ export function payrollKind(reach: RaiseRunReach): ProposalKind {
 }
 
 /**
- * The vault a payroll proposal pays from, as its own record names it (`openTheRoundHere`), refused unless its chain
- * identity is the one that vault, its payload and its salt make: the chain pays from this vault, whatever the run says.
+ * The vault a payroll proposal pays from, as its own record names it. It is refused unless that vault, its payload and
+ * its salt make its id on the chain, because the chain pays from that vault whatever the run says.
  */
 async function proposalsVaultHere(
   r: CompanyReach,

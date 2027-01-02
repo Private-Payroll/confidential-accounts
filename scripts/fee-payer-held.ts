@@ -39,8 +39,8 @@ export interface FeePayerHolder<Parts extends HeldParts = HeldParts> {
   /** Whether a wallet built again waits to be handed over. */
   waits(): boolean;
   /**
-   * Told of a paid transaction the chain never showed by its deadline, with this wallet's coins in it. A coin in two of
-   * them is asked of the chain once, and the DUST is read again only when the chain shows that coin spent.
+   * Tells the holder that a paid transaction with this wallet's coins was not on the chain by its deadline. A coin in
+   * two of these is asked about once, and the DUST read again only if the chain shows it spent.
    */
   neverLanded(transaction: object, coins: readonly bigint[]): void;
   /** Writes down until when a fee given can land, whatever else is under way, for the next start of the service. */
@@ -169,7 +169,7 @@ export function feePayerHeld<Parts extends HeldParts>(first: Parts, deps: Holder
     readDustWhenDue();
   }
 
-  /* A word on a wallet that was let go says nothing about the one that took over. */
+  /* What is said of a wallet that was replaced says nothing about the wallet that replaced it. */
   function inDoubtOf(parts: Parts) {
     const spent = (why: string) => {
       if (current === parts) readDustAgain(why);

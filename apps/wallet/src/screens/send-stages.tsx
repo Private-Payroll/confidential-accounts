@@ -174,9 +174,11 @@ function FailedCard({
   readonly engineState: Stage<'failed'>;
   readonly reset: () => void;
 }): ReactNode {
+  const say = useText();
   return (
     <Ending name="This payment did not go through." reset={reset}>
       <Refusal>{engineState.message}</Refusal>
+      {engineState.atTheDoor === true && <p className="m-0">{say('send.failed.still-checked')}</p>}
       <div>
         <p className="m-0 text-sm text-muted-foreground">
           The identifier{engineState.identifiers.length === 1 ? '' : 's'}, for records:

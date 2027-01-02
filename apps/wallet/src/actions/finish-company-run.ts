@@ -1,4 +1,4 @@
-/** One press of finishing a company: what it builds, reads and sends with, and what it keeps as it goes. */
+/** What one press of Finish works with: what it builds, reads and sends with, and what it saves as it goes. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { CreationUpdate } from 'midnight-identity/profile/contract-keys';
 import type { CreationLedger } from 'midnight-identity/profile/creation-sign';
@@ -64,9 +64,9 @@ export interface CreationRun<K, I, U extends CreationUpdate> {
 
 /** What one press knows of the creation beyond the saved keys. */
 export interface Press {
-  /** An earlier press may have handed the kept transactions over, so none is said to have gone nowhere. */
+  /** An earlier press may already have sent the saved transactions, so none of them is called unsent. */
   mayHaveGone: boolean;
-  /** The newest copy was not kept by our service, which then answers for an older one that ends sooner. */
+  /** Our service did not take the newest copy, so it still goes by an older one that expires sooner. */
   newestUnrecorded: boolean;
 }
 
@@ -85,8 +85,8 @@ export const keptAs = async (run: Pick<CreationRun<never, never, never>, 'ctx' |
 };
 
 /**
- * The chain's clock from this wallet's own indexer, carried forward by this device's: every time to live is judged by
- * it, never by a device clock that may be wrong.
+ * The chain's clock, from this wallet's own indexer. Every expiry is judged by it, because a device's clock may be
+ * wrong.
  */
 export const chainClock = async (reach: Pick<FinishCompanyReach, 'chain' | 'now'>, account: string): Promise<Clock> => {
   const readAt = reach.now();

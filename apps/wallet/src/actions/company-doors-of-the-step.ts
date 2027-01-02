@@ -1,4 +1,4 @@
-/** What a step reads and changes a company through, over the reach it opened: its lists, its filings and its governance. */
+/** What a step reads and changes the company with: its lists, the records it files and its governance calls. */
 import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
 import { type Hex, randomBytes, toHex } from 'vaults-core/core/crypto.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
@@ -38,7 +38,7 @@ export const proposalsInTheView = (r: Pick<CompanyReach, 'stepView'>) => async (
   );
 };
 
-/** The company's payroll runs as the service serves them through the step's view, refused when it answers something else. */
+/** The company's payroll runs as the service lists them. Refused when the service answers with something else. */
 export const runsInTheView = (r: Pick<CompanyReach, 'stepView'>) => async () =>
   servedOr(
     SERVED.runs,
@@ -46,16 +46,19 @@ export const runsInTheView = (r: Pick<CompanyReach, 'stepView'>) => async () =>
     (cause) => new Error("the service did not answer with the company's payroll runs", { cause })
   );
 
-/** The step's view's manifest, following the view the step holds now: what is entered through it moves the view's baseline. */
+/** Enters records through the view the step holds at that moment, so the view knows about its own writes. */
 export const manifestOfTheStep = (r: Pick<CompanyReach, 'stepView'>): ManifestService => manifestFollowing(r.stepView);
 
-/** What this seat files is entered as it files it, signed with its own key, through the step's view; nothing more once a removal of its seat is approved (`stopsFor`). */
+/**
+ * Enters each record this seat files, signed with the seat's own key. Enters nothing more once a removal of this seat
+ * is approved (`stopsFor`).
+ */
 export const enteredFor = (r: CompanyReach) =>
   recordsEnteredFor(manifestOfTheStep(r), r.accountId, r.seat.signingSecret, stopsFor(r));
 
 /**
- * The company's records as a change to who is seated reads them, the spending policies read and never filed; a payroll
- * run's own records are refused if asked.
+ * The records that a change of signers reads. It reads the spending policies and files none, and it refuses to read a
+ * payroll run's own records.
  */
 export const governanceRecordsFor = (r: CompanyReach): CompanyRecordsHere => {
   const notRead = (what: string) => (): never => {
@@ -81,7 +84,7 @@ export const governanceRecordsFor = (r: CompanyReach): CompanyRecordsHere => {
     },
     roundIdentity: { runPayload: notRead('payroll run'), proposalIdOf: notRead('payroll run') },
     policy: notRead('payroll policy'),
-    /* `detailsOf` is a table, not a call: each entry refuses, as `open` and `treeOf`, its only readers, do. */
+    /* A table and not a function, so each entry refuses by itself. */
     oneOffs: {
       at: notRead('one-off payment'),
       keys: r.companyKeys,
@@ -89,14 +92,14 @@ export const governanceRecordsFor = (r: CompanyReach): CompanyRecordsHere => {
       open: notRead('one-off payment'),
       treeOf: notRead('one-off payment')
     },
-    /* Read, never filed: a removal counts each vault's approvers at the top band of its policies in force. */
+    /* Read and never filed: a removal needs the highest band of each vault's policy to count its approvers. */
     spendingPolicies: policiesInTheWallet(r)
   };
 };
 
 /**
- * The doors a change to who is seated is raised and approved through, from this wallet's own reach: each send marked in
- * `handed`, the chain read by this wallet, and nothing the page says believed.
+ * What a change of signers is raised and approved with. The chain is read by this wallet, nothing the page says is
+ * believed, and `handed` records that something was sent.
  */
 export function governanceDoorsFor(
   r: CompanyReach,

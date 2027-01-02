@@ -1,6 +1,6 @@
 /**
- * A company's payroll runs on the product's server: drawn, sealed and signed on a signer's device and kept here as given,
- * for a seat the directory holds now under the signing key; this opens none of it and makes no payslip or key.
+ * A company's payroll runs on the server. Each is drawn, sealed and signed on a signer's device and kept here as given,
+ * if the directory now holds a seat under the signing key. This service opens none of it and makes no payslip or key.
  */
 import express from 'express';
 import { isRunFiling } from 'vaults-core/core/filings-checked.js';
@@ -37,10 +37,8 @@ export const runRoutes = (deps: {
 }): express.Router => {
   const router = express.Router();
 
-  /*
-   * Keeps a run drawn on a device: a run of this company signed whole by the signed-in person's own seat, not held yet, and
-   * only drawn; the key epoch it names refuses nothing here. Its entry is written with it, or neither is.
-   */
+  /* Keeps a run drawn on a device: this company's, signed whole by the signed-in person's own seat, not kept yet, and
+   * nothing raised from it. The key epoch it names is not checked. Its entry is written with it, or neither is. */
   router.post(
     '/api/accounts/:id/runs',
     deps.signedIn,

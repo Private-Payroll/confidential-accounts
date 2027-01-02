@@ -64,8 +64,8 @@ import type { VaultBuilderClient } from './vault-worker-client.js';
  */
 
 /**
- * A company as a device believes it: its roster opened, each entry held to its signer's witnesses and refused on its own;
- * `waited` holds the chain's seats the roster waits to see admitted on an invitation (absent where a page does not read them).
+ * A company as this device believes it, its roster opened. An entry its signer's witnesses do not bear out is refused
+ * on its own. `waited`: chain seats whose signer is not admitted yet; absent on a page that does not read them.
  */
 export type OpenedAccount = BelievedAccount & {
   readonly refused: readonly RefusedEntry[];
@@ -75,7 +75,10 @@ export type OpenedAccount = BelievedAccount & {
 type Holders = (company: CompanyLabel, account: AccountAddress) => Promise<AccountHoldersRead>;
 type Anchored = (accountId: string, company: CompanyLabel, account: AccountAddress) => DirectoryHereDeps['anchored'];
 type Leaves = (company: CompanyLabel, account: AccountAddress) => DirectoryHereDeps['leaves'];
-/** The seat each invitation's proposal took, as this device's own chain read says: what a seat taken by address is waited for and admitted by. */
+/**
+ * The seat each invitation's proposal took, as this device reads it on the chain. A signer invited by address is waited
+ * for, and then admitted, by this seat.
+ */
 type InvitedSeats = (company: CompanyLabel, account: AccountAddress) => NonNullable<RosterReads['invitedSeats']>;
 type SealedWithRoster = SealedAccount & { readonly roster?: SealedCompanyRecord | null };
 
@@ -200,8 +203,8 @@ const servedHere = (d: RosterDoors, rec: SealedWithRoster): Hex | null => {
 };
 
 /**
- * Whether the company's keys open with no served copy, from this seat's own copies in the changes of the key; a key only the
- * wallet can open yet, or that nobody gave it, is told as that and not as a device with no keys for the company.
+ * Whether this seat's own copies open the company's keys when none was served. A key only the wallet can open yet, or
+ * that nobody gave this seat, gets its own refusal, never "no keys for this company".
  */
 const openedWithNoServedCopy = async (
   rec: SealedAccount,
@@ -218,8 +221,8 @@ const openedWithNoServedCopy = async (
 };
 
 /**
- * The arguments a roster is read with here: without `invitedSeats` a seat taken on an invitation by address is left out
- * until Finish adding admits it; without `identity` no such directory entry is believed, nor such a seat admitted.
+ * The arguments a roster is read with. Without `invitedSeats`, a seat taken by an address invitation is left out until
+ * Finish adding admits it; without `identity`, its entry is not believed and the seat not admitted.
  */
 async function rosterReadWith(
   d: RosterDoors,
@@ -263,8 +266,8 @@ async function rosterReadWith(
 }
 
 /**
- * The company as this device believes it from its roster record (`rosterBelievedHere`), held to the chain and each entry's
- * witnesses; throws `RosterNotBelieved`, hands back refused entries and `waited`; null when this device holds no keys for it.
+ * The company as this device believes it from its roster (`rosterBelievedHere`), with the refused entries and `waited`.
+ * Null when this device holds no keys for it. @throws RosterNotBelieved when the roster is refused
  */
 export async function openAccountWith(
   d: RosterDoors,
@@ -376,8 +379,8 @@ function chainReadsOf(d: CompanyJudgeDoors) {
       readsFor(companyId, { company, account }).anchored(directory, asked);
 
   /*
-   * As a reader's wallet holds the records: no seat or company key, so no vouched run and no tagged seat; an unreachable
-   * anchor is refused. It keeps no checkpoint: the heads it checks hold for this one read only, never for the company's.
+   * Reads the records for a reader's wallet, which holds no seat or company key, so it checks no vouched run or seat
+   * tag. An unreachable anchor is refused. Heads it checks are kept for this one read only.
    */
   const anchoredForAReader =
     (companyId: string, company: CompanyLabel, account: AccountAddress): DirectoryHereDeps['anchored'] =>
@@ -521,8 +524,8 @@ function openedWithOf(d: CompanyJudgeDoors, c: ChainReads) {
 }
 
 /**
- * The company's records as `anchored` reads them, a stop for want of a key told as that: while a copy of a newer key was not
- * asked of the wallet (`notAsked`) the person is offered to open the company; once every one was, the wallet had none.
+ * The company's records as `anchored` reads them, a missing key told as one: if the wallet was not asked for a copy
+ * (`notAsked`), the person is offered to open the company; if it was, the wallet had none.
  */
 const readableHere =
   (anchored: DirectoryHereDeps['anchored'], notAsked: () => Promise<boolean>): DirectoryHereDeps['anchored'] =>
@@ -672,8 +675,8 @@ function seatJudgesOf(d: CompanyJudgeDoors, c: ChainReads, dd: DirectoryDeps) {
   const openedHere = (sealed: SealedAccount): Promise<OpenedAccount | null> => rosterOf(sealed);
 
   /**
-   * The company opened as a page load reads it, never asking the wallet: when an unreleased key is why it cannot be read
-   * (`CompanyKeyNotOpened`, or a cause of it) it is told as that; any other error is told as itself.
+   * Opens the company as a page load does, never asking the wallet. When the cause is a key the wallet has not
+   * released, the error is `CompanyKeyNotOpened`; any other error is passed on as it is.
    */
   const openedQuietlyHere = async (sealed: SealedAccount): Promise<OpenedAccount | null> => {
     try {
@@ -685,8 +688,8 @@ function seatJudgesOf(d: CompanyJudgeDoors, c: ChainReads, dd: DirectoryDeps) {
   };
 
   /**
-   * What this seat builds on the company's directory in the one order, through the company's view: directory, keys, roster,
-   * then directory with roster and judge. Null when this device holds no seat; `d.noAccount` when the company has no account.
+   * Builds what this seat needs, through the view and in the one order: directory, keys, roster, then the directory
+   * with roster and judge. Null without a seat; calls `d.noAccount` when the company has no account.
    */
   const openedInOrder = (
     sealed: SealedAccount,

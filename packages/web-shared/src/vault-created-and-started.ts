@@ -17,15 +17,19 @@ import { circuitsOfARead, NO_VAULT_YET, readHere } from './vault-read-here.js';
 import { secretStartedHere } from './vault-secret-run.js';
 import {
   accountStep,
+  adoptionApproved,
+  adoptionRaised,
   adoptionRound,
   approvedHere,
   carriedOutWrittenDown,
   closedStep,
+  isAdopted,
   NOT_READ_IN_TIME,
   nothingMoves,
   proposedAndWrittenDown,
   raisedAndShown,
   RAN_OUT,
+  shownNow,
   standingNow,
   type StartRound,
   type StartStanding,
@@ -281,8 +285,9 @@ async function adoptedHere(
     if (a.open && (a.expired === true || a.stale)) {
       const closing =
         a.expired === true ? 'closing its adoption, past its time' : 'closing its adoption, outrun by a removal';
-      await closedStep(doors, vault, at.chain, a.proposal, closing);
-      at = await untilTheChainShows(doors, vault, closing, (n) => n.standing.adopted || !n.standing.adoption.open);
+      const closed = (n: StartStanding) => n.standing.adopted || !n.standing.adoption.open;
+      await closedStep(doors, vault, at.chain, a.proposal, closing, shownNow(doors, vault, closed));
+      at = await untilTheChainShows(doors, vault, closing, closed);
     }
     /* No adoption this device raises, approves or carries out leaves the new vault, or any other, unable to pay. */
     try {
@@ -306,14 +311,10 @@ async function adoptedHere(
         at.chain,
         { circuit: 'approve', proposal: a.proposal, of: { governance, proposalSalt: a.salt } },
         opened,
-        'approving its adoption'
-      );
-      at = await untilTheChainShows(
-        doors,
-        vault,
         'approving its adoption',
-        (n) => n.standing.adopted || n.standing.adoption.approvedHere === true
+        shownNow(doors, vault, adoptionApproved)
       );
+      at = await untilTheChainShows(doors, vault, 'approving its adoption', adoptionApproved);
     }
     if (!at.standing.adopted) {
       const now = at.standing.adoption;
@@ -327,9 +328,10 @@ async function adoptedHere(
         at.chain,
         { circuit: 'adopt', vault, proposal: a.proposal, proposalSalt: a.salt },
         opened,
-        'adopting it'
+        'adopting it',
+        shownNow(doors, vault, isAdopted)
       );
-      await untilTheChainShows(doors, vault, 'adopting it', (n) => n.standing.adopted);
+      await untilTheChainShows(doors, vault, 'adopting it', isAdopted);
     }
   }
   sayIt(await carriedOutWrittenDown(doors, vault, adoption));
@@ -362,13 +364,10 @@ async function raisedUnlessOpen(
           proposal: a.proposal
         },
         opened: { ...opened, half: { assetId: noAsset, changeAmount: '0', changeBatchDigest: ZERO_HEX } },
-        heldNow: async () => {
-          const n = await standingNow(doors, vault);
-          return n.standing.adopted || n.standing.adoption.open;
-        }
+        heldNow: async () => adoptionRaised(await standingNow(doors, vault)),
+        shown: shownNow(doors, vault, adoptionRaised)
       },
-      () =>
-        untilTheChainShows(doors, vault, 'raising its adoption', (n) => n.standing.adoption.open || n.standing.adopted)
+      () => untilTheChainShows(doors, vault, 'raising its adoption', adoptionRaised)
     );
     sayIt(raised.said);
     now = raised.at;

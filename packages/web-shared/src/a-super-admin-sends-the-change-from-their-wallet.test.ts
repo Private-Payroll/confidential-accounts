@@ -26,6 +26,7 @@ import {
   type World,
   world
 } from './super-admins-over-a-test-chain.test-support.js';
+import { lookedAtAround } from './vault-operation.test-support.js';
 
 // A change of the super admins sent by one of their wallets: every fact read on the chain, and nothing said to fail that may still land.
 
@@ -66,6 +67,15 @@ describe('A SUPER ADMIN SENDS THE CHANGE FROM THEIR OWN WALLET', () => {
         notHeld: []
       }
     ]);
+  });
+
+  it('each update is told on the chain by a counter further on, never by an answer from before', async () => {
+    const w = world();
+    const looks: (readonly [boolean, boolean])[] = [];
+    const takes = { path: 'chain' as const, toChain: async (tx: string) => void (await w.take(tx)) };
+    await sentBy(w, await signedTwice(w), { handOver: lookedAtAround(takes, looks) });
+    /* RED WHEN: an update not made is taken as made, or one made is paid a fee for again. */
+    expect(looks).toEqual([ACCOUNT, ADOPTED, RETIRED].map(() => [false, true]));
   });
 
   it('nothing goes before the person says yes, nor while a contract these super admins hold is short of signatures', async () => {

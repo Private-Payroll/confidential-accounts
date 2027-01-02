@@ -31,7 +31,8 @@ export const NOTHING_LANDED: AnchorsOnChain = {
   seatsNow: [],
   deployed: null,
   vouching: [],
-  removals: {}
+  removals: {},
+  lastRemoval: null
 };
 
 /** A held read that is never made: a test that reaches it is told so. */

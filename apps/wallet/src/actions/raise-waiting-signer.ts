@@ -27,8 +27,10 @@ import { invitingSeatOf } from './invite.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/* Proposes, with this wallet's seat, the seat of a person who joined by link or code, at the address their wallet
- * signed and once the fingerprint they read out matches; a request with no such address is refused: nobody could take it. */
+/*
+ * Proposes the seat of a person who joined by link or code, once the fingerprint they read out matches. It is made for
+ * the address their wallet signed; a request without one is refused, because nobody could take the seat.
+ */
 
 /** What the action reads the company with: the wallet's own chain and builder, and the account's commitments. */
 export interface RaiseWaitingSignerReach {

@@ -1,17 +1,20 @@
-/** A removal the chain carried out and nobody finished: its retirement filed, and what follows it done from this wallet. */
+/**
+ * Finishes, from this wallet, a removal the chain carried out and nobody finished: files its retirement, then does what
+ * follows.
+ */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { ownEntryFiledAgain } from 'vaults-web-shared/own-entry-filed-again.js';
-import { removalsOpenHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { carriedRemovalFinishedHere, retirementsOwedFiledHere } from 'vaults-web-shared/signer-removed-on-device.js';
 
 import type { CompanyReach, keptReach } from './company-reach.js';
-import { codeOfError, type StepContext } from './definition.js';
+import { codeOfError, type StepContext, type StepEnd } from './definition.js';
 import type { Handed } from './hand-over-in-the-wallet.js';
 import { removalDoorsFor } from './removal-doors.js';
 import type { AfterRemovalCarried } from './remove-signer.js';
 import { removalReachFor } from './roster-for-a-removal.js';
 import { ActionStopped } from './run.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
+import { endOfTheChange } from './vault-secrets-changed-here.js';
 
 /** Whether the chain no longer holds `leaf` and the company's directory still holds its entry as not retired. */
 export const removalUnfinishedIn = async (r: CompanyReach, leaf: string): Promise<boolean> => {
@@ -20,36 +23,46 @@ export const removalUnfinishedIn = async (r: CompanyReach, leaf: string): Promis
   return here.dir.seats.some((x) => x.seat.toLowerCase() === leaf && x.retired === null);
 };
 
-/** Said in the window where the removal is done and a vault's secret is not changed yet. */
-const SECRETS_OWED = { key: 'act.remove-signer.end.secrets-owed' } as const;
+/** Said in the window where the removal is done and a vault's new secret waits for approvals, which this wallet then sets. */
+const SECRETS_AWAIT_APPROVALS = { key: 'act.remove-signer.end.secrets-await-approvals' } as const;
+/** Said where a vault's secret is changed only once somebody presses for it. */
+const SECRETS_TO_PRESS = { key: 'act.remove-signer.end.secrets-to-press' } as const;
+/** Said where the change threw, which may be before any vault was looked at. */
+const SECRETS_UNFINISHED = { key: 'act.remove-signer.end.secrets-unfinished' } as const;
 
 /**
  * The vault secrets changed on the company read again after a removal. The chain has carried the removal out, so a change that
- * could not start is told as not started, with the stop's code and never its message; the upkeep or a later press finishes it.
+ * could not start is told as not started, with the stop's code and never its message.
+ * @returns how the step that carried the removal ends
  */
 export const secretsChangedAfter = async (
   ctx: StepContext,
   afterCarried: AfterRemovalCarried,
   renewed: () => Promise<CompanyReach>,
   removed: Parameters<AfterRemovalCarried>[2]
-): Promise<void> => {
+): Promise<StepEnd> => {
   try {
     const told = await afterCarried(ctx, await renewed(), removed);
     ctx.tell({ ...told });
-    if (told.vaultsAwaiting + told.vaultsOwed + told.vaultsWaiting + told.vaultsNotChanged > 0) ctx.show(SECRETS_OWED);
+    const end = endOfTheChange(told);
+    if (told.vaultsAwaiting > 0) ctx.show(SECRETS_AWAIT_APPROVALS);
+    if (end === 'not-finished') ctx.show(SECRETS_TO_PRESS);
+    return end ?? 'done';
   } catch (e) {
-    if (!(e instanceof ActionStopped)) ctx.show(SECRETS_OWED);
+    ctx.show(SECRETS_UNFINISHED);
     ctx.tell(
       e instanceof ActionStopped
         ? { vaultSecrets: 'not-started' }
         : { vaultSecrets: 'not-started', vaultSecretsWhy: codeOfError(e) }
     );
+    return 'not-finished';
   }
 };
 
 /**
- * The removal of `leaf`, off the chain already, finished whole from this wallet: its retirement filed and anchored, the
- * company's key changed where that is owed, then the vault secrets. One found finished files nothing again.
+ * Finishes the removal of `leaf`, already off the chain: files and anchors its retirement, changes the company's key
+ * where that is owed, then the vault secrets. If it is already finished, nothing is filed again.
+ * @returns how the step that carried the removal ends
  */
 export const finishTheRemoval = async (
   ctx: StepContext,
@@ -60,23 +73,19 @@ export const finishTheRemoval = async (
   },
   leaf: Hex,
   handed: Handed
-): Promise<void> => {
+): Promise<StepEnd> => {
   const r = await read.at(ctx);
   const doors = removalDoorsFor(removalReachFor(r, leaf), (ms) => reach.pause(ms, ctx.signal), handed);
   const out = await carriedRemovalFinishedHere(doors, r.companyKeys, leaf);
   ctx.tell({ rotation: out.rotation?.state ?? 'not-tried' });
-  const carried = (await removalsOpenHere(doors, r.companyKeys, false))
-    .filter((x) => x.leaf === leaf && x.status === 'executed')
-    .at(-1);
-  if (carried === undefined) return;
-  await secretsChangedAfter(
+  return secretsChangedAfter(
     ctx,
     reach.afterCarried,
     () => {
       read.renew();
       return read.at(ctx);
     },
-    { leaf, round: { id: carried.id, chainId: carried.opened.chainId } }
+    { leaf }
   );
 };
 
@@ -95,8 +104,8 @@ const paused = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 /**
- * In a seat action's upkeep: the retirement of each seat the chain removed, filed and anchored by a seat the directory
- * believes, and this seat's own entry filed again where a former seat of its person had kept it from being believed.
+ * In the upkeep: files and anchors the retirement of each seat the chain removed, if the directory believes this seat.
+ * Files this seat's own entry again if a former seat of the same person kept it from being believed.
  * @param mine this seat's public filing key, lower-case hex
  * @returns whether anything was filed; what could not be is told to `left`, and only a stop is thrown
  */

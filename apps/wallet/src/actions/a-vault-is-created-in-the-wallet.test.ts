@@ -39,8 +39,8 @@ import { firstReadsAnswered, NO_VIEW_OPENED, stepOverItsCall, viewOverItsApi } f
 import type { VaultDoorsReach } from './vault-doors-here.js';
 
 /*
- * Every service answer reaches the wallet through the page, so the page's answers are forged one at a time here and
- * each is caught by the wallet's own read of the chain, its own keys or the secret it kept before the filing left.
+ * The page carries every service answer to the wallet, so these tests forge them one at a time. The wallet must catch
+ * each by its own read of the chain, its own keys, or the secret it kept before the filing left.
  */
 
 const t = vi.hoisted(() => ({
@@ -89,7 +89,7 @@ vi.mock('vaults-web-shared/roster-filed-here.js', async (real) => ({
     return { folded: [], refused: [] };
   }
 }));
-/* The start itself is another test's: here it only names what it is doing, through the doors the step gave it. */
+/* Another test covers the start itself. Here it only names its stages, through the doors the step gave it. */
 vi.mock('vaults-web-shared/vault-created-and-started.js', async (real) => ({
   ...(await real<typeof VaultStarted>()),
   createCompanyVault: async (doors: CreateVaultDoors) => {

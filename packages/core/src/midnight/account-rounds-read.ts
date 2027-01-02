@@ -4,21 +4,14 @@ import { type Ledger, ProposalKind } from 'vaults-contracts/account';
 
 import { bytesOf, toHex } from '../core/crypto.js';
 import { headInState } from './account-anchors-read.js';
-import { callsOnTheAccountIn, type RoundOnChain } from './account-calls-read.js';
+import { appliedAtAll, callsOnTheAccountIn, type RoundOnChain } from './account-calls-read.js';
 import type { AccountFunctions } from './account-functions.js';
+import type { ContractHistoryEntry } from './contract-history.js';
 import { HEX64 } from './directory-change-shape.js';
 import { governanceMayBePastDeadline } from './proposal-past-its-time.js';
 
 /** One step of the account's history, as the indexer gives it. */
-type HistoryStep = {
-  readonly kind: string;
-  readonly transaction: string;
-  readonly state: Uint8Array;
-  readonly entryPoint?: string;
-  readonly block: { readonly height: number; readonly at: number };
-  readonly succeeded: boolean;
-  readonly raw?: Uint8Array;
-};
+type HistoryStep = Omit<ContractHistoryEntry, 'kind'> & { readonly kind: string };
 
 /** The steps of one block, and the block's time. */
 type Block = { readonly at: number; readonly steps: HistoryStep[] };
@@ -30,6 +23,7 @@ type Call = {
   readonly closed?: ReadonlySet<string>;
   readonly unseated?: ReadonlySet<string>;
   readonly marked?: ReadonlySet<string>;
+  readonly cutShort?: true;
 };
 
 /** What a proposal's standing is read from in one state of the account. */
@@ -63,16 +57,16 @@ function blocksOf(steps: readonly HistoryStep[]): Block[] {
 
 const callsIn = (b: Block) => b.steps.filter((x) => x.kind === 'call');
 
-/** Each block's calls that succeeded, read once per block. */
-function succeededCallsOf(
+/** Each block's calls that applied, read once per block. */
+function appliedCallsOf(
   deps: Partial<Pick<AccountFunctions, 'ledger'>>,
   account: string | undefined
 ): (b: Block) => Call[] {
-  /* The calls of a block's transactions that succeeded in full: each transaction read once, its calls to the account alone. */
-  const succeededIn = (b: Block): Call[] => {
+  /* Each transaction is read once, and only its calls to the account. */
+  const appliedIn = (b: Block): Call[] => {
     const read = new Set<string>();
     return callsIn(b)
-      .filter((x) => x.succeeded)
+      .filter(appliedAtAll)
       .flatMap((x): Call[] => {
         if (x.raw === undefined) return [{ entryPoint: x.entryPoint ?? '', transaction: x.transaction }];
         if (read.has(x.transaction)) return [];
@@ -81,40 +75,34 @@ function succeededCallsOf(
           throw new Error(
             'which call raised or closed a proposal was not read: this device was not told whose calls to read. Reload the page'
           );
-        return callsOnTheAccountIn(deps, x.raw, account).map((c) => ({ ...c, transaction: x.transaction }));
+        return callsOnTheAccountIn(deps, x.raw, account, x.parts).map((c) => ({ ...c, transaction: x.transaction }));
       });
   };
-  const bySucceeded = new Map<Block, Call[]>();
-  const succeeded = (b: Block): Call[] => {
-    const known = bySucceeded.get(b);
+  const byBlock = new Map<Block, Call[]>();
+  return (b) => {
+    const known = byBlock.get(b);
     if (known !== undefined) return known;
-    const calls = succeededIn(b);
-    bySucceeded.set(b, calls);
+    const calls = appliedIn(b);
+    byBlock.set(b, calls);
     return calls;
   };
-  return succeeded;
 }
 
-/** The calls of these blocks that failed, by entry point. */
+/** The calls of these blocks whose transactions did not succeed in full, by entry point. */
 const failedCallsFrom = (blocks: readonly Block[]): string[] =>
   blocks
     .flatMap(callsIn)
     .filter((x) => !x.succeeded)
     .map((x) => x.entryPoint ?? '');
 
-/** The circuits of `block` that took proposal `hex` out, or every unread call of it where none was read doing so. */
-function closedByIn(block: Block, succeeded: (b: Block) => Call[], hex: string): string[] {
-  const closing = succeeded(block);
+/**
+ * The circuits of `block` that took proposal `hex` out; if no read call did, every unread call of it; none if nothing
+ * read explains it, which is told as such and stops no other answer.
+ */
+function closedByIn(block: Block, applied: (b: Block) => Call[], hex: string): string[] {
+  const closing = applied(block);
   const closers = closing.filter((c) => c.closed?.has(hex));
   const named = closers.length > 0 ? closers : closing.filter((c) => c.closed === undefined);
-  /* Every call of that block read from its bytes and none took it out: the history and its transactions disagree. */
-  if (named.length === 0 && callsIn(block).every((x) => x.raw !== undefined)) {
-    throw new Error(
-      "where a proposal stands was not read: the account's history shows it closed in a block where no call read " +
-        "from that block's transactions closed it, so how it closed is not known. Read again; if it happens again, the indexer " +
-        'your wallet names is serving a history its transactions do not explain'
-    );
-  }
   return [...new Set(named.map((c) => c.entryPoint))];
 }
 
@@ -177,7 +165,7 @@ export function roundsOnChainIn(
    * step; which call moved a proposal is read from the transactions' bytes. */
   const blocks = blocksOf(steps);
   const views = blocks.map((b) => viewOf(b.steps[b.steps.length - 1]!.state));
-  const succeeded = succeededCallsOf(deps, account);
+  const applied = appliedCallsOf(deps, account);
   const out = new Map<string, RoundOnChain>();
   for (const asked of chainIds) {
     const hex = String(asked).toLowerCase();
@@ -189,7 +177,7 @@ export function roundsOnChainIn(
       continue;
     }
     const raised = blocks[first]!;
-    const raisedBy = succeeded(raised);
+    const raisedBy = applied(raised);
     const opener = raisedBy.find((c) => c.opened?.has(hex));
     const proposes = raisedBy.filter((c) => c.opened === undefined && c.entryPoint === 'propose');
     const txRef = opener?.transaction ?? (proposes.length === 1 ? proposes[0]!.transaction : undefined);
@@ -213,7 +201,7 @@ export function roundsOnChainIn(
         approvals,
         ...neededRead,
         ...base,
-        closedBy: closedByIn(blocks[gone]!, succeeded, hex),
+        closedBy: closedByIn(blocks[gone]!, applied, hex),
         ...mine
       });
       continue;
@@ -277,9 +265,11 @@ export function removalsOnChainIn(
   const out: Record<string, RemovalOnChain[]> = {};
   const blocks = blocksOf(steps);
   const views = blocks.map((b) => read(deps.runtimeState.deserialize(lastStateOf(b)).data));
-  const succeeded = succeededCallsOf(deps, account);
+  const applied = appliedCallsOf(deps, account);
   blocks.forEach((b, carry) => {
-    for (const call of succeeded(b).filter((c) => CARRYING_A_REMOVAL.has(c.entryPoint))) {
+    for (const call of applied(b).filter((c) => CARRYING_A_REMOVAL.has(c.entryPoint))) {
+      /* One whose removing part did not apply, or is not shown to have, removed nobody and is no removal. */
+      if (call.cutShort === true && call.unseated?.size === 0) continue;
       if (call.unseated === undefined || call.marked === undefined || call.closed === undefined)
         throw notRead("a carrying call's transaction was not served with it");
       const [seat, ...more] = call.unseated;
@@ -295,6 +285,29 @@ export function removalsOnChainIn(
     }
   });
   return out;
+}
+
+/**
+ * The time of the block the account's own count of removals last rose in, or null while it never has: read from the states,
+ * so a removal that no call served explains is counted all the same.
+ */
+export function lastRemovalIn(
+  deps: Pick<AccountFunctions, 'accountLedger' | 'runtimeState'>,
+  steps: readonly HistoryStep[]
+): number | null {
+  const read = deps.accountLedger;
+  if (read === undefined)
+    throw new Error(
+      "this device was not given the account's reader, so when a signer was last removed was not read. Reload the page"
+    );
+  let counted = 0n;
+  let last: number | null = null;
+  for (const block of blocksOf(steps)) {
+    const { removals } = read(deps.runtimeState.deserialize(lastStateOf(block)).data);
+    if (removals > counted) last = block.at;
+    counted = removals;
+  }
+  return last;
 }
 
 /** A seat's account address and signing secret as the bytes the account's derivations take. */

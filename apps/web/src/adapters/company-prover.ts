@@ -51,13 +51,16 @@ export interface ProverSaid {
   readonly notUsed: Here['notUsed'];
   readonly waiting: Here['waiting'];
   readonly unread: Here['unread'];
-  /** Whether a next version of the choice may be filed, over one that could not be read too. */
+  /**
+   * Whether a new choice may be filed. It may be even when the last one could not be read, as long as its number and
+   * digest are known.
+   */
   readonly mayFile: boolean;
   /** This person's seat, to say a choice is theirs; null where it is not known. */
   readonly you: string | null;
   /** Whether this person's seat may choose; null where the directory was not read. */
   readonly mayChoose: boolean | null;
-  /** The services used before that are not the one in force, read when it is asked for. */
+  /** The services used earlier, without the one in force; read only when this is called. */
   readonly before: () => ReturnType<typeof companyProversBefore>;
 }
 
@@ -70,7 +73,7 @@ export const serviceInUse = (said: ProverSaid | undefined): ProvingService | nul
 /** The three places a payment can be proved, by the wallet's word for each. */
 export const PROVER_PICK = { device: 'device', own: 'own', hosted: 'hosted' } as const;
 
-/** The pick in the list of places that stands for `choice`: a hosted service by its id. */
+/** The value that stands for `choice` in the list of places; for a hosted service, its id. */
 export const pickOf = (choice: CompanyProver): string =>
   choice.prover === PROVER_PICK.hosted ? choice.id : choice.prover;
 

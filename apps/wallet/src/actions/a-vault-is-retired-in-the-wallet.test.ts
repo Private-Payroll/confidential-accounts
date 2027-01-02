@@ -27,8 +27,8 @@ import type * as UpkeepModule from './upkeep.js';
 import type * as VaultDoorsHereModule from './vault-doors-here.js';
 
 /**
- * A vault's retire is raised from the wallet's own act, and approved and carried out through the one approval; the
- * shared retire round is stood in here, so what the wallet hands it and makes of its answers is read exactly.
+ * Raises a vault's retire from the wallet's own act, and approves and carries it out through the one approval. The
+ * shared code is stood in for, so the tests see exactly what the wallet hands it and does with its answers.
  */
 
 type Round = typeof VaultRetireRoundModule;

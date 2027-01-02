@@ -12,7 +12,10 @@ export type HowItCame = 'made' | 'words' | 'pieces' | 'device';
 /** The records that another device sent with a wallet; null where they could not be read, though the wallet could. */
 export type CameWithIt = Unpacked | null;
 
-/** Its class stays here: a screen that merely holds an open wallet's root cannot make one, and so cannot have a passkey made. */
+/**
+ * The class is not exported: a screen that only holds an open wallet's root cannot make one of these, and so cannot
+ * have a passkey made.
+ */
 class RootNotKept<How extends HowItCame> {
   readonly #secret: Secret;
   constructor(

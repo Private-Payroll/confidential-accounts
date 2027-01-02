@@ -1,6 +1,6 @@
 /**
- * A proposal as a signer's device writes it down: sealed there under the company's key in force, beside only what the
- * chain shows, and signed by the seat that raised it. Pure: the page and the service both import it.
+ * A proposal as a signer's device writes it down. It is sealed on the device under the company's current key, beside
+ * only what the chain shows, and signed by the seat that raised it. Pure: the page and the service both import it.
  */
 import type { Vouched } from '../midnight/record-tree.js';
 import type { ProposalOpened } from './add-signer-filing.js';
@@ -55,8 +55,8 @@ export interface ProposalFiling {
   readonly createdAt: string;
   readonly sealed: Sealed;
   /**
-   * What a payroll proposal pays, committed to by `paysCommitmentOf`; present on a payroll proposal and only there,
-   * so every signer's device holds it to the run it builds again while the service never sees what it commits to.
+   * What a payroll proposal pays, as the commitment `paysCommitmentOf` makes; only payroll proposals have it. Each
+   * signer's device checks it against the run it builds again, and the service cannot see what it commits to.
    */
   readonly pays?: Hex;
 }
@@ -74,8 +74,8 @@ export const RUN_WINDOW_CAP_SECONDS = 2_419_200;
 export const ONE_OFF_WINDOW_CAP_SECONDS = 604_800;
 
 /**
- * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold what
- * it names: the chain's time trails the filer's clock by a block and the indexer's lag.
+ * How many seconds a filer's clock may be ahead of the newest block an indexer shows while its record still holds what
+ * it names. The chain's time is behind the filer's clock by a block and by the indexer's delay.
  */
 export const CLOCK_AHEAD_SECONDS = 600;
 
@@ -102,14 +102,16 @@ const isProposalKind = (kind: string): kind is ProposalKind => Object.hasOwn(RAI
 /** How a proposal of this product's `kind` (a `ProposalKind`, as a sealed envelope names it) is opened on the account. */
 export const raiseKindOf = (kind: string): RaiseKind => (isProposalKind(kind) ? RAISE_KIND_OF[kind] : 'governance');
 
-/* A governance deadline is also its expiry, so it stays inside the account's limit even from a clock running ahead. */
+/*
+ * A governance proposal expires at its raise deadline, so the deadline is kept inside the account's limit even when the
+ * filer's clock is ahead.
+ */
 const raiseWindowOf = (kind: RaiseKind): number =>
   kind === 'run' ? RAISE_WINDOW_SECONDS : GOVERNANCE_LIFE_SECONDS - CLOCK_AHEAD_SECONDS;
 
 /**
  * The last chain time, in whole seconds as digits, at which a proposal of `kind` written down at `createdAt` may be
- * raised: every send and every resend of one record carries this one deadline.
- * @throws when `createdAt` is not a time.
+ * raised. Every send of one record carries this same deadline. @throws when `createdAt` is not a time.
  */
 export const raiseByOf = (createdAt: string, kind: RaiseKind): string => {
   const at = Date.parse(createdAt);
@@ -122,14 +124,14 @@ export const raiseByOf = (createdAt: string, kind: RaiseKind): string => {
 };
 
 /**
- * Whether a raise carrying the deadline `raiseBy` (whole seconds, as `raiseByOf` gives it) may still reach the chain at
- * `atMs`: a withdrawal waits on this, so the chain never holds a proposal its records say is gone.
+ * Whether a raise with the deadline `raiseBy` (whole seconds, as `raiseByOf` gives it) may still reach the chain at
+ * `atMs`. A withdrawal waits until it cannot, so the chain never holds a proposal the records say is gone.
  */
 export const raiseMayStillLandAt = (raiseBy: string, atMs: number): boolean => atMs < Number(raiseBy) * 1000;
 
 /**
- * Whether a written-down proposal of `kind` not on the chain still holds what it names at chain time `atMs`: while its
- * raise may land, and only when its deadline is within its kind's window and `CLOCK_AHEAD_SECONDS`, so nothing is held for ever.
+ * Whether a proposal written down but not on the chain still holds what it names at chain time `atMs`: while its raise
+ * may land, and only if its deadline is within its kind's window plus `CLOCK_AHEAD_SECONDS`, never for ever.
  */
 export const raiseHoldsWhatItNamesAt = (raiseBy: string, atMs: number, kind: RaiseKind): boolean =>
   raiseMayStillLandAt(raiseBy, atMs) &&
@@ -230,8 +232,8 @@ export interface ProposalPays {
 }
 
 /**
- * The commitment a payroll proposal's filing carries to what it pays, keyed with its salt and the company's asset blinding,
- * which only the signers hold, so the service, handed the salt, cannot open it by trying amounts.
+ * The commitment in a payroll proposal's filing to what it pays, keyed with the salt and the company's asset blinding.
+ * Only signers hold the blinding, so the service, which has the salt, cannot find the amounts by trying them.
  */
 export const paysCommitmentOf = (pays: ProposalPays, salt: string, assetBlinding: string): Hex => {
   if (!HEX64.test(salt.toLowerCase()) || !HEX64.test(assetBlinding.toLowerCase())) {
@@ -257,8 +259,8 @@ export const paysCommitmentOf = (pays: ProposalPays, salt: string, assetBlinding
 /** What a governance proposal changes, as its sealed payload holds it. */
 export type GovernancePayloadBody =
   /**
-   * A seat by invitation: the person, their address's commitment and rights, the signed invitation and the inviter record;
-   * one made by address names no request, and carries the address's coin key so a device tells a seated wallet from a new one.
+   * A seat by invitation: the person, the commitment to their address, their rights, the signed invitation and its
+   * inviter. One made by address names no request but the address's coin key, which tells a wallet already seated.
    */
   | {
       readonly signerId?: string;
@@ -273,8 +275,8 @@ export type GovernancePayloadBody =
   | { readonly vault: Hex; readonly assetKey: Hex; readonly commitment: Hex }
   | { readonly newPolicyBar: number }
   /**
-   * A signer removed: the leaf the chain takes off, the threshold left (none or 0 keeps the one in force), and the
-   * retirement of its seat every approving device signs; none for a leaf the company's directory holds no entry for.
+   * A signer removed: the leaf taken off, the threshold afterwards (none or 0 keeps it), and the seat's retirement,
+   * which every approving device signs; none for a leaf with no entry in the company's directory.
    */
   | { readonly leaf: Hex; readonly newThreshold?: number; readonly retirement?: RetirementTerms }
   /**
@@ -295,8 +297,8 @@ export interface RetirementTerms {
 }
 
 /**
- * The governance kinds a device seals; the last four are not yet among the kinds the company's proposal list says in
- * words, which reads each as a change to the company.
+ * The governance kinds a device seals. The company's proposal list has no words of its own for the last four yet, and
+ * shows each of them as a change to the company.
  */
 type GovernanceKind =
   | Extract<ProposalKind, 'add-signer' | 'remove-signer' | 'set-threshold' | 'set-vault-threshold'>
@@ -319,8 +321,8 @@ export const PAY_KEY_SUMMARY = 'Commit the company to its pay-record key';
 export const ADOPT_VAULT = 'adopt-vault';
 
 /**
- * A vault retired from the company's account: approved at the company's threshold, then carried by the vault, which
- * refuses while it holds money. Its salt stays sealed, since whoever holds it may ask the account to retire the vault.
+ * A vault retired from the company's account: approved at its threshold, then carried out whatever it holds, which can
+ * still be paid out. Its salt stays sealed, since whoever holds it may ask the account to retire the vault.
  */
 export const RETIRE_VAULT = 'retire-vault';
 
@@ -337,8 +339,8 @@ export const TRANSFER = 'transfer' satisfies ProposalKind;
 export const VAULT_START_KINDS: readonly string[] = Object.freeze([ADOPT_VAULT, VAULT_SECRET]);
 
 /**
- * A governance proposal's envelope, sealed on the device raising it in the shape every signer's device opens: what it is,
- * what the person is shown, no vault, and the payload with its change, zero in the reserved "no asset".
+ * The envelope of a governance proposal, sealed on the raising device as every signer's device opens it: its kind, the
+ * summary people read, no vault, and the payload with its change, an amount of zero in the reserved "no asset".
  */
 export const sealGovernanceProposal = (input: {
   readonly accountId: string;
@@ -377,8 +379,8 @@ export interface PayKeyProposal {
 }
 
 /**
- * Opens the record of the pay-record key's proposal: a filing signed as this company's, under a key this device holds,
- * of kind `pay-key`, with a commitment and a salt; null for anything else. Who filed it is the caller's to check.
+ * Opens the record of the pay-record key's proposal, or null: it must be a filing signed as this company's, sealed
+ * under a key held here, of kind `pay-key`, with a commitment and a salt. The caller checks who filed it.
  */
 export const payKeyProposalIn = (
   rec: ProposalOpened & Partial<Pick<SealedProposal, 'chainId' | 'digest'>>,
@@ -420,8 +422,8 @@ export const payKeyProposalIn = (
 };
 
 /**
- * Opens the record of a vault's retire: a filing signed as this company's, under a key this device holds, naming a vault
- * and its salt; null for anything else. Whether its identity on the chain is the one they make is the caller's to check.
+ * Opens the record of a proposal to retire a vault, or null: a filing signed as this company's, sealed under a key held
+ * here, naming a vault and its salt. The caller checks that they make the proposal's identity on the chain.
  */
 export const retireProposalIn = (
   rec: ProposalOpened,
@@ -480,12 +482,12 @@ export const isGovernanceKind = (kind: unknown): kind is GovernanceKind =>
   kind === PAY_KEY ||
   kind === RETIRE_VAULT;
 
-/** What a round's entries commit to, folded into the change its proposal seals. */
+/** The digest of a proposal's entries, which goes into the change the proposal seals. */
 export const batchDigestOf = (entries: readonly ShieldedEntry[]): Hex => commit(canonical(entries), '');
 
 /**
- * A payroll run's leg, sealed as a proposal of the company's as a governance proposal is: its vault, a summary, the payload
- * (the run, the leg's form and entries, its window, its change and the approvals its total needs) and the raising seat.
+ * One leg of a payroll run, sealed as a governance proposal is: its vault, a summary, the raising seat, and the payload
+ * with the run, the leg's form and entries, its window, its change and the approvals its total needs.
  */
 export const sealPayrollProposal = (input: {
   readonly accountId: string;
@@ -497,8 +499,8 @@ export const sealPayrollProposal = (input: {
     readonly form: string;
     readonly entries: readonly ShieldedEntry[];
     /**
-     * The leg's root, its payee count and the run's window, as its identity on chain is made from them: where a device
-     * reads when the run's window closes, checked against that identity.
+     * The leg's root, its number of payees and the run's window, from which its identity on the chain is made. A device
+     * reads the window's end here and checks it against that identity.
      */
     readonly window: {
       readonly root: Hex;
@@ -508,8 +510,8 @@ export const sealPayrollProposal = (input: {
     };
   };
   /**
-   * The change, with what the salt is made from beside it - the head its raiser
-   * checked and a random value: the one place they are kept.
+   * The change, with the two values its salt is made from: the head its raiser checked and a random value. They are
+   * kept nowhere else.
    */
   readonly change: {
     readonly asset: string;
@@ -592,7 +594,10 @@ export const sealVaultSecretProposal = (input: {
     input.viewingKey
   );
 
-/** The one size every one-off proposal's payload is sealed at: its record's name, its change and room to spare. */
+/**
+ * The one size at which every one-off proposal's payload is sealed: enough for its record's name and its change, with
+ * room to spare.
+ */
 export const TRANSFER_PAYLOAD_BYTES = 1024;
 
 const paddedTransferPayload = (text: string): string => {

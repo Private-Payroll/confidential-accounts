@@ -1,5 +1,7 @@
-/** The payments of a raise as a signer's device checks them against the vault, and the digest that says two readings of
- * them are the same payments. */
+/**
+ * The payments of a raise, as a signer's device checks them against the vault, and a digest that shows whether two
+ * readings hold the same payments.
+ */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
@@ -42,8 +44,10 @@ export function paymentsCheckedDigest(payments: Iterable<PaymentChecked>): strin
 
 /* The refusal below breaks its runs of short words, so the refusal log does not take it for a recovery phrase. */
 
-/** Said on the device, before the vault is checked or anything is built, when the payments written down are not the ones
- * the company's records hold now. */
+/**
+ * The refusal shown on the device when the payments in the written proposal differ from those the company's records
+ * hold now. It is shown before the vault is checked or anything is built.
+ */
 export const WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED =
   'the payments on this run now are not the payments in the proposal written ' +
   'down for it, so this device did not build it. Nothing was sent. Reload the page and send it again. If this comes ' +

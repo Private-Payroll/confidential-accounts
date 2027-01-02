@@ -70,11 +70,16 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
     setChannelState({ of: 'waiting' });
   };
   const decline = (): void => refuse('declined');
-  /* The account this wallet offers the site, as an ask that pays only a fee paid from before it was picked here. */
+  /*
+   * The account this wallet offers the site. An ask that pays only a fee is paid from it unless the person picks
+   * another.
+   */
   const choice = profile === null ? null : chooseSlot(profile, request.requester.origin);
   const recordUnread = startedAfresh || (opened !== null && opened.of === 'unopenable');
-  /* The act waits for a press beside its account when this wallet's record could not say which sites were given it, and
-   * when it was left on an offered account that others were given. */
+  /*
+   * The action waits for a press beside its account in two cases: this wallet's record could not say which sites have
+   * that account, or the person left the offered account and other sites already have it.
+   */
   const offeredAsks = choice !== null && choice.because === 'every-slot-used';
   const runner = (account: number, how: PickedHow | null): ReactNode => {
     const pressOnceOpen =
@@ -239,7 +244,10 @@ export function addressesView(v: AskedScreen<Extract<Ask, { kind: 'addresses-and
         answerAtOnce={atOnce && slotQuiet}
       />
     );
-  /* With no address in the answer, no other site's account is a reason to ask again: the account picked is shown. */
+  /*
+   * The answer holds no address, so it does not matter whether another site has this account. The picked account is
+   * shown without asking again.
+   */
   return (
     <PaysWhenPicked
       request={request}

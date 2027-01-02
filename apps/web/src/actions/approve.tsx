@@ -17,8 +17,10 @@ const formPaidBy = (row: ProposalRow): RunForm | null => {
   return paid ?? RUN_FORM.shielded;
 };
 
-/** THE ONE APPROVE on every list: asks the wallet, and says paid only when the wallet says so; an approved unpaid one-off reads Pay. Where a press can pay
- * and a proving service is in force, or the choice was not read, a panel says so before the press; `inPanel` is set there. */
+/**
+ * The one Approve button. It says paid only when the wallet does, and Pay for an approved one-off not yet paid. If a
+ * server will prove, or that is unread, a panel says so first (`inPanel`: the button inside it).
+ */
 export function Approve({
   row,
   size = 'default',

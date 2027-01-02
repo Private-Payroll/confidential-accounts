@@ -5,7 +5,7 @@ import { assets as defaultAssets, symbolOf } from './assets.js';
 import type { Account, Role } from './types.js';
 
 /**
- * Whether this service relays a proposal under the company's ceiling for the proposer's role.
+ * Whether a proposal is within the company's ceiling for the proposer's role, as a signer's device judges it.
  * The approval answer is the chain's, passed through unchanged.
  */
 export function evaluatePolicy(

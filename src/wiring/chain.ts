@@ -1,6 +1,6 @@
 /**
- * The ledger and commitment scheme the product uses against the real chain: it reads, and adds a fee where a payer is wired.
- * Warning: never imported by a module the page loads (it reaches the contract's WebAssembly runtime); one-wiring-point.test.ts holds that.
+ * The ledger and commitment scheme used against the real chain: reads it, and adds a fee when a payer is wired. Never
+ * import it from a module the page loads, as it pulls in the contract's WebAssembly (`one-wiring-point.test.ts`).
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type {
@@ -62,15 +62,16 @@ function withShownAddresses(e: unknown): unknown {
 
 /** The chain ledger the product is handed: it reads, and adds a fee where a payer is wired. It sends nothing. */
 export class ChainLedger implements Ledger {
-  // Taken from the ledger underneath, so a record is stamped with the value it would have used.
+  // Read from the ledger underneath, so a record is stamped with the same value that ledger would use.
   get wiring() {
     return this.inner.wiring;
   }
 
-  // Null means this deployment can pay a fee; it is the only thing consulted, so no second check can disagree.
+  // Why this deployment cannot pay a fee, or null when it can. Every check reads this one field, so no two can
+  // disagree.
   private readonly cannotWrite: string | null;
 
-  // Who pays, told whose transaction each fee is for; nothing reads a balance or a decision off it.
+  // Who pays the fees. It is told whose transaction each fee is for; nothing else is read from it.
   private readonly payer: FeePayer | undefined;
 
   constructor(
@@ -114,7 +115,8 @@ export class ChainLedger implements Ledger {
   }
 
   /**
-   * What is running, said narrowly enough to be true for the health route and boot log, with the indexer named without its query.
+   * What is running, in words that stay true for the health route and the boot log. The indexer's address is shown
+   * without its query.
    */
   describe(): string {
     return (
@@ -139,10 +141,10 @@ export class ChainLedger implements Ledger {
     };
   }
 
-  // `go` is a thunk, so a fee is asked for only once its turn has come.
+  // `go` is a function, so the fee is asked for only once its turn has come.
   private async inItsTurn<T>(payer: FeePayer, accountId: string, what: string, go: () => Promise<T>): Promise<T> {
-    // Keyed on the fee payer: it holds whose transaction it pays for on itself, and two at once would misrecord fees and
-    // race for its coins. One that never settles holds the lane, and later ones are refused once it is overdue.
+    // One lane per fee payer, which remembers whose transaction it pays for: two at once would record fees against the
+    // wrong company and compete for its coins. A fee never settled holds the lane, and once overdue refuses later ones.
     const lane = laneOf(payer);
     if (lane.running && isOverdue(lane.running)) {
       return Promise.reject(new FeeNotPaid(busyWithAnotherFee(lane.running)));
@@ -174,7 +176,8 @@ export class ChainLedger implements Ledger {
       /* A process with nothing else to do is not kept alive by this clock. */
       running.timer.unref?.();
       try {
-        // Told before the work starts: the fee payer reads it as it records a payment, inside the call below.
+        // Told before the work starts, because the payer reads the company when it records a payment, inside the call
+        // below.
         payer.payingFor?.(accountId);
         return await go();
       } finally {
@@ -205,7 +208,10 @@ export class ChainLedger implements Ledger {
     const payer = this.payer;
     if (this.cannotWrite !== null || payer === undefined)
       throw new NothingWasSent(`no fee can be paid here: ${this.cannotWrite ?? 'nothing is wired to pay it'}`);
-    /* Only a payer that adds one fee at a time takes the lane, so a fee nobody waits for any more never holds it up. */
+    /*
+     * Only a payer that adds one fee at a time uses the lane, so an abandoned fee never delays a payer that can add
+     * several.
+     */
     const deadline = feeDeadlineFor(finished, Date.now());
     const pay = (asked: AbortSignal) => feePaidBy(payer, finished, deadline, asked);
     try {

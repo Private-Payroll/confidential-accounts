@@ -1,4 +1,4 @@
-/** What a kind of record says of itself, and the kinds the wallet itself keeps. */
+/** How the wallet's store describes a kind of record, and the kinds the wallet itself keeps. */
 import { isWholeProfile, profilesTogether } from '../profile/together.js';
 import { isFields, isNamed } from '../value-checks.js';
 import { conversionThatGoes, conversionToKeep, isConversion } from './conversion-row.js';
@@ -20,7 +20,10 @@ export type Leaves =
       readonly isMissed: boolean;
     };
 
-/** Every kind says all six, so one that leaves its end or its leaving open does not compile. */
+/**
+ * All six required fields must be written for every kind. A kind that does not say when it ends, or whether it leaves
+ * the browser, does not compile.
+ */
 export interface Kind {
   /** Part of every row's key: renaming a kind loses its rows. A product's own kinds begin with its name and a slash. */
   readonly name: string;
@@ -77,26 +80,34 @@ function namesThatGo(value: unknown): unknown {
   return wallet === null && Object.keys(accounts).length === 0 ? undefined : { wallet, accounts };
 }
 
-/** A record of a payment that can be read; one that cannot may be of any payment, so it is counted and never passed over. */
+/**
+ * Whether a record of a payment can be read. One that cannot could be about any payment, so it is counted and never
+ * ignored.
+ */
 const isSend = (value: unknown): boolean =>
   isFields(value) &&
   (value.outcome === null || (isFields(value.outcome) && typeof value.outcome.name === 'string')) &&
   typeof value.understood === 'boolean';
 
 /**
- * A payment whose end is not known, whatever the clock says, or was not told to the person yet: it may have landed, or land
- * still, so another device must know of it before the same is paid again.
+ * A payment goes to another device when its end is not known, whatever the clock says, or the person was not yet told
+ * of it. It may have landed or still land, so that device must know before the same payment is made again.
  */
 function sendThatGoes(value: unknown): unknown {
   if (!isFields(value)) return undefined;
   const { outcome, understood } = value;
   if (!isFields(outcome) || outcome.name === 'unconfirmed') return value;
-  const { name, unseen, overrules } = outcome;
+  const { name, unseen, overrules, atTheDoor } = outcome;
+  /* One that paid an earlier one again goes too, or the other device's card for the earlier one offers to pay it again. */
+  const isMadeAgain = Array.isArray(value.again) && value.again.length > 0 && name === 'sent';
+  if (isMadeAgain) return value;
+  /* The node alone refused it, and a dishonest node can pass on what it says it refused. */
+  if (name === 'failed' && atTheDoor === true) return value;
   const isOver = name === 'failed' || (name === 'sent' && unseen !== true && overrules !== true);
   return isOver || understood === true ? undefined : value;
 }
 
-/** What belongs to this browser alone, or is worth nothing in another. */
+/** Kinds that belong to this browser alone, or are of no use in another. */
 const NEVER = { by: 'never', isMissed: false } as const;
 
 /** The wallet's own kinds. One is never taken out while a browser may still hold a row of it. */
@@ -169,8 +180,8 @@ export const WalletKinds = {
     leaves: { by: 'pairing', what: sendThatGoes }
   },
   /**
-   * One conversion for each direction and token: one that may still land, or the last that ended. One that is lost could be
-   * made again, so a forget leaves it, and one that may still land goes wherever the wallet goes.
+   * One conversion for each direction and token: one that may still land, or the last that ended. Without it the same
+   * one could be made again, so forgetting the wallet keeps it, and one that may still land goes where the wallet goes.
    */
   conversions: {
     name: 'conversions',
@@ -182,7 +193,10 @@ export const WalletKinds = {
     meet: conversionToKeep,
     leaves: { by: 'both', what: conversionThatGoes }
   },
-  /** The newest copy of a person's saved keys this wallet has seen. No file brings one: a mark put too high shuts its person out. */
+  /**
+   * Marks the newest copy of a person's saved keys this wallet has seen. A file never brings one in, because a mark set
+   * too high would shut the person out of their own keys.
+   */
   marks: {
     name: 'marks',
     version: 1,

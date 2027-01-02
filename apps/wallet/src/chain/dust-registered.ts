@@ -42,7 +42,10 @@ class RegisteredMeanwhile extends Error {}
 const nameOf = (coin: { readonly utxo: { readonly intentHash: string; readonly outputNo: number } }): string =>
   `${coin.utxo.intentHash}:${coin.utxo.outputNo}`;
 
-/** What a refused registration left, read from the wallet once: thrown as registered meanwhile, or as the refusal. */
+/**
+ * Reads the wallet's NIGHT once after a refused registration, and always throws: `RegisteredMeanwhile` when the NIGHT
+ * was registered elsewhere, otherwise the refusal.
+ */
 async function refusedAsTheNightStands(
   facade: RegisteringFacade,
   asked: readonly string[],
@@ -115,7 +118,7 @@ async function sentAndSeen(
     throw new FeeRefused('you left before the registration was sent, so nothing was sent');
   };
   if (!stillWanted()) return left();
-  /* What fails to finish is given back by the wallet SDK itself. */
+  /* When finishing fails, the wallet SDK gives the coins back itself. */
   const finished = await facade.finalizeRecipe(night.chosen).catch((e: unknown) => {
     night.over();
     throw e;

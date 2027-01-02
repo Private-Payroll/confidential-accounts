@@ -1,5 +1,7 @@
-/** A new vault's adoption and its first secret run, as kinds of the one approval: each opened from the company's records and
- * held to the proposal this wallet makes itself, then carried out once the chain counts its bar. */
+/**
+ * A new vault's adoption and its secret, as two kinds of proposal. Each is opened from the company's records, compared
+ * with the proposal this wallet makes itself, and carried out once the chain counts enough approvals.
+ */
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import type { Hex } from 'vaults-core/core/crypto.js';
@@ -54,7 +56,7 @@ const vaultOf = (intent: ActIntent): Hex | null => {
   return v === null ? null : (String(v).toLowerCase() as Hex);
 };
 
-/** A refusal of the shared code's, or a stop after something was handed over, in this kind's words. */
+/** Ends the step in this kind's words: the shared code's refusal, or a stop after something was handed over. */
 const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
   const stoppedAt = e instanceof StartRoundRefused || e instanceof VaultStartOwed ? e.stoppedAt : undefined;
@@ -66,15 +68,20 @@ const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   );
 };
 
-/** One round of a vault's start: `adoption`, judged at the account's threshold, or `first-secret`, judged at the vault's bar;
- * neither is carried out once a removal has outrun it. */
+/**
+ * One proposal of a vault's start: `adoption` needs the company's approvals, `first-secret` the vault's. Neither is
+ * carried out once the removal of a signer has outrun it on the chain.
+ */
 function startKind(reach: StartKindsReach, round: StartRoundKind): ProposalKind {
   const named = (intent: ActIntent): StartRoundNamed => ({
     vault: vaultOf(intent)!,
     round,
     proposal: intent.fields['proposal']!
   });
-  /* The doors the vault's own start takes, every send marked as handed over, the approvers counted as a change to the company counts them. */
+  /*
+   * What the vault's start reads and sends through, with every send marked as handed over and the approvers counted as
+   * for any change to the company.
+   */
   const doorsFor = (ctx: StepContext, r: CompanyReach, handed: Handed): CreateVaultDoors => {
     if (reach.indexerHttp === undefined)
       throw new StepRefused(
@@ -89,7 +96,7 @@ function startKind(reach: StartKindsReach, round: StartRoundKind): ProposalKind 
       approvers: () => approversHere(r, () => runsOutrunHere(r))
     };
   };
-  /* A round its raiser filed after their own removal was raised is neither approved nor carried out. */
+  /* A proposal whose raiser was already being removed when they filed it is neither approved nor carried out. */
   const leaverChecked = async (ctx: StepContext, r: CompanyReach, intent: ActIntent): Promise<void> => {
     try {
       await refuseARunALeaverRaisedHere(
@@ -174,7 +181,10 @@ function startKind(reach: StartKindsReach, round: StartRoundKind): ProposalKind 
     ...(round === 'adoption'
       ? {}
       : {
-          /* A run closed by the set of its secret, with sealed copies still owed: they are written, and the run written down. */
+          /*
+           * The chain already set the secret, and some sealed copies are still owed. They are written now, and the
+           * proposal is recorded as done.
+           */
           afterClosed: async (ctx: StepContext, r: CompanyReach, intent: ActIntent): Promise<string | null> => {
             const handed: Handed = { over: false };
             let out: Awaited<ReturnType<typeof finishedSecretRunHere>>;
@@ -199,11 +209,11 @@ function startKind(reach: StartKindsReach, round: StartRoundKind): ProposalKind 
   return kind;
 }
 
-/** **A NEW VAULT'S ADOPTION**, approved and carried out through the one approval. */
+/** A new vault's adoption, approved and carried out. */
 export const adoptVaultKind = (reach: StartKindsReach): ProposalKind => startKind(reach, 'adoption');
 
 /**
- * **A VAULT'S SECRET RUN**, its first or one replacing it, approved and carried out through the one approval: set, and
- * every signer's copy written.
+ * A vault's secret, its first or a later one, approved and carried out: set on the chain, with a copy written for every
+ * signer.
  */
 export const vaultSecretKind = (reach: StartKindsReach): ProposalKind => startKind(reach, 'first-secret');

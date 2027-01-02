@@ -14,8 +14,8 @@ import { anchorDoorsIn } from './upkeep-anchor-doors.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 
 /**
- * The wallet's doors for a removal: the governance doors, plus the leaving seat's statement, the directory's change and
- * anchor, the changes kept here and the company key's change, each from this wallet's own reads; each send sets `handed.over`.
+ * What a removal reads and sends through: everything a change of signers uses, plus the leaving seat's statement, the
+ * directory's change and its anchor, and the change of the company key. Each send sets `handed.over`.
  */
 export function removalDoorsFor(
   r: CompanyReach,
@@ -29,7 +29,10 @@ export function removalDoorsFor(
   const rotating = () => (rotation ??= rotationDoorsIn(r));
   return {
     ...governanceDoorsFor(r, sleep, handed, o),
-    /* The vault check the shared code runs at the raise, every approval and the carrying out counts every open run. */
+    /*
+     * The approvers of each vault are counted against every open run, at the raise, at each approval and at the
+     * carrying out.
+     */
     approvers: () => approversHere(r, () => runsOutrunHere(r), { removal: true }),
     admittedSeats: () => admittedSeatsHere(r),
     leaversStatement: async (seat) => leaversStatementIn(attestedIn(await r.roster()), seat, r.label, r.account),

@@ -1,6 +1,6 @@
 /**
- * A signer invited by address takes the seat from their own wallet: it opens the offer, finds a free seat, proves
- * `seatInvited` with the address's coin key, and asks to be admitted; the coin key and the seat's secrets never leave it.
+ * A signer invited by address takes their seat from their own wallet: opens the offer, finds a free seat, proves
+ * `seatInvited` with the address's coin key and asks to be admitted. That key and the seat's secrets never leave it.
  */
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { x25519 } from '@noble/curves/ed25519.js';
@@ -91,13 +91,13 @@ const seatKept = (p: PendingSeat, scheme: Parameters<typeof leafOfKept>[1]): Sea
 const refusedIn = (read: readonly AccountRoleEntry[] | Words): read is Words => !Array.isArray(read);
 
 /**
- * The action. Each step works out what is done from the chain, the invitation and the saved keys, never from a count,
- * so a step taken up again neither takes a seat twice nor asks for admission twice.
+ * The action. Each step works out from the chain, the invitation and the saved keys what is already done, so repeating
+ * a step neither takes a second seat nor asks twice to be admitted.
  */
 export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
   /*
-   * The first seat number no other kept seat holds, and whose leaf (at the invitation's rights or at all vaults) and
-   * signing key no entry of the company's directory names, retired seats included.
+   * The first of this wallet's seat numbers that no other saved seat uses and that the company's directory does not
+   * name, retired seats included.
    */
   const freeSeatOf = async <T extends Tried>(
     ctx: StepContext,
@@ -130,11 +130,16 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
   const stepsFor = (): readonly ActionStep[] => {
     let opened: Opened | null = null;
     let seat: Seat | null = null;
-    /* Whether the seat the saved keys hold on the company is one the chain removed, to be set aside before the new one is kept. */
+    /*
+     * Whether the seat saved for this company was removed on the chain. It is then set aside before the new one is
+     * saved.
+     */
     let setAside = false;
 
-    /* The offer, from the service with the link's token. Once the service has closed it (accepted or expired), or
-     * cannot be read, from the seat this wallet kept for the same invitation (its id is the link's) on this company. */
+    /*
+     * The offer, from the service by the link's token. When the service has closed it or cannot be read, it comes from
+     * the seat this wallet saved for the same invitation.
+     */
     const open = async (ctx: StepContext): Promise<Opened> => {
       if (opened !== null) return opened;
       const f = ctx.intent.fields;
@@ -175,7 +180,8 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       };
       const got = await ctx.invitations.offer(invitation);
       const sealed = fieldOf(got.body, 'offer');
-      // A company that took the invitation back is believed even when a seat for it is kept (and then the words say that seat may be taken); any other closed or unreadable answer resumes from the kept offer.
+      // An invitation the company took back is believed even when a seat is saved for it. Any other closed or
+      // unreadable answer goes on from the saved offer.
       if (got.status === 410 && fieldOf(got.body, 'refused') === 'withdrawn')
         return refuse(fromKept() === null ? 'withdrawn' : 'withdrawn-kept');
       if (got.status !== 200 || !isSealed(sealed)) return fromKept() ?? refuse('no-offer');
@@ -222,8 +228,8 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       const label = readCompanyLabel(ctx.intent.fields['company'])!;
       const account = readAccountAddress(ctx.intent.fields['account'])!;
       const company = ctx.intent.fields['record']!;
+      /* How the compiled account makes a seat's leaf, used for every leaf below. */
       const scheme = await reach.commitments();
-      /* The compiled account's leaf scheme, as the reach hands it, read through one name for every leaf worked out below. */
       const walletKey = {
         tag: 'schnorr' as const,
         value: String(committeeKeyFor(ctx.held.identity, label).value).toLowerCase()
@@ -293,7 +299,10 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       if (founder && onChain.has(String(holders.founding).toLowerCase())) return refuse('already-seated');
       const mine = Array.from({ length: MOST_SEATS }, (_, n) => derive(n));
       if (mine.some((d) => onChain.has(d.leaf) || onChain.has(d.leafAtAll))) return refuse('already-seated');
-      /* A seat number another invitation's kept seat holds is not chosen: its keys are the same, and a kept seat is never written over. */
+      /*
+       * Skips a seat number saved for another invitation: both would have the same keys, and a saved seat is never
+       * written over.
+       */
       const keptByAnother = new Set(
         Object.values(held.pendingSeats ?? {})
           .filter((p) => p !== keptForThis)
@@ -307,15 +316,15 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
     };
 
     /*
-     * The question the seating asks before it keeps a new seat: the company's fingerprint, read from the label and the
-     * account the invitation names, which the person compares with the one their inviter gave them themselves.
+     * The question asked before a new seat is saved: the company's fingerprint, which the person compares with the one
+     * their inviter gave them.
      */
     const fingerprintAsked = (label: CompanyLabel, account: AccountAddress): readonly Words[] => [
       { key: 'act.seat-invited.confirm.fingerprint', values: { fingerprint: companyFingerprint(label, account) } },
       { key: 'act.seat-invited.confirm.differs' }
     ];
 
-    /* The seat as kept before its leaf is published: under its signing public key, with what the admission needs. */
+    /* The seat as it is saved before its leaf is public, with what asking for admission needs. */
     const pendingOf = (company: string, s: Seat, o: Opened): PendingSeat => ({
       accountId: company,
       signingPublicKey: signingPublicKeyOf(s.signingSecret).toLowerCase() as Hex,
@@ -343,7 +352,10 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       {
         title: { key: 'act.seat-invited.step.seat' },
         run: async (ctx) => {
-          /* The request to be admitted names the sign-in, so with none named no seat is taken that could never be admitted. */
+          /*
+           * The request to be admitted names the signed-in person. Without one, no seat is taken, because it could
+           * never be admitted.
+           */
           if (ctx.person === null || ctx.person === '') return refuse('no-sign-in');
           const o = await open(ctx);
           const at = heldAt(ctx.held.identity, reach.network, o.offer.byAddress.address);
@@ -353,8 +365,10 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
           const account = readAccountAddress(ctx.intent.fields['account'])!;
           const company = ctx.intent.fields['record']!;
           const proposal = o.offer.invited.terms.proposal!.toLowerCase();
-          /* Kept before anything is proved or relayed: the saved keys hold the seat whatever happens after. A seat
-           * kept new is kept only once the person confirmed the company's fingerprint, and kept as confirmed. */
+          /*
+           * Saved before anything is proved or sent, so the seat's keys survive whatever happens next. A new seat is
+           * saved only after the person confirmed the company's fingerprint.
+           */
           const pending = pendingOf(company, s, o);
           const before = ctx.keyring.open().read();
           /* A seat kept under the same key, confirmed for another account under this label, is asked about again. */
@@ -374,15 +388,18 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
               withPendingSeat(k, { ...pending, joining: { ...pending.joining!, confirmed: true } })
             );
           }
-          const took =
+          const takenBy = async (): Promise<string | null> =>
             (await reach.builder().invitedSeats({ account, indexer: reach.chain().indexer, proposals: [proposal] }))[
               proposal
             ] ?? null;
+          const took = await takenBy();
           if (took !== null) {
             if (took.toLowerCase() !== s.leaf) refuse('taken-by-another');
             return;
           }
-          /* Refused before anything is proved when the threshold the invitation sets exceeds the seats held once this one is. */
+          /*
+           * Refused before proving when the invitation sets a threshold higher than the number of seats after this one.
+           */
           const threshold = thresholdTheInvitationSets(o.offer.invited.terms.invite);
           if (threshold !== '0') {
             const holders = await reach.chain().holders(account, readCompanyLabel(ctx.intent.fields['company'])!);
@@ -418,12 +435,13 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
             await handedOver(over, {
               tx,
               call: { kind: 'account-call', contract: account, circuit: 'seatInvited' },
-              before: RECORDED_ALREADY
+              before: RECORDED_ALREADY,
+              shown: async () => (await takenBy())?.toLowerCase() === s.leaf
             });
           } catch (e) {
             /*
-             * Once this wallet handed the seat over, the seat may be taken, and the step says so. Otherwise it is the
-             * person's own wallet's refusal, in this step's words.
+             * After this wallet handed the call over, the seat may be taken, and the step says so. Otherwise the
+             * refusal is the wallet's own, in this step's words.
              */
             if (e instanceof StepRefused) throw e;
             if (handed.over) refuse('may-be-sent', { says: messageOf(e) });
@@ -445,7 +463,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
             x25519.getPublicKey(Uint8Array.from(s.wrappingSecret.match(/../gu)!.map((x) => Number.parseInt(x, 16))))
           ) as Hex;
           const published = { signingPublicKey, wrappingPublicKey, leafCommitment: s.leaf };
-          /* The proof names the sign-in the request is for, so with none named no request is made that every device would refuse. */
+          /* Every device refuses a request that names no signed-in person, so none is made. */
           const person = ctx.person;
           if (person === null || person === '') return refuse('no-sign-in-after');
           const waiting: PendingSignerPayload = {
@@ -461,7 +479,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
               { person, invitationId: o.invitation }
             )
           };
-          /* Asked again after an answer that never came back, the service gives back the id it gave the first time. */
+          /* If an earlier answer was lost, the service returns the same id again. */
           const asked = await ctx.invitations.acceptSigner(o.invitation, {
             acceptance: o.acceptance,
             waiting: sealToInbox(waiting, o.inbox),
@@ -469,8 +487,10 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
           });
           const id = fieldOf(asked.body, 'id');
           if (asked.status !== 201 || typeof id !== 'string') {
-            /* Already asked, or the service failed after it may have filed it: the seat is on the chain and kept, so this ends
-             * waiting for admission, and the next act on the company keeps it under the roster's id. */
+            /*
+             * Already asked, or the service failed after it may have filed the request. The seat is on the chain and
+             * saved, so the act ends waiting for admission.
+             */
             const refused = fieldOf(asked.body, 'refused');
             if ((asked.status === 410 && refused === 'used') || asked.status >= 500)
               return await admissionEnded(reach, ctx, company, s);

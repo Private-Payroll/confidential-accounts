@@ -35,8 +35,8 @@ import { throughTheGate, viewOverItsApi } from './step-views.test-support.js';
 import type * as UpkeepModule from './upkeep.js';
 
 /**
- * The approvals needed are changed from the wallet, one window each, through shared code that is stood in here: every
- * check is made from the chain and the records before it, and the carrying out is a step of its own.
+ * Changes the approvals needed from the wallet, in one window each. The shared code is stood in for here. Every check
+ * is made from the chain and the records first, and carrying out is a step of its own.
  */
 
 type ThresholdAsked = Parameters<typeof CompanyChangeOnDeviceModule.changeThresholdOnDevice>;

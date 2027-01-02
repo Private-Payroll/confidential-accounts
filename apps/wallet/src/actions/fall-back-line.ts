@@ -1,6 +1,6 @@
 /**
- * The one plain line a wallet window ends with when a call did not go as the company chose, or its fee was paid from the
- * person's own DUST, and why. Each mix of reasons has one line.
+ * The one line a window ends with when a call did not go through the service the company chose, or when the person's
+ * own DUST paid its fee.
  */
 export const FELL_BACK: Readonly<Record<string, string>> = Object.freeze({
   'own-dust': 'act.fell-back.own-dust',
@@ -9,14 +9,14 @@ export const FELL_BACK: Readonly<Record<string, string>> = Object.freeze({
   unreached: 'act.fell-back.unreached',
   'unreached,own-dust': 'act.fell-back.unreached-own-dust'
 });
-/* The order the reasons are named in, so each mix of them is one key of `FELL_BACK`. */
+/* The order the reasons are listed in, so that each combination makes one key of `FELL_BACK`. */
 export const FELL_ORDER = ['unread', 'unreached', 'own-dust'] as const;
 /** One reason a window's call went another way than the company chose, or cost the person a fee. */
 export type FellBack = (typeof FELL_ORDER)[number];
 
 /**
- * The one plain line for the reasons a window fell back for. An unread choice names no service of the company's to reach,
- * so it never mixes with one that was not reached; every other mix has a line.
+ * The line for the reasons given, or none when there are none. `unread` and `unreached` never come together: a choice
+ * that could not be read names no service to reach.
  */
 export const fellBackLine = (fell: ReadonlySet<FellBack>): string | undefined =>
   FELL_BACK[FELL_ORDER.filter((x) => fell.has(x)).join(',')];

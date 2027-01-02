@@ -1,5 +1,7 @@
-/** Who holds the rules of a company's account and vaults, as the chain says, and one contract's committee update put
- * together. The chain checks only signatures, so nothing here may say it required the company's approval. */
+/**
+ * Who holds the maintenance rules of a company's account and vaults, as the chain says, and how one contract's
+ * committee update is made. The chain checks only signatures, so nothing here may claim the company's approval.
+ */
 import { type CommitteeUpdateLedger, committeeUpdateOf } from 'midnight-identity/profile/committee-sign';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
 
@@ -208,8 +210,10 @@ export function committeeSignaturesCounted(
   return { have, required, indexesSigned, counted };
 }
 
-/** One contract's update to the committee `to`, unproven, only once signatures that verify reach the threshold it
- * holds on the chain now. No signer or bar is read: who may change a contract is its committee's alone. */
+/**
+ * One contract's update to the committee `to`, built unproven once the signatures that verify reach the contract's
+ * threshold on the chain now. No signer list or approval bar is read: only its own committee decides who may change it.
+ */
 export function buildCommitteeChange(
   L: CommitteeChangeLedger,
   input: CommitteeChangeAsked & { readonly network: string; readonly ttl: Date }

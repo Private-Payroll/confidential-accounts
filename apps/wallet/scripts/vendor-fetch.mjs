@@ -1,6 +1,9 @@
 // A download that is named before it starts, says what has arrived, and is given up only when nothing arrives.
 
-/** `from` with those three things added; the whole answer is read before it is handed on. */
+/**
+ * Wraps the fetch function `from`: it logs the file's name and the progress, and gives up when no byte arrives for
+ * `silentMs`. The whole body is read before the response is returned.
+ */
 export const watched =
   (from, { log, silentMs = 120_000, everyMs = 5_000 }) =>
   async (url, init = {}) => {
@@ -8,7 +11,7 @@ export const watched =
     const stop = new AbortController();
     const signal = init.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal;
     let arrived = 0;
-    /* One step of the download, refused when it brings nothing for the limit. */
+    /* Waits for one step of the download, and fails when nothing arrives within `silentMs`. */
     const heard = (step) =>
       new Promise((resolve, reject) => {
         const timer = setTimeout(() => {

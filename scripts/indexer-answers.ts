@@ -40,10 +40,13 @@ export async function networkHeightAt(indexerHttpUrl: string, post: IndexerPost 
   return BigInt(height);
 }
 
-/** Both questions are given up on well inside a minute. */
+/** The time each question is given. Together they stay under a minute. */
 export const ANSWERS_WITHIN = { newestBlockMs: 10_000, dustMs: 45_000 } as const;
 
-/** Looks through the newest blocks, as the wallet does on each read, for a DUST spend nobody made; resolves once the indexer is done. */
+/**
+ * Searches the newest blocks, as the wallet does on each read, for a DUST spend nobody made. Resolves once the indexer
+ * has finished answering.
+ */
 async function searchedForASpend(indexerWsUrl: string, newest: bigint, ms: number): Promise<void> {
   await DustNullifierTransactions.run({
     nullifierLeBytesPrefixes: [randomBytes(32).toString('hex')],
