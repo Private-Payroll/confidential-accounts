@@ -33,7 +33,10 @@ function heldWallet(open: () => Promise<RunningWallet>) {
   };
 }
 
-/** What each look remembers of a payment stays from one ask to the next, by the payment's first identifier. */
+/**
+ * Follows the payments of one account. What each look learned about a payment is remembered between requests, under the
+ * payment's first identifier.
+ */
 export function followsSends(chain: ChainReader, everyMs = LOOK_EVERY_MS) {
   const looks = new Map<string, LookAtASend>();
   const lookFor = ({ isEnded, ...send }: Followed['ask']['sends'][number]): LookAtASend => {
@@ -43,7 +46,10 @@ export function followsSends(chain: ChainReader, everyMs = LOOK_EVERY_MS) {
     return look;
   };
 
-  /** Tells how each payment ended, at every look until the asker lets go, since what is told may fail to be kept. */
+  /**
+   * Reports how each payment ended at every look, until the asker lets go, because the asker may fail to save what it
+   * was told.
+   */
   return async (
     { account, sends }: Followed['ask'],
     { tell, hear, wallet }: Pick<Answering<'sends-followed'>, 'tell' | 'hear' | 'wallet'>

@@ -1,4 +1,4 @@
-/** How the window says an action's words: one of them, a list of them, and the heading over them. */
+/** The parts that show an action's words in the window: one phrase, a list of lines, and the headline over them. */
 import type { HTMLAttributes, ReactNode } from 'react';
 
 import type { Words } from './definition.js';
@@ -19,7 +19,10 @@ export function WindowLines({
   );
 }
 
-/** A headline naming the site that asks: its address breaks after a dot, and never runs past the window's edge. */
+/**
+ * A headline that names the site asking. The site's address may break after a dot, so it never runs past the window's
+ * edge.
+ */
 export function HeadlineWithItsSite({
   children,
   site

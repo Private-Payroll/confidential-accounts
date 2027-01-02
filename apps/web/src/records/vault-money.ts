@@ -13,11 +13,17 @@ import { useSession } from '../session.js';
 import { useCompanyView } from './company-records.js';
 import { isSame } from './same-question.js';
 
-/** Where one side of a vault's money is: being read, or (the public side only) not readable. The private side says what it found itself. */
+/**
+ * Where one side of a vault's money stands: being read, or not readable. Only the public side uses `unreadable`; the
+ * private side says what it found itself.
+ */
 export const MONEY = { reading: 'reading', unreadable: 'unreadable' } as const;
 type Side<T> = T | (typeof MONEY)[keyof typeof MONEY];
 
-/** A vault's money, each side read on its own: what it holds privately, read on this device, and publicly, read from the company's service. */
+/**
+ * A vault's money, each side read on its own on this device. The public side is read at the indexer the person's own
+ * wallet names, never from our service.
+ */
 export interface VaultMoney {
   private: typeof MONEY.reading | VaultPrivateMoneyHeld;
   public: Side<VaultPublicMoneyHeld>;
@@ -43,7 +49,7 @@ export function useVaultMoneyRead(
 ): { readonly money: VaultMoney; readonly readAt: Date | null } {
   const { person } = useSession();
   const view = useCompanyView();
-  /* What the answers now awaited are for: an answer to an earlier question is never shown as this one's. */
+  /* What the answers now awaited are for, so an answer to an earlier question is never shown for this one. */
   const question = [person.id, company, view, vault, asked] as const;
   const [found, setFound] = useState<{ of: readonly unknown[]; money: VaultMoney; readAt: Date | null }>({
     of: [],

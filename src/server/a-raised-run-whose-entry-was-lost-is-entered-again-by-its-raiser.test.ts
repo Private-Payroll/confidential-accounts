@@ -79,7 +79,10 @@ const sendingAgain = (records = raisingOn(ADA).records): LegRaiseDoors => {
     service: { ...doors.service, sealedProposals: () => readCompany((r) => r.listProposals()) }
   };
 };
-/** The run at `version` and its newest proposal left as filed with their entries gone, as a service that halved them leaves them. */
+/**
+ * Leaves the run at `version` and its newest proposal filed without their entries, as they would be if the service kept
+ * the filings and lost the entries.
+ */
 const itsEntriesLost = async (version: number): Promise<void> => {
   const id = (await keptRun()).proposalIds!.at(-1)!;
   await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`run:run:${runId}`} AND version = ${version}`;

@@ -80,8 +80,8 @@ export const deviceSignerFrom = (seat: string, companyKey: Hex, ownCopy?: OwnCop
 };
 
 /**
- * Why this device does not believe a seat now, or null: its records key attested by its own wallet, not retired, and the
- * seat held. The one rule for who vault records and secrets go to, and whose wallet raised an invitation.
+ * Why this device does not believe a seat now, or null. Its own wallet must have attested its records key, and it must
+ * be held and not retired. This one rule decides who vault records and secrets go to, and whose wallet invited.
  */
 export const seatNotBelievedHere = (here: DirectoryHere, seat: DirectorySeat): string | null => {
   if (here.another.has(seat.seat)) return 'its own wallet has not attested the records key its directory entry names';
@@ -91,8 +91,8 @@ export const seatNotBelievedHere = (here: DirectoryHere, seat: DirectorySeat): s
 };
 
 /**
- * Who a vault's pool and journals are wrapped to, read afresh for each write: every seat this device believes now, under
- * its seat, to the records key its entry names; a seat with no entry yet is wrapped in at the first write after it.
+ * Who a vault's pool and journals are sealed to, read afresh for each write: every seat this device believes now, to
+ * the records key its directory entry names. A seat with no entry yet is added at the first write after it has one.
  */
 export const readersIn = (directory: DirectoryRead) => ({
   signers: async (): Promise<readonly PoolSigner[]> => {
@@ -150,8 +150,8 @@ export interface DirectoryHereDeps {
 }
 
 /**
- * Per directory version, who held the account as the batch that anchored it named them: null when that is not known
- * past a header this device could not check, undefined while not yet anchored. What a filing of it is counted against.
+ * Who held the account when each directory version was anchored, which a filing of that version is judged against.
+ * Undefined while it is not anchored; null when this device could not check a header before it.
  */
 export type HeldAsAnchored = (version: number) => AccountHeld | null | undefined;
 
@@ -203,6 +203,8 @@ export type RecordsHeldHere = RecordsHeld & {
   readonly landedOf?: (batch: number) => Promise<BatchLanded | null>;
   /** The time of the block a recovery last moved the records in, or null while none has. */
   readonly lastRecovery?: number | null;
+  /** The time of the block a signer was last removed in, null while none was; absent where that was not read. */
+  readonly lastRemoval?: number | null;
 } & FirstAnchorSeats;
 
 /**
@@ -227,7 +229,7 @@ export interface DirectoryHere {
     FirstAnchorSeats &
     Pick<
       RecordsHeldHere,
-      'checkedFrom' | 'leaving' | 'leftUnchecked' | 'seqAtHead' | 'landedOf' | 'lastRecovery' | 'held'
+      'checkedFrom' | 'leaving' | 'leftUnchecked' | 'seqAtHead' | 'landedOf' | 'lastRecovery' | 'lastRemoval' | 'held'
     >;
   readonly dir: Directory;
   readonly holders: AccountHoldersRead;

@@ -1,5 +1,7 @@
-/** The vault's note pool, sealed afresh on every write and wrapped to each signer, so it is
- * read only by the signers it is sealed to, never by all the company's seats; unreadable is refused, never empty. */
+/**
+ * The vault's note pool, sealed afresh on every write and read only by the signers it is sealed to, not by every seat of
+ * the company: its key is wrapped to each of them. A pool that cannot be read is refused, never treated as empty.
+ */
 import { z } from 'zod';
 
 import {
@@ -167,8 +169,10 @@ export class VaultPoolAdvancedSinceRead extends Error {
   }
 }
 
-/** This version was already filed by another writer and nothing was written here: the race two current copies run,
- * which a store settles by claiming the version number. `isALostPoolRace` reads it by name. */
+/**
+ * Another writer already filed this version, and nothing was written here. This happens when two up-to-date copies
+ * write at once; the store lets only one claim the version number. `isALostPoolRace` recognises it by name.
+ */
 export class VaultPoolVersionAlreadyFiled extends Error {
   constructor(
     readonly vault: string,
@@ -389,8 +393,10 @@ export interface FiledPoolVersion {
   readonly neverEntered?: false;
 }
 
-/** A version a device passes over, one the company's records never entered or one a departed seat filed past its
- * boundary: named so a list never skips one silently, with no bytes, so nothing opens it. */
+/**
+ * A version a device passes over, because the company's records never entered it or a seat filed it after it had left.
+ * It is listed without its bytes, so nothing is skipped silently and nothing can open it.
+ */
 export interface PassedOverVersion {
   readonly version: number;
   readonly neverEntered: true;
@@ -428,8 +434,10 @@ export interface SealedPoolStore {
   offTheAccount?(signers: readonly string[]): Promise<readonly string[]>;
 }
 
-/** No write goes above a version a device passed over: it may hold what the chain did after its filer left, which a
- * write built below it drops. Refused until the record is filed again from the chain. */
+/**
+ * Thrown for a write above a version this device passed over. That version may hold what the chain did after its filer
+ * left, and a write built below it would lose that. Writes are refused until the record is filed again from the chain.
+ */
 export class VaultRecordPassedOverAbove extends Error {
   constructor(
     readonly vault: string,

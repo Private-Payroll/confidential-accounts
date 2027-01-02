@@ -1,4 +1,7 @@
-/** Which call closed a proposal on a test's chain, as an indexer's history names it: the newest one able to, read as it is first seen closed. */
+/**
+ * Which call closed a proposal on a test's chain, in place of an indexer's history: the newest call that could have
+ * closed it, worked out when it is first seen closed.
+ */
 import * as L from '@midnightntwrk/ledger-v9';
 import { PROPOSAL_CLOSING_CIRCUITS } from 'vaults-core/midnight/account-calls-read.js';
 

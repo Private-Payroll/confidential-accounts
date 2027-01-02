@@ -58,15 +58,15 @@ import { secondsSince, StageProgress, useTicker } from '../stage-progress.js';
 import { AccountTokens, type TokenChosen, WalletWindowNamed } from './account-tokens.js';
 
 /**
- * THE DEPOSIT THE ADAPTER KEEPS FOR A VAULT IN THIS TAB, followed as it changes. A deposit lives in the adapter, not in
- * a panel: closing a panel or opening another never stops it, and every view of it reads the same one.
+ * The deposit this tab holds for a vault, followed as it changes. It lives in the adapter, so closing or opening a
+ * panel never stops it, and every view reads the same one.
  */
 function useDepositNow(vault: string): DepositNow | null {
   const watch = useCallback((changed: () => void) => watchDeposit(vault, changed), [vault]);
   return useSyncExternalStore(watch, () => depositNow(vault));
 }
 
-/** The finished deposits the page has been told of, so a page that is drawn again, or a second view of the same deposit, never tells it twice. */
+/** The finished deposits the page was already told of, so that drawing one again never tells it twice. */
 const TOLD = new WeakSet<object>();
 
 /** Tells `told` once for each deposit that finishes, however many views of it are drawn or drawn again, so the vault's balances are read again once. */
@@ -87,8 +87,8 @@ function useStepWords(): Record<DepositStep, string> {
 }
 
 /**
- * What opens the right-hand panel on this vault's deposit, on what checking its last deposit found, or on the naming of
- * the wallet window that check opens in a tab that holds no company key.
+ * Opens the right-hand panel on this vault's deposit, on the answer about its last deposit, or on the words naming the
+ * wallet window to come.
  */
 function useOpenDeposit(
   company: string,
@@ -104,8 +104,8 @@ function useOpenDeposit(
 }
 
 /**
- * The press on Check my last deposit, for the vault page and the panel: taken once, told only while its view is drawn.
- * In a tab that holds no company key a press first names the wallet window it opens.
+ * The Check my last deposit button, for the page and the panel. A second press while one runs does nothing. In a tab
+ * without the company's key, the wallet window is named first.
  */
 function useCheckMyLastDeposit(company: string, vault: string) {
   const view = useCompanyView();
@@ -134,8 +134,8 @@ function useCheckMyLastDeposit(company: string, vault: string) {
 }
 
 /**
- * THE VAULT PAGE'S LINE ABOUT A DEPOSIT THAT RUNS, OR HAS ENDED AND NOT BEEN PUT AWAY: the step it is on, and a way
- * back to the panel that shows it. `onDone` is told once for each deposit seen to finish.
+ * The vault page's line about a deposit that runs or has ended: the step it is on, and a way back to its panel.
+ * `onDone` is called once for each deposit that finishes.
  */
 export function DepositStrip({ company, vault, onDone }: { company: string; vault: string; onDone: () => void }) {
   const t = useText();
@@ -586,7 +586,10 @@ function useReasonsSaid(): (reasons: readonly string[]) => string {
       : reasons.reduce((said, reason) => t('deposit.failed.reasonThen', { said, reason }));
 }
 
-/** WHAT CHECKING THE LAST DEPOSIT FOUND, in words: where the deposit it judged stands and how much it was, and that only private deposits are checked here. */
+/**
+ * What checking the last deposit found, in words: where the deposit stands, how much it was, and that only private
+ * deposits are checked.
+ */
 function LastDepositAnswer({ answer, back }: { answer: LastDepositChecked; back?: () => void }) {
   const t = useText();
   const language = useLanguage();

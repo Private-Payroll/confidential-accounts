@@ -128,8 +128,8 @@ const howItEnded = (seen: OwnCallSeen['of'], past: boolean): EarlierPublicDeposi
 };
 
 /**
- * What became of each of the vault's public deposits kept here; nothing is let go. One never arrived when the chain
- * refused it, or when a block past its end was read first and the chain, asked after it, shows nothing of it.
+ * What became of each public deposit to the vault kept here; nothing is let go. One never arrived when the chain
+ * refused it, or when the chain, asked after a block past the deposit's end was read, shows nothing of it.
  */
 export async function earlierPublicDepositsHere(
   doors: PublicDepositsSettlingDoors,

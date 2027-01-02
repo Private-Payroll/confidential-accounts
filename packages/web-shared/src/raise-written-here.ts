@@ -18,7 +18,7 @@ import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
 
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
-import { builtOnTheChainNow, type RoundOnThePage } from './governed-call-on-device.js';
+import { builtOnTheChainNow, type RoundOnThePage, shownOnTheChain } from './governed-call-on-device.js';
 import { handedOver } from './hand-over.js';
 import { DIGITS, hex, LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
 import { type Filed, filedWithItsEntries } from './record-entered-here.js';
@@ -132,8 +132,8 @@ const proposalWrittenHere = (doors: LegRaiseDoors, r: RaiseWritten, sealing: Ret
 };
 
 /**
- * What every raise from this device ends with: the proposal and the run written, sealed and signed by this seat; the raise
- * proved over its run built again and checked against the chain; and the three filed and relayed in one request.
+ * The end of every raise from this device. The proposal and the run are written, sealed and signed by this seat; the
+ * raise is proved over the run built again and checked against the chain; then all three go in one request.
  */
 export async function writtenProvedAndFiled(
   doors: LegRaiseDoors,
@@ -188,6 +188,7 @@ export async function writtenProvedAndFiled(
   await handedOver(doors.handOver, {
     tx,
     call: { kind: 'account-call', contract: account, circuit: order.circuit },
+    shown: shownOnTheChain(doors.records, chainId, order.circuit),
     /* In one request with their entries: a run changed and not entered stops every run of the company. */
     before: () =>
       filedWithItsEntries(
@@ -200,8 +201,8 @@ export async function writtenProvedAndFiled(
 }
 
 /**
- * What a raise ends with once the service has it (a one-off's too, `raiseOneOffHere`): the company's records anchored
- * from here, and before it a proposal written down earlier entered (`filed`). Neither undoes the raise the chain holds.
+ * What follows once the service has a raise, a one-off's too (`raiseOneOffHere`): a proposal written down earlier is
+ * entered (`filed`), then the company's records are anchored from here. A failure of either does not undo the raise.
  */
 export async function enteredAndAnchored(
   doors: Pick<LegRaiseDoors, 'recorded'>,

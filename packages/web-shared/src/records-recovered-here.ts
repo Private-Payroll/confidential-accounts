@@ -44,8 +44,8 @@ export interface RecoveryDoors extends FromTheChainDoors {
   readonly builder: FromTheChainDoors['builder'] &
     Pick<VaultBuilderClient, 'recoverAnchor' | 'anchorTag' | 'anchorHeads' | 'lastRecovery'>;
   /**
-   * This device's own read of the company's records: the last head it checked, and where and why it stopped. Absent
-   * on a device that asks the company's service nothing: its standing is then read from `checked` and the chain.
+   * This device's own read of the company's records: the last head it checked, and where and why it stopped. Left out
+   * on a device that asks the service nothing, which goes by `checked` and the chain.
    */
   readonly read?: () => Promise<{ readonly reached: CheckedHead; readonly stop: TransitionStop | null }>;
   /** The heads this device checked, kept on it: where its read stands when the service cannot be reached, or is not asked. */
@@ -65,13 +65,16 @@ export interface RecoveryDoors extends FromTheChainDoors {
 export interface OwnStanding {
   readonly reached: CheckedHead;
   readonly stop: TransitionStop | null;
-  /** The service was not read from, or could not be: the read stands at the last head this device kept, stopped at the batch after it. */
+  /**
+   * True when the service was not asked or could not be reached. The read then stands at the last head this device
+   * kept, and stops at the batch after it.
+   */
   readonly serviceUnreached: boolean;
 }
 
 /**
- * This device's own read: the page's, or where the service cannot be reached or is asked nothing, the last head this
- * device checked and kept, stopped at the batch after it whenever the chain holds another head.
+ * This device's own read: the page's. When the service cannot be reached, or is not asked, it is the last head this
+ * device checked and kept, stopped at the next batch if the chain holds another head.
  */
 async function ownStandingHere(
   doors: Pick<RecoveryDoors, 'accountId' | 'read' | 'checked' | 'onChain'>
@@ -106,8 +109,8 @@ async function ownStandingHere(
 }
 
 /**
- * Why this device may not raise, approve or carry out a recovery resuming from `resumesFrom`, or null when it may: it
- * resumes from a header this device checked, and the next is one it cannot check, so no device gives up a checkable batch.
+ * Why this device may not raise, approve or carry out a recovery from `resumesFrom`, or null. It must have checked that
+ * header and be unable to check the next one, so no device gives up a batch that can be checked.
  */
 export function recoveryRefusal(own: OwnStanding, resumesFrom: ResumesFrom): string | null {
   if (own.stop === null) {
@@ -193,8 +196,8 @@ async function latestRecoveryHere(
 }
 
 /**
- * Refuses a recovery naming a latest recovery the account no longer holds, before anything is built: the account would
- * refuse it after the fee; both heads are shown, since a device whose indexer is behind reads an older one.
+ * Refuses, before anything is built, a recovery naming a latest recovery the account no longer holds: the account would
+ * refuse it after the fee. Both heads are shown, as a device whose indexer is behind reads an older one.
  */
 const refusedVoid = (approved: string, latest: string, step: string): void => {
   if (approved !== latest) {

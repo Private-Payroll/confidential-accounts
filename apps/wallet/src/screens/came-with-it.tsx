@@ -9,7 +9,7 @@ import { useConversionsThatCame } from '../accounts/conversions-that-came.js';
 import { isFields, madeAt } from '../accounts/record-checks.js';
 import { namesWords } from '../accounts/wallet-names.js';
 import type { KeptSends, PendingSend } from '../chain/send-record.js';
-import { sendsIn } from '../chain/send-record.js';
+import { isToCheck, sendsIn } from '../chain/send-record.js';
 import { ConversionsMissed } from '../components/conversions-missed.js';
 import { planWords } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
@@ -92,7 +92,8 @@ function Came({
 }): ReactNode {
   const say = useText();
   const things = whatCame(say, came.rows);
-  const { records: sends, unread } = sendsThatCame(came.rows);
+  const { records, unread } = sendsThatCame(came.rows);
+  const sends = records.filter(isToCheck);
   const conversions = useConversionsThatCame(
     walletId,
     came.rows.flatMap(({ kind, value }) => (kind === WalletKinds.conversions ? [value] : []))

@@ -13,8 +13,8 @@ export type RunToFile = Omit<SealedRun, 'wiring' | 'filedBy'>;
 export type SignedRunFiling = RunToFile & { readonly filedBy: { readonly publicKey: Hex; readonly signature: Hex } };
 
 /**
- * The run as it is kept, without who wrote it, who signed it, or the word a list serves it with for which ledger
- * wrote it (the service's, never signed): what the signature and the run's entry in the company's records cover.
+ * The parts of a run that neither its signature nor its entry in the company's records covers: who wrote it, who signed
+ * it, and `provenance`, which the service adds when it lists runs, to say which ledger wrote the run.
  */
 type NotSigned = { readonly wiring?: unknown; readonly filedBy?: unknown; readonly provenance?: unknown };
 

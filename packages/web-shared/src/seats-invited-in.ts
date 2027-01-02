@@ -1,10 +1,12 @@
 /**
- * The seat each invitation's proposal took, read from the account's own history on a device: the leaf a successful
- * `seatInvited` call put into the account's signers, read from that call's own transaction. A seating this device cannot
- * read, or cannot tell from another, is refused rather than read as no seat.
+ * The seat each invitation's proposal took, read on a device from the account's own history: the leaf each `seatInvited`
+ * call put in. A seating this device cannot read, or tell from another, is refused rather than read as no seat.
  */
-import { callsOnTheAccountIn, type GovernedCallDeps } from './governed-call-builder.js';
+import { appliedAtAll } from 'vaults-core/midnight/account-calls-read.js';
+import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
 import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
+
+import { callsOnTheAccountIn, type GovernedCallDeps } from './governed-call-builder.js';
 import { SeatingRefusedOnTheChain, TWO_SEATINGS, UNREAD_SEATING } from './seat-not-read-on-the-chain.js';
 
 /** One seating the account's history shows: the proposal a `seatInvited` call closed and the one leaf it seated. */
@@ -18,16 +20,14 @@ type HistoryStep = {
   readonly transaction: string;
   readonly entryPoint?: string;
   readonly succeeded: boolean;
+  readonly parts?: ContractHistoryEntry['parts'];
   readonly raw?: Uint8Array;
 };
 
 /**
- * Every seating in the account's history, oldest first: for each successful `seatInvited` call, the one proposal it
- * closed and the one leaf it put into the account's signers, read from that call's own transaction. The history's
- * states are each block's last, so no state says what one call did; the call's own operations do, whatever else its
- * block or its transaction held. Each transaction is read once. A seating step served without its transaction is a
- * read not made; one whose transaction does not read as one seating is refused for good (`SeatingRefusedOnTheChain`),
- * since a seat this device cannot read must not read as no seat.
+ * Every seating in the account's history, oldest first, read from each `seatInvited` call's own operations.
+ * @throws SeatingRefusedOnTheChain for good when a call that applied does not read as one seating: a seat this device
+ *   cannot read must not read as no seat
  */
 export function seatingsIn(
   deps: Pick<GovernedCallDeps, 'accountLedger' | 'runtimeState'> & Partial<Pick<GovernedCallDeps, 'ledger'>>,
@@ -42,7 +42,7 @@ export function seatingsIn(
   const seatings: Seating[] = [];
   const read = new Set<string>();
   for (const step of steps) {
-    if (step.kind !== 'call' || !step.succeeded || read.has(step.transaction)) continue;
+    if (step.kind !== 'call' || !appliedAtAll(step) || read.has(step.transaction)) continue;
     if (step.raw === undefined) {
       if (step.entryPoint === 'seatInvited') {
         throw new Error(
@@ -52,9 +52,13 @@ export function seatingsIn(
       continue;
     }
     read.add(step.transaction);
-    const calls = callsOnTheAccountIn(deps, step.raw, account).filter((c) => c.entryPoint === 'seatInvited');
+    const calls = callsOnTheAccountIn(deps, step.raw, account, step.parts).filter(
+      (c) => c.entryPoint === 'seatInvited'
+    );
     if (step.entryPoint === 'seatInvited' && calls.length === 0) throw new SeatingRefusedOnTheChain(UNREAD_SEATING);
     for (const c of calls) {
+      /* One whose seating part did not apply, or is not shown to have, seated nobody. */
+      if (c.cutShort === true && c.seated.size === 0) continue;
       if (c.closed.size !== 1 || c.seated.size !== 1) throw new SeatingRefusedOnTheChain(UNREAD_SEATING);
       seatings.push({ proposal: [...c.closed][0]!, leaf: [...c.seated][0]! });
     }
@@ -63,10 +67,9 @@ export function seatingsIn(
 }
 
 /**
- * The leaf each proposal asked about seated among `seatings` (the account's history as `seatingsIn` read it), by its
- * identity in lower case, null for one no seating closed. Refuses the whole ask for an identity that is not thirty-two
- * bytes, and for good (`SeatingRefusedOnTheChain`) when two seatings closed one proposal asked about: a seat this
- * device cannot tell from another must not read as one of the two.
+ * The leaf each proposal asked about seated among `seatings`, by its identity in lower case, null for one none closed.
+ * @throws SeatingRefusedOnTheChain for good when two seatings closed one proposal, which must not read as either
+ * @throws Error for an identity that is not thirty-two bytes
  */
 export function seatsInvitedIn(
   seatings: readonly Seating[],

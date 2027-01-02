@@ -21,8 +21,8 @@ export interface DirectoryReplayed {
 }
 
 /**
- * A replay as it stood after its first `upTo` filings. It depends on nothing after them, so a replay of the same filings
- * judged the same way goes on from it.
+ * A replay as it stood after its first `upTo` filings. It depends on no later filing, so another replay of the same
+ * filings, judged the same way, can go on from it.
  */
 export interface DirectoryReplayKept {
   readonly upTo: number;
@@ -31,15 +31,18 @@ export interface DirectoryReplayKept {
 }
 
 /**
- * `dir` with the filing key of an entry this device could not open noted, while it lacks a key of the company as the
- * changes of its key believed so far say; a device holding every key notes none, so what it cannot open stays refused.
+ * `dir` with a note of the filing key of an entry this device could not open. It is noted only while the device lacks
+ * one of the company's keys; a device that holds them all notes nothing, so an entry it cannot open stays refused.
  */
 const withUnopened = (dir: Directory, f: DirectoryFiling, code: DirectoryRefusalCode, judge: EntryJudge): Directory =>
   code === 'entry-not-opened' && f.change.kind === 'claim' && judge.by === 'a-member' && judge.lacksAKey?.(dir) === true
     ? { ...dir, unopened: [...(dir.unopened ?? []), f.change.entry.statement.signingKey.toLowerCase()] }
     : dir;
 
-/** `dir` after a change it took: once no key is lacking, as when a change replaced the one nobody held, nothing waits to be opened. */
+/**
+ * `dir` after a change was applied. Once the device lacks no key, for instance because a change replaced a key nobody
+ * held, the list of unopened entries is dropped.
+ */
 const withNoneToOpen = (dir: Directory, judge: EntryJudge): Directory => {
   if (dir.unopened === undefined || judge.by !== 'a-member' || judge.lacksAKey?.(dir) !== false) return dir;
   const { unopened: _opened, ...rest } = dir;
@@ -47,8 +50,8 @@ const withNoneToOpen = (dir: Directory, judge: EntryJudge): Directory => {
 };
 
 /**
- * The directory replayed with every version not applied and why. `goOn.from` is a replay kept after the first filings of
- * these same filings judged the same way, which the caller vouches for; `goOn.keepAt` asks for the replay at that version.
+ * Replays the directory and says which versions were not applied, and why. `goOn.from` is an earlier replay of the same
+ * filings, judged the same way by the caller's word; `goOn.keepAt` asks for a copy at that version.
  */
 export const directoryReplayed = (
   company: string,

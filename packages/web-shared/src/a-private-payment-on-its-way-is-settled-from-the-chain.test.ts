@@ -5,6 +5,8 @@ import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import { changeAfterSpending, mergedNoteOf } from 'vaults-core/midnight/vault-made-coins.js';
 import { describe, expect, it } from 'vitest';
 
+import type { HandOver } from './hand-over.js';
+import { PersonPaidAlready } from './line-paid-here.js';
 import { PROVED_HERE } from './payment-proved-where-chosen.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import {
@@ -76,6 +78,24 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(await t.notesNow()).toEqual([{ ...CHANGE, createdIn: PAID_IN }]);
     expect(done.seenAs).toBe('by-what-it-left');
     expect(t.kept.size).toBe(0);
+  });
+
+  it('A PERSON ANOTHER COPY PAID WHILE THIS ONE WAS SENT IS SAID AS PAID AT ONCE, AND THIS COPY STAYS ON RECORD', async () => {
+    const t = await setUp();
+    const b = t.doors();
+    let paid = false;
+    b.builder.lineAtABlock = async () => ({ paid, notes: [] });
+    const toChain: NonNullable<HandOver['toChain']> = async (_tx, _call, _kept, shown) => {
+      expect(await shown?.()).toBe(false);
+      paid = true;
+      expect(await shown?.()).toBe(true);
+    };
+    /* RED WHEN: the run waits for this copy's own coin, which never comes, and the rest of the run is left unpaid. */
+    await expect(
+      payPrivatelyFromCompanyVault({ ...b, handOver: { path: 'chain', toChain } }, order())
+    ).rejects.toBeInstanceOf(PersonPaidAlready);
+    /* RED WHEN: a copy a payer may still hold is forgotten before the chain says how it ended. */
+    expect(t.kept.size).toBe(1);
   });
 
   it('A PAYMENT WHOSE SEND GAVE NO HASH IS RECORDED UNDER ITS CREATING TRANSACTION ONCE IT LANDS, AND THE NEXT PAYMENT OF THE RUN SPENDS ITS CHANGE', async () => {

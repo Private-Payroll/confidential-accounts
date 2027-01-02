@@ -9,7 +9,9 @@ import { derivePhase, phaseAfter } from './phase.js';
 
 const LOOKS_AGAIN_AFTER_MS = 1_000;
 
-/** What a lock turns the phase into: the cover, for a wallet that is open. A wallet found gone asks for its passkey again. */
+/**
+ * The phase that a lock leads to. An open wallet goes behind the cover, and one found gone asks for its passkey again.
+ */
 export function phaseLocked(now: Phase, itself: boolean): Phase {
   const after = phaseAfter(now, walletStore().standing(), false);
   if (after.name === 'gone') return { ...after, proved: false };
@@ -18,7 +20,10 @@ export function phaseLocked(now: Phase, itself: boolean): Phase {
   return { name: 'locking', identity: after.identity, secret: after.secret, itself };
 }
 
-/** Whether this tab may forget the wallet's passkeys: not where a damaged entry of its row may be one that only this tab knows. */
+/**
+ * Whether this tab may forget the wallet's passkeys. It may not while a damaged entry of the row could be a passkey
+ * that only this tab knows.
+ */
 const namesEveryPasskey = (id: string): boolean => {
   const store = walletStore();
   const row = store.wallets().find((wallet) => wallet.id === id);

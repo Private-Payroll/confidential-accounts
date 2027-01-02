@@ -23,7 +23,7 @@ export function useConversions(conversions: Conversions) {
   if (unfinished.of === 'not-read') closed = 'unread';
 
   const all = unfinished.of === 'read' ? unfinished.conversions : [];
-  /* One the person has had looked at, or has seen the end of, no longer closes the form. */
+  /* A payment the person has checked, or whose end they have seen, no longer stops them from using the form. */
   const seen = useCallback((id: string) => setChecked((was) => new Set(was).add(id)), []);
   const check = useCallback(
     (wallet: PageWallet, conversion: Conversion) => {

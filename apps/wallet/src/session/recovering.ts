@@ -125,7 +125,10 @@ export function useArriving(hand: Hand, phase: Phase) {
     now.current = root;
     phaseNow.current = phase;
   }, [root, phase]);
-  /* Made and not kept, as when the disk is full: used again, so that no press leaves another passkey behind. */
+  /*
+   * A passkey made for a wallet that could then not be kept, as when the disk is full. The next try uses it, so that no
+   * press leaves another passkey behind.
+   */
   const made = useRef<{ readonly root: ArrivingRoot; readonly passkey: Passkey } | null>(null);
 
   const turnTo = useCallback((next: ArrivingRoot | null) => {
@@ -193,7 +196,8 @@ export function useArriving(hand: Hand, phase: Phase) {
             askToBeKept();
             await settleWalletName(walletId, walletName);
           };
-          // Held, or it could be dropped and said not to be kept while it is being written.
+          // The clock is held here: otherwise the wallet could be dropped, and said not to be kept, while it is being
+          // written.
           await whileWorking(land());
           turnTo(null);
           const wasHere = seen.includes(walletId);

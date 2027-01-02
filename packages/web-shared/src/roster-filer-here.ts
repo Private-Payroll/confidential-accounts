@@ -75,8 +75,8 @@ const firstRosterRefusal = (
 type RosterDirectoryRead = Awaited<ReturnType<typeof directoryHere>>;
 
 /**
- * The roster's entries held to their witnesses, the directory with the statements of those believed, and why its filer
- * is not believed, or null; trusts only `read`, made from the chain and the directory, and this device's own key.
+ * Holds the roster's entries to their witnesses, and says why its filer is not believed, or null; also gives the
+ * directory with the statements of the entries believed. It trusts only `read` and this device's own key.
  */
 export function rosterFilerJudged(
   opened: Pick<Account, 'signers'>,

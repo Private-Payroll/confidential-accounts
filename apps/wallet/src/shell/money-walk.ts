@@ -1,5 +1,7 @@
-/** Looks for money in every account of a wallet, both kinds, one account after another. It belongs to no screen: leaving one does not
- * stop it, a lock does, and it goes on where it was once the wallet is open again. */
+/**
+ * Looks for money in every account of a wallet, both kinds, one account after another. It belongs to no screen: leaving
+ * one does not stop it, a lock does, and after the next unlock it goes on where it was.
+ */
 import type { Identity, Secret } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';
 
@@ -156,7 +158,8 @@ async function goThrough(walletId: string, identity: Identity, engines: MoneyEng
       readSide(engines.shielded, identity, account, sides[0]),
       readSide(engines.unshielded, identity, account, sides[1])
     ]);
-    // Set here and not by whoever stopped it: another may have begun since, and its rows are not this one's.
+    // Read from a flag of this walk's own: another may have begun since it was stopped, and its rows must not be
+    // written over.
     if (isStopped) return;
     const row = rowOf(shielded, unshielded);
     sayRow(walletId, account, row.kind === 'failed' && before.kind === 'known' ? { ...before, isWhole: false } : row);

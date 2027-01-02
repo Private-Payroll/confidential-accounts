@@ -151,7 +151,7 @@ export interface RunOf {
    * given, the development console with its report on (`actLogInDevelopment`), else nowhere. */
   readonly log?: (line: string) => void;
   /** Shows what a step read with the seat's keys: true on Confirm, false on Stop; `cut` takes the question down.
-   * Without it a step that asks is stopped. `asks` is `'fee'` for the one ask after a hand-over: a fee from DUST. */
+   * Without it a step that asks is stopped. `asks` says which question this is, so the window can title it. */
   readonly confirm?: (lines: readonly Words[], cut: AbortSignal, asks?: Asks) => Promise<boolean>;
 }
 
@@ -160,12 +160,14 @@ export interface RunOf {
 export interface RunEnded {
   readonly ended: ActEnded;
   readonly says: Words | null;
-  /** Further words a done action's steps gave to show, after `says`, in the order given. */
+  /** Further words the steps gave to show, in the order given: after `says` when done, and under why it stopped. */
   readonly more: readonly Words[];
   readonly abandoned: boolean;
   /** Set on a stop while a proving service holds a payment it could still send itself: how many of `unconfirmed` are of
    * payments this wallet has not sent. */
   readonly heldByAService?: number;
+  /** Set on a stop by a no to a fee: how many of `unconfirmed` had gone through by then. */
+  readonly went?: number;
   /** Set on a stop when the last transaction this wallet sent was one the network can never take. */
   readonly notTaken?: true;
   /** Its steps, each as it was left. */

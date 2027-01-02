@@ -50,7 +50,8 @@ export function useSwitching({ sayNow, setError, setPhase }: Hand, phase: Phase)
   );
 
   const wallets = useMemo<readonly HeldWalletView[]>(() => {
-    // Made again when the window turns to another wallet, and at every change in the store, which makes a new list.
+    // Worked out again when the window turns to another wallet, and at every change in the store, which makes a new
+    // list each time.
     void phase;
     const current = openWalletId();
     return held.map(({ id }) => ({ id, name: walletNameOf(id), current: id === current }));

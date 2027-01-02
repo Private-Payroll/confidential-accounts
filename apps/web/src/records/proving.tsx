@@ -21,7 +21,7 @@ export function useProverSaid(): ProverSaid | undefined {
   return company?.of === OPENED.open ? company.prover : undefined;
 }
 
-/** A seat as it is called here: the start of its id, which is all a seat is called. */
+/** How a seat is shown: the first characters of its id, since a seat has no other name here. */
 export const seatShort = (seat: string): string => seat.slice(0, 8);
 
 /** Who chose where payments are proved, said of the person themselves where it was them. */

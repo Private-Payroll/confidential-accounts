@@ -9,7 +9,10 @@ import { expect, it } from 'vitest';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WALLET = join(HERE, '..', '..');
 
-/** Who may name a file of this folder, and which: the list of actions, what the worker is asked, and the act it loads for it. */
+/**
+ * Which files may import from this folder, and what each may import: the list of actions, the worker's asks, and the
+ * worker, which loads the act when it is asked for.
+ */
 const NAMED_BY = [
   'actions/registry.ts names convert',
   'chain/wallet-asks.ts names conversion-asked',

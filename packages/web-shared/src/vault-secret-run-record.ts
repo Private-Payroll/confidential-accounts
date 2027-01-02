@@ -40,8 +40,10 @@ export const NEW_SECRET_SUMMARY = "Replace the vault's secret";
 export const replacesNothing = (previous: string | undefined): boolean =>
   previous === undefined || /^0*$/u.test(previous);
 
-/** A vault's secret run as its record is sealed: never the secret or the run's nonce; its public parts go to the service
- * only once the call that set the secret has disclosed them all. */
+/**
+ * A vault's secret run in the form its record is sealed in. The secret and the run's nonce are never in the record. The
+ * run's public parts go to the service only after the call that set the secret has put them on the chain.
+ */
 export const secretRunRound = (
   doors: CreateVaultDoors,
   vault: Hex,
@@ -168,7 +170,10 @@ export const startRecordOpened = (keys: KeysHeld, rec: SealedProposal): StartRec
   }
 };
 
-/** This signer's own copy on the chain of the secret whose copies were last all written; null when there is none here. */
+/**
+ * This signer's own copy, from the chain, of the last secret whose copies were all written. Null when there is none
+ * this device can open.
+ */
 const ownCopyLastWritten = async (doors: CreateVaultDoors, vault: Hex): Promise<Hex | null> => {
   if (doors.builder.ownChainCopy === undefined) return null;
   try {
@@ -188,8 +193,10 @@ export async function heldSecretsOf(doors: CreateVaultDoors, vault: Hex): Promis
   return own === null || filed.includes(own) ? filed : [...filed, own];
 }
 
-/** The secret a run sets, opened from this signer's own sealed copy in the run's record; a record with no copies is a
- * first secret's, read back from the records. Null when this signer's copy is absent or does not open. */
+/**
+ * The secret a run sets, opened from this signer's own sealed copy in its record. A record with no copies is a first
+ * secret's, read back from the company's records. Null when this signer has no copy, or it does not open.
+ */
 export async function runSecretOfTheRecord(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -284,8 +291,10 @@ async function secretRecordsOpen(doors: CreateVaultDoors, vault: Hex) {
   });
 }
 
-/** A run raised before for this secret that still stands, open on the chain (`live`) or still able to land; null when
- * none does. One that can no longer land is passed over, never withdrawn, so a signer who left holds nothing up. */
+/**
+ * An earlier run of this secret that still counts: open on the chain (`live`), or able to reach it; null for none. One
+ * that can no longer land is skipped, not withdrawn, so a signer who left cannot hold anything up.
+ */
 export async function secretRunStillStanding(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -328,8 +337,10 @@ export async function secretRunStillStanding(
   return null;
 }
 
-/** Refuses a fresh secret while a run for another secret is open on the chain or may still land, so the signers approve
- * that run instead of racing it; null asks before a secret is made. @throws AnotherSecretOpen naming that run */
+/**
+ * Refuses a new secret while a run for another one is open on the chain or may still land, so that the signers approve
+ * that run instead. Pass null to ask before a secret is made. @throws AnotherSecretOpen naming that run
+ */
 export async function noOtherRunStanding(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -380,9 +391,9 @@ export async function noOtherRunStanding(
 }
 
 /**
- * Each open record of this vault's secret run written down as carried out, once the chain shows the vault takes money
- * under its secret with every copy written; one the service refuses does not stop the others.
- * @returns null when all were written down or none is open, else a sentence naming each that was not
+ * Marks each open record of this vault's secret run as carried out, once the chain shows the secret set and every copy
+ * written. A record the service refuses does not stop the others.
+ * @returns null when all were marked or none is open, else a sentence naming each that was not
  */
 export async function secretWrittenDown(
   doors: CreateVaultDoors,

@@ -17,8 +17,9 @@ import { walletIdOf } from 'midnight-identity/store';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
-/* Which wallet a company is OFFERED, which is a rule and a default
- * rather than a refusal: `../accounts/slot-choice.ts`. */
+/*
+ * Which account a company is offered is a rule and a default, never a refusal: see `chooseSlot`.
+ */
 import { chooseSlot } from '../accounts/slot-choice.js';
 import { accountNamesOf, openAccountOf } from '../accounts/wallet-names.js';
 import type { WalletRecord } from '../actions/definition.js';
@@ -91,7 +92,7 @@ export function useApproveState(a: ApproveInputs) {
     checked = checkedChannel(opened2);
     return () => opened2.stop();
   }, [view, now, embedder]);
-  /* A request to pay holds the wallet it is being paid from while a press runs and once it is answered. */
+  /* While a payment is being answered, and after it, the person cannot change which account pays. */
   const [walletLocked, setWalletLocked] = useState(false);
 
   return {

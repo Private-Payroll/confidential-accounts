@@ -59,7 +59,10 @@ export interface PayerDust {
   chainShowsSpent(coin: bigint): Promise<boolean>;
 }
 
-/** The DUST wallets not saved before a time: one that lost a coin never, one that does not know its coins until none is out. */
+/**
+ * The time before which a DUST wallet must not be saved. A wallet that lost a coin is never saved. One that does not
+ * know which coins are out is not saved until those fees can no longer land.
+ */
 const notSavedBefore = new WeakMap<object, number>();
 
 /** A sub-wallet whose state can be watched; anything less is reported as unknown progress. */
@@ -126,8 +129,10 @@ export function reportSync(
 }
 
 export type DustInstall = {
-  /** `restored` saved the long sync, `fresh` did not; `refused` is a wallet that is built and whose fee floor did not check
-   * out. Whether a caller stops depends on `reason`. */
+  /**
+   * `restored`: the saved state was used, which saved the long sync. `fresh`: it was not. `refused`: the wallet was
+   * built, but its fee floor could not be confirmed, and `reason` decides whether a caller stops.
+   */
   how: 'restored' | 'fresh' | 'refused';
   detail: string;
   /** What was asked for, what the wallet carries, and what its arithmetic adds. */

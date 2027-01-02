@@ -1,6 +1,6 @@
 /**
- * Admits an employee or vendor with this wallet's seat: their own wallet's code, or its signed claim of a public address,
- * checked here. The person is found as this device believes them, never as the service lists them.
+ * Admits an employee or a vendor with this wallet's seat. It checks the fingerprint they read out, or their wallet's
+ * signed claim of a public address. Their record is the one this device believes, never just what the service lists.
  */
 import { NETWORK } from 'midnight-identity/network';
 import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
@@ -64,8 +64,8 @@ type PayeeKind = 'employee' | 'vendor';
 const isKind = (x: string | undefined): x is PayeeKind => x === 'employee' || x === 'vendor';
 
 /**
- * The shared people and vendor code's view of the company, from the wallet's own read of it: a filing names the person
- * signed in on the page as the one who admitted, so it refuses when the page said nobody is.
+ * The company as the shared people and vendor code needs it, built from the wallet's own read. A filing names the
+ * person signed in on the page as the one who admitted, so this refuses when the page names nobody.
  */
 export async function peopleDeviceFor(
   ctx: StepContext,
@@ -99,7 +99,10 @@ export async function peopleDeviceFor(
   };
 }
 
-/** The employee or vendor the page named, as this device believes them; refuses one it does not, or cannot find. */
+/**
+ * Finds the employee or vendor the page named, in the records this device believes. Refuses one it does not believe or
+ * cannot find.
+ */
 export async function personNamedHere(
   d: PeopleDevice,
   kind: 'employee' | 'vendor',
@@ -120,7 +123,10 @@ export async function personNamedHere(
   return here === undefined ? refuse('not-found') : { kind, here };
 }
 
-/** `personNamedHere`, a version of their record whose entry was lost entered first with the entry its filer signed. */
+/**
+ * `personNamedHere`, trying once more when the person's record is not believed: a lost entry is first entered again,
+ * with the signature of the seat that filed it.
+ */
 export const personNamedEntering = (
   r: Pick<CompanyReach, 'accountId' | 'stepView'>,
   d: PeopleDevice,

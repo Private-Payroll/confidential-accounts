@@ -65,8 +65,8 @@ export const everyVersionAsked = async (
 };
 
 /**
- * Asks the view, in one request, for every version of each record named, and waits for its answer, so the reads of
- * them one by one that follow are answered from it. A failure is left to the read of each record, which says why.
+ * Asks the view for every version of each record named, in one request, and waits. The reads that follow one by one are
+ * then answered from it. A failure here is ignored: each record's own read says why.
  */
 export const versionsAskedTogether = async (
   d: VersionsReader,

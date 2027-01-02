@@ -82,9 +82,8 @@ export function releasedPayKeyOpener(
 }
 
 /**
- * This seat's pay key from its copy in a change of the company's key, opened by the wallet for this page, which is
- * asked only where `ask` is given; null when the wallet does not open it, now or when it was handed it before.
- * @throws CompanyKeyNotOpened when it was not opened here and the wallet may not be asked
+ * This seat's pay key, opened by the wallet from its copy in a change of the company's key. Null when the wallet does
+ * not open it, or did not when handed it before. @throws CompanyKeyNotOpened when not open here and there is no `ask`
  */
 export async function payKeyReleasedHere(
   copy: PayKeyCopy,

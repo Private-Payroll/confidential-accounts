@@ -28,8 +28,11 @@ vi.mock('midnight-identity/browser', () => ({
   usePasskey: vi.fn()
 }));
 
-/* What the chain says each account carries. */
-/* How each read after the first `answered` reads comes back: as the account stands, never, or failing. */
+/* The stand-in chain. `carries`: the label each account holds. */
+/*
+ * `answered`: how many reads are answered with the account as it stands. `then`: whether each later read never answers
+ * or fails.
+ */
 const chain = vi.hoisted(() => ({
   carries: new Map<string, string>(),
   answered: Infinity,

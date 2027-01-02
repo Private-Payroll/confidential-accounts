@@ -249,7 +249,8 @@ vi.mock('./vault-builder.js', () => ({
       landed: [],
       now: { approvals: 1, signerRoot: '00'.repeat(32), signers: ['00'.repeat(32)] },
       seatsNow: ['00'.repeat(32)],
-      removals: {}
+      removals: {},
+      lastRemoval: null
     }),
     /* The vault worker's rebuild of the vault's notes, naming what a test says the records name. */
     vaultRebuilt: async () => {

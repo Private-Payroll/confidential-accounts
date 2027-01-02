@@ -1,4 +1,4 @@
-/** A seat request filed for somebody new to the company, or for a signer whose earlier seat was taken off the chain. */
+/** Files a seat request for a person new to the company, or for a signer whose earlier seat was taken off the chain. */
 import type { Invite } from 'vaults-core/core/types.js';
 
 import type { InvitationAt } from '../db/invitation-at.js';
@@ -14,8 +14,8 @@ const ALREADY_SEATED: Answer = {
 };
 
 /**
- * Files the request through its invitation's `link`. A person the company lists as a member is refused only while the
- * chain holds a seat of theirs, read through `directory`: a signer removed, or changing role, is seated again.
+ * Files the request through its invitation's `link`. A person already listed as a member is refused only while the
+ * chain holds a seat of theirs, read through `directory`, so one removed or changing role can be seated again.
  */
 export const seatRequestFiled = async (
   link: Pick<InvitationAt, 'fileSeatRequest'>,

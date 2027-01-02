@@ -30,7 +30,7 @@ export type Phase =
   /* A wallet is stored, and only a passkey it has, its words or its pieces open it; `itself` when nobody used it and it locked itself. */
   | { readonly name: 'locked'; readonly itself?: true }
   | ({ readonly name: 'unlocked' } & Open)
-  /* Covered, while it is looked at whether the wallet is kept in this browser; only then does its root go. */
+  /* Covered while the wallet checks that it is kept in this browser; only then is its root dropped. */
   | ({ readonly name: 'locking'; readonly itself: boolean } & Open)
   /* The open wallet is no longer in this browser, or its row `wontOpen`, and this tab may hold the last copy. */
   | ({ readonly name: 'gone'; readonly proved: boolean; readonly wontOpen?: true } & Open)
@@ -103,8 +103,8 @@ export function phaseAfter(now: Phase, standing: Standing, busy: boolean): Phase
   }
   if (busy) return now;
   const next = derivePhase();
-  // A wallet that would not open stays said until something is done about it, for its row alone looks whole; but never once
-  // this window looks at another wallet.
+  // A wallet that would not open is shown as broken until something is done about it, since its row alone looks whole.
+  // That ends once this window looks at another wallet.
   if (now.name === 'broken' && now.walletId === openWalletId() && next.name === 'locked') return now;
   return sameEntry(now, next) ? now : next;
 }
@@ -114,8 +114,8 @@ export const walletOf = (phase: Phase): string =>
   'secret' in phase ? walletIdOf(phase.secret) : phase.name === 'broken' ? phase.walletId : openWalletId();
 
 /**
- * Has a wallet's worker run while the wallet is open, and closes both however it is left: the worker as the new screen is
- * drawn, so that nothing leaves a wallet already seen as closed or gone, and the root once the worker's last answers are kept.
+ * Runs a wallet's worker while the wallet is open, and closes both however it is left. The worker stops as the new
+ * screen is drawn, so nothing leaves a wallet shown as closed; the root goes once its last answers are kept.
  */
 export function useClosedWithItsRoot(phase: Phase): void {
   const open = 'secret' in phase ? walletIdOf(phase.secret) : null;

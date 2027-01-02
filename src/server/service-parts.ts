@@ -73,7 +73,10 @@ const outOfDate = await refuseWhileMigrationsPending(recordsSql);
 if (outOfDate) refuseToStart(outOfDate);
 /* Opening the store checks that commits are durable, before the first write below. */
 export const store = await PostgresStore.open(recordsSql);
-/* The database holds one network's store: an empty one is stamped with this network on its first start; any other stamp, or records with no stamp, is refused. */
+/*
+ * The database holds one network's store. An empty one is marked with this network on its first start. One marked for
+ * another network, or holding records and no mark, is refused.
+ */
 const anotherNetwork = refuseAStoreOfAnotherNetwork(await stampedFor(recordsSql, NETWORK), NETWORK);
 if (anotherNetwork) refuseToStart(anotherNetwork);
 
@@ -83,8 +86,8 @@ if (anotherNetwork) refuseToStart(anotherNetwork);
  */
 export const book = new ContractBook((company) => contractOf(recordsSql, company), wiring().name);
 /*
- * What this process can write with. The fee payer and the company's funded side are handed in or absent, never acquired
- * here: a web process that brought up a funded wallet on boot could spend. Without both, every write refuses by name.
+ * What this process can write with. The fee payer is handed in or absent, never acquired here: a web process that
+ * brought up a funded wallet on boot could spend. Without it, no fee is paid and the refusal says so.
  */
 const writeCapability: WriteCapability | undefined = await deploymentWriteCapability(settings, handedInFundedParties());
 export const startup = startProduct(book, process.cwd(), settings, writeCapability);

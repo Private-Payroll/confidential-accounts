@@ -13,7 +13,7 @@ import { afresh, asked, DAY_MS, hidingSince, lands, NOW, written } from './a-one
  * send: read from the company's records and the chain alone, as a page opened afresh reads them.
  */
 
-/** The proposal left as filed with its entry gone, as a service that halved the two leaves it. */
+/** Leaves the proposal filed without its entry, as it would be if the service kept one and lost the other. */
 const itsEntryLost = async (id: string): Promise<void> => {
   await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`proposal:proposal:${id}`}`;
 };

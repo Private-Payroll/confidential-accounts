@@ -1,23 +1,27 @@
 /**
- * **THE COMPANY'S RECORD ANCHOR, READ OFF THE ACCOUNT'S OWN STATE AND HISTORY**: the signers' root, who holds
- * a batch, the heads after a batch, the last recovery, each anchor that landed and how the account was deployed.
+ * The anchor of the company's records, read from the account's own state and history: the root of its signers, who held
+ * it for a batch, the head after a batch, the last recovery, each anchor that landed, and how the account was deployed.
  */
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 
 import { bytesOf, toHex } from '../core/crypto.js';
 import { RefusedBecause } from '../core/refused-because.js';
-import type { VouchingRun } from './account-calls-read.js';
+import { appliedAtAll, type VouchingRun } from './account-calls-read.js';
 import type { AccountFunctions } from './account-functions.js';
 import { anchorHeadOf as headUnder, ZERO_32 } from './account-reads.js';
 import type { RemovalOnChain } from './account-rounds-read.js';
 import { LATER_STEP_CIRCUITS } from './deferral.js';
 import { HEX64 } from './directory-change-shape.js';
+import type { PartResult } from './part-results.js';
 import type { BatchHolders } from './record-manifest.js';
 import type { CommitteeKey } from './seat-directory.js';
 
 /* ── THE COMPANY'S RECORD ANCHOR, MOVED ON FROM THIS DEVICE ──────────────────── */
 
-/** Thrown, with nothing built or sent, when an anchor call - or a recovery, `recovery` - cannot be made as this device would send it. */
+/**
+ * Thrown when an anchor call, or a recovery when `recovery` is set, cannot be made as this device would send it.
+ * Nothing was built or sent.
+ */
 export class AnchorNotBuilt extends RefusedBecause {
   constructor(why: string, options?: { cause?: unknown; recovery?: boolean }) {
     super(
@@ -70,7 +74,7 @@ export const anchorPure = (deps: Pick<AccountFunctions, 'accountPure'>) => {
   };
 };
 
-/** A signer tree's root as a header names it: the field, as 64 hex digits, big-endian. */
+/** The root of the signer tree as a header writes it: the field as 64 big-endian hex digits. */
 const rootHexOf = (field: bigint): string => field.toString(16).padStart(64, '0');
 export const rootOfHex = (hex: string): { field: bigint } => {
   const h = String(hex).toLowerCase();
@@ -80,8 +84,8 @@ export const rootOfHex = (hex: string): { field: bigint } => {
 };
 
 /**
- * The root of a signer tree holding `signers` slot by slot from slot 0, as a header names a root: a tree of height
- * ten with each leaf hashed as the chain hashes it, as the account's own signer tree is.
+ * The root of a signer tree that holds `signers` from slot 0 upward, written as a header writes it. Like the account's
+ * own tree, it has height ten and hashes each leaf as the chain does.
  */
 export function signerRootOf(deps: Pick<AccountFunctions, 'accountTree'>, signers: readonly string[]): string {
   const T = deps.accountTree;
@@ -111,8 +115,8 @@ export function signersMakeTheirRoot(deps: Pick<AccountFunctions, 'accountTree'>
 }
 
 /**
- * Who holds the account in one of its states as a batch's header names them: the approvals it requires, its signer
- * tree's root, and each slot's leaf up to the first free one (the vacant-slot leaf where no signer sits).
+ * Who holds the account in one of its states, as a batch's header writes it: the approvals required, the root of its
+ * signer tree, and the leaf in each slot up to the first free one, an empty slot giving the vacant-slot leaf.
  */
 export function batchHoldersIn(
   deps: Pick<AccountFunctions, 'accountPure' | 'accountLedger' | 'runtimeState'>,
@@ -170,8 +174,8 @@ export function anchorHeadIn(
 }
 
 /**
- * The head the latest recovery carried out wrote, as one state holds it (hex; zero bytes before any): a recovery names
- * it and is carried out only while the account still holds it, since the account refuses any other after the fee.
+ * The head written by the latest recovery carried out, as one state holds it, in hex; zero bytes before any. A recovery
+ * names this value, because the account refuses one that names any other after its fee is paid.
  */
 export function lastRecoveryIn(
   deps: Pick<AccountFunctions, 'accountPure' | 'accountLedger' | 'runtimeState'>,
@@ -198,8 +202,8 @@ export function seatsNamedBy(deps: Pick<AccountFunctions, 'accountPure'>, signer
 }
 
 /**
- * One step of the account's head as asked: the head before, a header's digest, who held the account as it was judged,
- * the anchoring seat's tag, and for a recovery the head it resumes from.
+ * One step of the account's head to be worked out: the head before it, the header's digest, who held the account when
+ * the batch was judged, the anchoring seat's tag and, for a recovery, the head it resumes from.
  */
 export interface HeadStepAsked {
   readonly previous: string;
@@ -210,8 +214,8 @@ export interface HeadStepAsked {
 }
 
 /**
- * The head after each batch asked about, made with the account's own functions, and the seats its holders' leaves name
- * where they make the root the header names (null where not); the same seats for each of `holders`. Reads no chain.
+ * The head after each batch asked about, by the account's own functions, and the seats its holders name, or null when
+ * their leaves do not make the root the header names; the same for each of `holders`. Reads no chain.
  */
 export function anchorHeadsAfter(
   deps: Pick<AccountFunctions, 'accountPure' | 'accountTree'>,
@@ -221,7 +225,8 @@ export function anchorHeadsAfter(
   }
 ): { after: string[]; seats: (string[] | null)[]; holderSeats: (string[] | null)[] } {
   const P = anchorPure(deps);
-  /* A batch whose holders the account's own functions refuse - a root that is no field element - folds to the empty head, which no batch on the chain's path ever leaves, so it is passed over and never believed. */
+  /* When the account's own functions refuse a batch's holders, as for a root that is no field element, the result is
+   * the empty head. No batch on the chain leaves that head, so the batch is passed over and never believed. */
   const seatsOf = (held: BatchHolders): string[] | null =>
     signersMakeTheirRoot(deps, held) ? seatsNamedBy(deps, held.signers) : null;
   const headAfter = (x: HeadStepAsked): string => {
@@ -251,8 +256,8 @@ export function anchorHeadsAfter(
 }
 
 /**
- * One head the account's history shows: the head the last anchor call of a block left, and that block; who judged a
- * batch is never read off these states, only from the header the call checked.
+ * One head in the account's history: the head the last anchor call of a block left, and that block. Who judged a batch
+ * is never read from these states, only from the header the call checked.
  */
 export interface AnchorLanded {
   readonly head: string;
@@ -263,8 +268,8 @@ export interface AnchorLanded {
   readonly height: number;
   readonly at: number;
   /**
-   * How many calls to move the anchor this head's block held, whatever their results, where the history names its calls;
-   * with more than one, the tag is the block's last anchoring seat's.
+   * How many anchor calls this head's block held, whether or not they succeeded, when the history names its calls. With
+   * more than one, `tag` belongs to the last seat that anchored in the block.
    */
   readonly anchorsInBlock?: number;
   /** A recovery the quorum approved moved the anchor in this head's block, where the history names its calls. */
@@ -283,6 +288,8 @@ export interface AnchorsOnChain {
   readonly vouching: readonly VouchingRun[];
   /** Every removal the account carried, by the seat it removed, oldest first (`removalsOnChainIn`). */
   readonly removals: Readonly<Record<string, readonly RemovalOnChain[]>>;
+  /** The time of the block the account last counted a removal in, whatever call made it (`lastRemovalIn`); null while none has. */
+  readonly lastRemoval: number | null;
 }
 
 /**
@@ -341,6 +348,7 @@ export function anchorsLandedIn(
     readonly block: { readonly height: number; readonly at: number };
     readonly entryPoint?: string;
     readonly succeeded?: boolean;
+    readonly parts?: readonly PartResult[];
   }[],
   seatBarIn: (state: Uint8Array) => number
 ): AnchorLanded[] {
@@ -351,8 +359,8 @@ export function anchorsLandedIn(
   for (const step of steps) {
     const { head, tag } = headInState(deps, step.state);
     if (head === before) continue;
-    /* One state a block: every anchor call in it is counted whatever its result, so the count errs only towards naming no
-       seat; a recovery is read only from a call whose transaction succeeded in full. */
+    /* One state a block. Every listed anchor call is counted whatever its result, and a recovery counts from a
+     * transaction applied in part too: a miscount names no seat, or proves on the device, and never the reverse. */
     const block = blocks.get(step.block.height)!;
     const named = block.some((x) => x.entryPoint !== undefined);
     const calls = block.filter((x) => x.entryPoint === 'anchor' || x.entryPoint === 'recoverAnchor');
@@ -370,7 +378,7 @@ export function anchorsLandedIn(
       ...(named
         ? {
             anchorsInBlock: calls.length,
-            recovered: calls.some((x) => x.entryPoint === 'recoverAnchor' && x.succeeded === true)
+            recovered: calls.some((x) => x.entryPoint === 'recoverAnchor' && appliedAtAll(x))
           }
         : {})
     });

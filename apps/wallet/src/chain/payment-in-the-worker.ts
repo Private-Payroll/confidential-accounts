@@ -94,7 +94,7 @@ function doorsOfTheRunning(
         if (stillWanted()) return running.facade;
       }
       await running.release();
-      /* One that was marked to be read again is followed by the next, which reads from the chain. */
+      /* A wallet that ended because it must be read again is replaced by the next one, which reads from the chain. */
       if (end === 'failed') throw new ChainUnread(CHAIN_STOPPED);
       if (end === 'stopped') break;
     }

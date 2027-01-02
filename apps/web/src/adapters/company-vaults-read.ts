@@ -192,7 +192,10 @@ export async function readVaultPublicMoney(
   }
 }
 
-/** The read of who held a vault first: held to the super admins of its own deploy, and kept with the view under this name. */
+/**
+ * Asks who held the vault when it was deployed, judged against that deploy's own super admins, and the name the answer
+ * is kept under.
+ */
 const FIRST_HELD = { holders: 'at-its-deploy', layer: 'chain-read:first-held:' } as const;
 
 /**
@@ -211,7 +214,10 @@ export const firstHeldByOthers = (view: PageView, vault: string): Promise<boolea
     return view.layer(FIRST_HELD.layer + asked.vault, () => vaultAsDeployed(asked));
   });
 
-/** What `readVaultName` answers, when asked to, for a name it could not read, apart from none filed. */
+/**
+ * What `readVaultName` answers for a name it could not read, as against one never filed, when the caller asks for the
+ * difference.
+ */
 export const NAME_NOT_READ: unique symbol = Symbol();
 
 /** The name the company filed for the vault, opened here and believed only as far as the company's directory believes its

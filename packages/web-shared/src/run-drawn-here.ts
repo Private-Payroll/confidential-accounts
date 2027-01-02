@@ -87,8 +87,8 @@ const newRunId = (random: (n: number) => Uint8Array = randomBytes): string =>
   `run_${Array.from(random(12), (b) => RUN_ALPHABET[b & 63]).join('')}`;
 
 /**
- * A repeat, confirmed by naming every run for the month that has been raised or whose round may be live, with who
- * confirmed it and why. Only runs the records hold are named.
+ * The confirmation a repeat carries: every run already raised for the month, or whose proposal may still be live, with
+ * who confirmed it and why. Only runs the records hold are named.
  */
 const confirmedRepeatHere = (
   period: string,
@@ -325,8 +325,8 @@ export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promis
 }
 
 /**
- * Files a run `runDrawnHere` drew earlier, once its month is still open and the records it read unchanged (`drawnFrom`):
- * time passes while a person confirms it, so the runs and rounds are read again first. Returns the run as filed.
+ * Files a run that `runDrawnHere` drew earlier. Time passes while a person confirms it, so the runs and proposals are
+ * read again first: the month must still be open and the records unchanged (`drawnFrom`). Returns the run as filed.
  */
 export async function fileRunDrawnHere(
   doors: RunDrawDoors,

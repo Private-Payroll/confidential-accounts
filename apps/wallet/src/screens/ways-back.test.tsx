@@ -45,7 +45,11 @@ describe('Home', () => {
     const { secret } = await here();
     home(secret);
     expect(screen.getByText(NONE)).toBeTruthy();
-    expect(says('or clear this browser’s data, you may lose this money for good.')).toBe(true);
+    expect(
+      says(
+        'You may lose this money for good if you lose your passkey or this device, or if this browser’s data is cleared.'
+      )
+    ).toBe(true);
     const doors = [...(document.querySelector('[data-slot="alert"]')?.querySelectorAll('a') ?? [])];
     expect(doors.map((door) => [door.textContent, door.getAttribute('href')])).toEqual([
       ['Write down my words', `#/words/${walletIdOf(secret)}`],

@@ -96,8 +96,8 @@ export type VaultCreated =
 export const STARTING = { owed: 'start-owed', awaiting: 'awaiting-approvals' } as const;
 
 /**
- * What stopped a start, and what resolves it, said on the screen in its own words: the wallet or the directory read
- * again, the wallet asked again, the signers set up or changed, or nothing a press can clear (`pressingAgainCanClear`).
+ * What stopped a vault's set-up. The screen has words for each that say what resolves it; `pressingAgainCanClear` says
+ * which ones another press cannot clear.
  */
 export const STOPPED = {
   wallet: 'wallet',
@@ -113,7 +113,7 @@ export const STOPPED = {
   othersNotRead: 'others-not-read'
 } as const;
 export type StartStopped = (typeof STOPPED)[keyof typeof STOPPED];
-/* An adoption a removal outran is closed and raised again by the setter, so a stop never ends there. */
+/* A stale adoption is closed and raised again by the wallet itself, so a set-up never stops there. */
 const STOPPED_BY: Record<Exclude<StartStopCode, typeof START_STOP.adoptionStale>, StartStopped> = {
   [READER_REFUSAL.walletReadNothing]: STOPPED.wallet,
   [READER_REFUSAL.directoryUnread]: STOPPED.directory,
@@ -166,7 +166,7 @@ type Opened = {
   companyKeys(): Promise<CompanyKeyHere>;
 };
 
-/** Keys saved for the person that are not open in this tab, and a read that does not ask the wallet to open them. */
+/** The keys are saved and not open in this tab, and this read does not ask the wallet to open them. */
 const LOCKED = READY.locked;
 
 /**
@@ -222,8 +222,8 @@ export async function readVaultReadiness(personId: string, view: PageView): Prom
     const believed = await o.companyKeys();
     const offers = offersOpenHere(view.company, served, believed, companyLabel, accountAddress);
     /*
-     * The roster as pressing Create would fold it: a signer with no keys takes those of their own open offer, only one
-     * the fold would take (`rosterEntryRefusal`) and counted only if their own signing key signed it (`rosterVaultKeys`).
+     * The roster as it would be once Create is pressed: a signer without keys gets those of their own open offer, if it
+     * would be accepted (`rosterEntryRefusal`) and they signed it themselves (`rosterVaultKeys`).
      */
     const withOffers = (taken: (s: BelievedAccount['signers'][number], offer: OpenedVaultKeysOffer) => boolean) => ({
       ...named,

@@ -1,4 +1,7 @@
-/** The tokens the converter names on each network, one list file a network, and which of them carry a verified mark. */
+/**
+ * The tokens the converter's page and the wallet can name on each network, from one list file for each network, and
+ * which of them are verified.
+ */
 import { type ListedToken, readTokenList } from 'native-token-converter';
 import { z } from 'zod';
 

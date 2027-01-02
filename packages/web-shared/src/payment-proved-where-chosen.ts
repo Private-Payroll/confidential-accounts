@@ -78,8 +78,8 @@ class AgainOnThisDevice extends Error {
 }
 
 /**
- * Makes the payment of the line `leaf` with `pay`, from the beginning again once it is to be proved on this device after all.
- * A service holds it until its person is paid: `isPaid` says so of what `pay` answered, or of nothing where only a coin says it.
+ * Makes the payment of the line `leaf` with `pay`, and again from the start when it must be proved here after all. A
+ * service counts as holding it until `isPaid` says paid, from what `pay` returned, or a coin alone.
  */
 export const madeAgainHere = async <T>(
   proving: Pick<PaymentsProving, 'holds' | 'landed'> | undefined,
@@ -103,7 +103,10 @@ export const madeAgainHere = async <T>(
   }
 };
 
-/** Hands the payment of the line `leaf` over with `send`: a service holding it too then has nothing more to be counted for. */
+/**
+ * Sends the payment of the line `leaf` with `send`. Once this wallet has sent it itself, a payment that a service also
+ * holds is no longer counted as one only the service could send.
+ */
 export const sentHere = async (
   proving: Pick<PaymentsProving, 'sending'> | undefined,
   leaf: string | undefined,

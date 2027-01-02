@@ -157,10 +157,8 @@ export const companyKeyOf = (
 const accountServed = async (read: () => Promise<unknown>): Promise<SealedAccount> =>
   servedOr(SERVED.account, await read(), (cause) => new AccountNotServed({ cause }));
 
-/*
- * A seat this wallet kept as waiting for this company, once the chain holds its leaf and the company's key is wrapped to
- * it: its keys under the id that wrap names; null when there is none, or the service does not yet let this person read it.
- */
+/* The keys of a seat this wallet saved as waiting for this company, with its wrapped key's signer id, once the chain
+ * holds the seat's leaf and the key is wrapped to it. Null for no such seat, or while the person may not read it. */
 async function admittedFromWaiting(
   view: CompanyReach['stepView'],
   held: Keyring,
@@ -303,7 +301,10 @@ export const viewOfTheStep = (
     (() => {
       throw new Error('the company was read before its judges were opened.');
     })();
-  /* Before the reach has opened its roster, the directory is believed without one, as it is to open the company's keys. */
+  /*
+   * Until the roster has been opened, the directory is judged with an empty list of signers, as it also is when the
+   * company's keys are opened.
+   */
   const roster = rosterOrNone(() => (later.roster ?? (async () => ({ signers: [] })))());
   return ctx.viewFor(
     o.accountId,

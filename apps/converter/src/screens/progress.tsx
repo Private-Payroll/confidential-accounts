@@ -18,7 +18,9 @@ export interface ProgressProps {
 
 function leadKey(step: RunStep, wallet: WalletName, way: Way): string {
   if (step === 'looking') return 'run.looking.lead';
-  /* Our wallet lives in this page and says so as the payment leaves; Lace has it by then. */
+  /*
+   * Our wallet runs inside this page, so the page must stay open while it sends. By then Lace already has the payment.
+   */
   if (step === 'waiting') return wallet === 'ours' ? 'run.ours.leaving' : 'run.lace.sent';
   return wallet === 'ours' ? `run.ours.lead.${way}` : 'run.lace.lead';
 }

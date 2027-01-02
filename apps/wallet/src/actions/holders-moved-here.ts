@@ -1,5 +1,7 @@
-/* How each call this wallet sends moves who holds the company, as the account's circuits move it, for a step to declare
- * before it sends the call; `CARRIED_BY` names the call each kind of proposal is carried out by. */
+/*
+ * How each call this wallet sends changes who holds the company. A step declares the change before it sends the call;
+ * `CARRIED_BY` names the call that carries out each kind of proposal.
+ */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { HoldersMove } from 'vaults-web-shared/company-view-probe.js';
 
@@ -47,7 +49,7 @@ export const carriedCall = (
   return { circuit: by.circuit, contract: (by.on === 'account' ? account : moves.vault!).toLowerCase() };
 };
 
-/** Whether a call on the chain is one some kind of proposal is carried out by, so it moves who holds the company. */
+/** Whether this circuit carries out some kind of proposal, and so changes who holds the company. */
 export const movesWhoHoldsByCircuit = (circuit: string): boolean =>
   Object.values(CARRIED_BY).some((by) => by.circuit === circuit);
 

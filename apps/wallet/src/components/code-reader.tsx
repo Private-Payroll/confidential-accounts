@@ -22,7 +22,10 @@ const readerLoaded = (): Promise<Reader | null> =>
     }
   );
 
-/** One look in this many is at the picture as it is: that is slow in poor light, and all others are softened for it. */
+/**
+ * One look in this many uses the picture as it is. The others soften it first, since a picture as it is reads slowly in
+ * poor light.
+ */
 const EACH_AS_IT_IS = 4;
 
 /** The middle of what the camera sees, as large a square as there is: it is what the person is shown. */

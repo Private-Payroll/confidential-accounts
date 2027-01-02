@@ -18,12 +18,18 @@ export type { Role, SignerRole } from './roles.js';
 import type { PendingSigner } from './pending-signer.js';
 export type { PendingSigner, PendingSignerPayload } from './pending-signer.js';
 
-/* Every amount here is a `bigint` in its asset's smallest unit, always beside its `AssetId`: never add amounts of two assets. */
+/*
+ * Every amount here is a `bigint` in its asset's smallest unit and always sits beside its `AssetId`. Never add amounts
+ * of two assets.
+ */
 
 /** A person, global across accounts; a Signer row points back here, so one user can belong to several companies. */
 export interface User {
   id: string;
-  /** Null for a person who signed in with their wallet: nothing asked them for an email, and a blank would match another blank. */
+  /**
+   * Null for a person who signed in with their wallet, because they were never asked for an email. An empty string
+   * would make two such people compare as equal.
+   */
   email: string | null;
   name: string;
   /** The user's signing and wrapping secrets, sealed under a key we cannot derive. */
@@ -95,11 +101,11 @@ interface SpendingLimit {
 export type PerAsset<T> = Partial<Record<AssetId, T>>;
 
 /**
- * This service's own policy for an account: none of it is authority, and the account's threshold is the chain's.
- * `limitsByRole` is a ceiling this service applies by declining to relay; never describe it as enforced on chain.
+ * The company's policy for an account, as this service keeps it: none of it is authority, and the threshold is the
+ * chain's. `limitsByRole` is a ceiling each signer's device applies; neither this service nor the chain does.
  */
 export interface Policy {
-  /** A per-role, per-asset ceiling above which this service declines to relay a proposal; unknown to the contract. */
+  /** A per-role, per-asset ceiling each signer's device applies when it raises or checks a run; unknown to the contract. */
   limitsByRole: Partial<Record<Role, PerAsset<SpendingLimit>>>;
 }
 
@@ -112,13 +118,18 @@ export interface Account {
   /** Recovery quorum may differ from the signer set. */
   recovery: { signerIds: string[]; threshold: number };
   createdAt: string;
-  /** The company's public address on the chain, carried so `sealAccount`'s rebuild cannot drop it; null when not on a chain. */
+  /**
+   * The company's public address on the chain, null when it is not on a chain. It is a field here so that
+   * `sealAccount`, which rebuilds the record, cannot drop it.
+   */
   contractAddress?: string | null;
   /** The company's label (`co_` and 64 hex), from which every signer's wallet derives its keys; public, written once. */
   companyLabel?: CompanyLabel | null;
   /** Where `contractAddress` came from, carried so `sealAccount`'s rebuild cannot drop it. */
   addressSource?: AddressSource | null;
-  /** Which wiring wrote this record, carried for the same reason; a marker lost reads as not known. */
+  /**
+   * Which ledger wrote this record. It is a field here for the same reason; a record without it counts as not known.
+   */
   wiring?: WiringName | null;
 }
 
@@ -189,8 +200,8 @@ export interface StateBlinding {
    */
   assetBlinding: Hex;
   /**
-   * The company's first pay key (epoch 0), which epoch 0's nonces and payout seed come from.
-   * Each later epoch's key is on the chain; a month paid under one key is found under it at every approval and payment.
+   * The company's first pay key (epoch 0), from which that epoch's nonces and payout seed are made. Each later epoch's
+   * key is on the chain. A month paid under one key is still found under that key at every later approval and payment.
    */
   payRecordKey?: Hex;
 }
@@ -213,7 +224,7 @@ export type ProposalKind =
   | 'pay-key'
   /** A vault taken out of the company's account, whatever it holds: it takes no deposit again, and nothing is paid from it until it is adopted again. */
   | 'retire-vault';
-/** `cancelled` is a round withdrawn, `rejected` a judgement on the proposal. */
+/** `cancelled` means the proposal was withdrawn; `rejected` means it was judged and turned down. */
 export const PROPOSAL_STATUSES = ['open', 'approved', 'executed', 'rejected', 'blocked', 'cancelled'] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
@@ -224,14 +235,14 @@ export interface Approval {
 }
 
 /**
- * Why the ledger gave no answer: `not-yet-proposed` (never submitted), `no-status` (no status for the account),
- * or `not-open` (it answered, and this proposal was not among the open rounds).
+ * Why there is no answer from the ledger: `not-yet-proposed` (the proposal was never sent), `no-status` (the ledger
+ * gave nothing for the account), or `not-open` (it answered, and this proposal was not among the open ones).
  */
 export type ApprovalUnknown = 'not-yet-proposed' | 'no-status' | 'not-open';
 
 /**
- * What the chain says about one approval round, or that we do not know: a round not found is not one short of approvals.
- * `approvals` and `threshold` are the ledger's, public on chain.
+ * What the chain says about a proposal's approvals, or that it is not known. A proposal that was not found is not the
+ * same as one short of approvals. `approvals` and `threshold` come from the ledger, where they are public.
  */
 export type ApprovalOutcome =
   | { state: 'satisfied'; approvals: number; threshold: number }
@@ -244,8 +255,8 @@ export interface Proposal {
   /** What the chain calls this proposal: its blinded id, which every approval binds to; `id` is only our routing handle. */
   chainId: Hex;
   /**
-   * The vault this proposal concerns, `noVault()` when none; folded into `chainId`, so it decides the approvals needed.
-   * Sealed, as the contract keeps it hidden until a payment is recorded against the proposal.
+   * The vault this proposal concerns, or `noVault()`. It is part of `chainId`, so it decides how many approvals are
+   * needed. It is sealed because the contract also hides it until a payment is recorded against the proposal.
    */
   vault: Hex;
   kind: ProposalKind;
@@ -259,9 +270,9 @@ export interface Proposal {
   /** The approval signatures we hold; the chain's count decides, and it can differ from `length`. */
   approvals: Approval[];
   status: ProposalStatus;
-  /** What the ledger said about this proposal when last asked, so not known stays apart from short of approvals. */
+  /** What the ledger said about this proposal when last asked. It keeps "not known" apart from "short of approvals". */
   approvalRound?: ApprovalOutcome;
-  /** Why OUR OWN ceiling stopped it being relayed, if one did. */
+  /** Why the company's own ceiling stopped it, if it did; the chain knows nothing of that ceiling. */
   blockedReason?: string;
   createdAt: string;
   executedAt?: string;
@@ -292,7 +303,10 @@ export interface SealedProposal {
   keyEpoch: number;
   /** The seat that filed this proposal, by its signature, checked against the directory on filing and by every reader. */
   filedBy?: { publicKey: Hex; signature: Hex };
-  /** What a payroll proposal a device filed commits to paying: a hash under its sealed salt, covered by the filing signature. */
+  /**
+   * What a payroll proposal filed from a device commits to paying: a hash made with its sealed salt, covered by the
+   * filer's signature.
+   */
   pays?: Hex;
   /** kind, summary, sealedPayload, proposedBy, approvals[], blockedReason. */
   sealed: Sealed;
@@ -352,8 +366,8 @@ export interface RosterEmployee {
    */
   address: Payee | null;
   /**
-   * The address typed when they were added by address, exactly as typed; every device pays them only there, while version 1 holds it.
-   * An unshielded one is believed only with their wallet's signed `addressClaim`; a shielded one on the fingerprint read out.
+   * The address typed when they were added by address. While version 1 holds it, devices pay them only there:
+   * unshielded only with their signed `addressClaim`, shielded once its fingerprint is matched.
    */
   invitedAddress?: string | null;
   /** The claim their wallet signed of an unshielded `invitedAddress` when they were admitted: what every device checks. */
@@ -414,8 +428,8 @@ export interface Invite {
   /** The filing key the inviting seat signed with, so a request filed on it is checked against that seat. */
   createdByKey?: string | null;
   /**
-   * The epoch of the company key the invitation was made under; kept, never judged here.
-   * Each member's device refuses an answer sealed to an older inbox unless the key change named it as waiting.
+   * The epoch of the company key the invitation was made under. It is kept here and not judged. Each member's device
+   * refuses an answer sealed to an older inbox key, unless the change of key listed that answer as still waiting.
    */
   keyEpoch?: number;
   /** When this offer stops being one; an invite without it is refused where it is read, never treated as unlimited. */
@@ -424,8 +438,8 @@ export interface Invite {
   revokedAt?: string;
   acceptedAt?: string;
   /**
-   * The seat requests filed after the invitation expired for a seat the chain already held: the leaf, sign-in and request id.
-   * One sign-in asking again for one seat gets the id it was first given; nobody else's request stands for it.
+   * The seat requests filed after the invitation expired, for a seat the chain already held: the leaf, the sign-in and
+   * the request's id. The same sign-in asking again gets its first id; nobody else's request can take its place.
    */
   lateSeatRequests?: readonly { readonly leaf: string; readonly userId: string; readonly id: string }[];
   /** The roster entry this points at, the one copy of everything private; who redeemed it is sealed in the drop box. */
@@ -434,7 +448,7 @@ export interface Invite {
   offer?: Sealed | null;
   /** What the payee handed over on accepting, sealed to the company's inbox key; emptied when an admin admits it. */
   handover?: ({ ephemeral: Hex } & Sealed) | null;
-  /** The hash of what accepts an invitation its inviter's device made, stored under its lookup id; absent on others. */
+  /** The hash of the secret that accepts an invitation, for one its inviter's device made. Absent on others. */
   acceptanceHash?: Hex;
 }
 
@@ -450,8 +464,8 @@ export interface Employee {
    */
   wrappingPublicKey: Hex | null;
   /**
-   * Where this person's payslip sits in the run's `payslips`, or `null` when they get none; sealed, as a slip names nobody.
-   * A signer's device finds a person's slip by it to seal their receipt. Absent on a run drawn before it was kept.
+   * Where this person's payslip sits in the run's `payslips`, or `null` for none, sealed because a payslip must not
+   * show whose it is. A signer's device seals their receipt by it. Absent on a run drawn before it was kept.
    */
   slip?: number | null;
   /** The digest of this person's payslip, which their payment's blinding is folded with; absent when they get none. */
@@ -475,13 +489,16 @@ export interface PayrollRun {
   period: string;
   employees: Employee[];
   /**
-   * The payslips, each sealed under a fresh key wrapped to its person's x25519 key; not even the signers can open one.
-   * Outside the run's seal and carrying only ciphertext; whose each is lives in the sealed `Employee.slip`.
+   * The payslips, each sealed under a fresh key that is wrapped to its person's x25519 key, so not even the signers can
+   * open one. They sit outside the run's seal and hold only ciphertext; the sealed `Employee.slip` says whose each is.
    */
   payslips: {
     wrapped: { ephemeral: Hex } & Sealed;
     slip: Sealed;
-    /** What this payee's payment is recorded against, sealed to them as the slip is; a same-length stand-in until their leg is raised. */
+    /**
+     * What this person's payment is recorded against, sealed to them like the payslip. Until their leg is raised it is
+     * a stand-in of the same length.
+     */
     receipt?: { wrapped: { ephemeral: Hex } & Sealed; sealed: Sealed };
   }[];
   /** A subtotal per token, never one total: a sum across tokens has no unit, so nothing may collapse it. */
@@ -492,8 +509,8 @@ export interface PayrollRun {
   /** What each leg was raised against, per leg as each is its own approval over its own tree; absent until proposed. */
   payout?: Record<RunLeg, RunPayout>;
   /**
-   * Who this run left out on purpose and on whose say-so, sealed; absent when nobody was, never an empty record.
-   * Indexed over `RunSkips.people`, not a leg's payout leaves: `registerFor` refuses it as `runStatus`'s input.
+   * Who this run left out on purpose, and who decided it, sealed; absent, never empty, when nobody was. Its indices
+   * point into `RunSkips.people`, not a leg's payout leaves, so `registerFor` refuses it as input for `runStatus`.
    */
   skips?: RunSkips;
   settledAt?: string;
@@ -533,20 +550,23 @@ export interface RunPayout {
   required?: bigint;
   /** The leaves, in tree order, sealed: with them anybody could read off the public payment record who has been paid. */
   leaves: Hex[];
-  /** Who this leg pays, in what and how much, as approved: the roster moves, and changed facts would refuse every payment. */
+  /**
+   * Who this leg pays, in what token and how much, as approved. They are copied here because the roster changes, and
+   * changed facts would make every payment refused.
+   */
   facts: PaymentFacts[];
   /** What each payment of the leg is for (person, month, kind of pay, occurrence), so a rebuild never reads a moved roster. */
   records?: PayRecord[];
   /** The identifier the leg's per-payee secrets came from, stored so a changed composing rule cannot strand an approved run. */
   runId: string;
   /**
-   * The chain epoch of the pay key this leg was raised under, which its payout seed and nonces come from.
-   * A rebuild under any other epoch's key makes every payment of an approved run refused, naming no cause.
+   * The chain epoch of the pay key this leg was raised under, from which its payout seed and nonces are made. Rebuilt
+   * under another epoch's key, every payment of the approved run is refused, and the refusal does not say why.
    */
   payKeyEpoch: number;
   /**
-   * The company's account address when this leg was raised, where its payments are recorded and its receipts point.
-   * Kept per leg as a company can move between legs; absent on legs raised before receipts, whose receipts name no payment.
+   * The company's account address when this leg was raised, where its payments are recorded and its receipts point; per
+   * leg, because the account can move. Absent on legs raised before receipts were kept, whose receipts name no payment.
    */
   company?: string | null;
 }
@@ -561,7 +581,10 @@ export interface SealedRun {
   /** Operational: needed to find a run and to refuse a duplicate period. */
   period: string;
   status: RunStatus;
-  /** Outside the envelope as opaque handles; the asset of each leg stays sealed with the numbers. */
+  /**
+   * Kept outside the envelope as ids that say nothing of the payments. Which asset each leg pays stays sealed with the
+   * numbers.
+   */
   proposalIds?: string[];
   settledAt?: string;
   payslips: PayrollRun['payslips'];
@@ -600,8 +623,8 @@ export interface Proposal {
 }
 
 /**
- * Another attempt at paying some of a leg's people, kept on the leg it retries, under the newest pay key when raised.
- * Under the leg's key each leaf is the one they had; under a newer one, approvals read every epoch's payments first.
+ * Another attempt at paying some of a leg's people, kept on that leg and raised under the newest pay key. People keep
+ * their leaves only under the leg's own key, so approving devices first read what was paid under every earlier one.
  */
 interface RunRetry {
   /**
@@ -636,8 +659,8 @@ export interface RunPayout {
 }
 
 /**
- * A run drawn up knowing it repeats another, and on whose say-so; sealed with the people it is about.
- * A repeat is refused unless somebody names the runs it repeats and why, and it is read again when the run is raised.
+ * The record of a run drawn up knowing that it repeats another, and of who decided it, sealed with its people. A repeat
+ * is refused unless the runs it repeats and the reason are named, and is read again when the run is raised.
  */
 export interface RunRepeatRecord {
   /** The runs this one knowingly repeats, by id, and any round on chain the records could not account for, by its id there. */
@@ -645,7 +668,10 @@ export interface RunRepeatRecord {
   reason: string;
   by: string;
   at: string;
-  /** How many completed payments on chain the records could not account for when confirmed; a raise is refused past it. */
+  /**
+   * How many completed payments on the chain the records could not account for when the repeat was confirmed. A raise
+   * is refused when there are now more.
+   */
   chainPayments?: number;
   /** The people paid a second time for the month as a numbered extra, with their occurrence (1, 2, ...); absent when none. */
   extra?: Record<string, number>;

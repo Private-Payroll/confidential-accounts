@@ -174,7 +174,9 @@ function keptSeatToTakeUp(
   return { kept, offer, forWhom, byAddress: forWhom.byAddress, proposal };
 }
 
-/** Raises and files the kept invitation again, signed anew under the company key in force when that moved. */
+/**
+ * Takes up a kept invitation again: raises and files it, and signs it anew when the company's key has changed since.
+ */
 async function resumeSignerByAddress(
   company: InvitingCompany,
   seat: InvitingSeat,
@@ -234,8 +236,10 @@ async function resumeSignerByAddress(
   }
 }
 
-/** A seat offered by a typed address is raised on the chain before its offer is filed, and kept before the raise.
- * The signed invitation names the address commitment, rights and proposal, so the invitee's wallet takes the seat itself. */
+/**
+ * Invites a signer by a typed address: the invitation is kept first, then raised on the chain, and only then filed. It
+ * names the address's commitment, the rights and the proposal, so the invitee's own wallet takes the seat.
+ */
 export async function fileSignerByAddress(
   company: InvitingCompany,
   seat: InvitingSeat,

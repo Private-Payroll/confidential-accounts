@@ -1,6 +1,6 @@
 /**
- * A company's state as a record its founding signer signed: the asset blinding and first pay key a run is rebuilt from.
- * A device believes it only from the seat the deploy seated; a company with no such record is refused with the sentence below.
+ * A company's state as a record its founding signer signed, with the asset blinding and first pay key that a run is
+ * rebuilt from. A device believes it only from the seat that deployed the account; without one it is refused.
  */
 import {
   type SealedCompanyRecord,

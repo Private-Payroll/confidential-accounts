@@ -496,8 +496,8 @@ const seatProofFrom =
  * Each vault as the indexer holds it: this account's, on this build's circuits, holding no notes and no nonce secret yet,
  * with nothing in its journals, and enough Night in public to pay a run.
  */
-const vaultAsTheIndexerHoldsIt = () => ({
-  onChain: true,
+const vaultAsTheIndexerHoldsIt = (onChain = true) => ({
+  onChain,
   state: '',
   notes: [],
   notesFromThisBuild: true,
@@ -511,6 +511,20 @@ const vaultAsTheIndexerHoldsIt = () => ({
   accountCircuits: null,
   publicBalances: [{ token: NIGHT, amount: '1000000000000' }]
 });
+
+/* A vault built in this harness is on the chain only once its deploy is taken; any other vault always is. */
+const builtHere = new Set<string>();
+const vaultRead = async (vault: string) =>
+  vaultAsTheIndexerHoldsIt(!builtHere.has(vault.toLowerCase()) || (await vaultStateOnTheChain(vault)) !== null);
+const vaultMadeBy = (...by: Parameters<typeof vaultBuiltBy>) => {
+  const made = vaultBuiltBy(...by);
+  const bornHeldVault: typeof made.bornHeldVault = async (input) => {
+    const built = await made.bornHeldVault(input);
+    builtHere.add(built.vault.toLowerCase());
+    return built;
+  };
+  return { ...made, bornHeldVault };
+};
 
 /* What a builder here is never asked for: each refused by name, so every builder below is a whole client. */
 const notBuiltHere = (ask: string) => (): never => {
@@ -569,7 +583,7 @@ const builderFor = (
   sealingKeyOf: (leaf: string) => Uint8Array | null
 ): VaultBuilderClient => ({
   ...NOTHING_ELSE_ANSWERED,
-  ...(s === null ? {} : { ...deviceOf(s).builder, ...recoveryBuiltBy(s), ...vaultBuiltBy(s, sealingKeyOf) }),
+  ...(s === null ? {} : { ...deviceOf(s).builder, ...recoveryBuiltBy(s), ...vaultMadeBy(s, sealingKeyOf) }),
   ...anchorFunctions,
   anchor: anchorSentInATest,
   ownSeat: async (m: { signingSecret: string; blinding: string; scope: string }) =>
@@ -637,11 +651,11 @@ const builderFor = (
     }),
   /* The newest block's time is this machine's, as `newestBlock` gives it. */
   accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: Date.now(), ttl: null }),
-  vaultOnChain: async () => vaultAsTheIndexerHoldsIt(),
+  vaultOnChain: async ({ vault }: { vault: string }) => vaultRead(vault),
   vaultsOnChain: async ({ vaults }: { vaults: readonly string[] }) => {
     const unreadable = vaults.find((v) => VAULTS_UNREADABLE.has(v.toLowerCase()));
     if (unreadable !== undefined) throw new Error(`the indexer could not read vault ${unreadable}`);
-    return vaults.map(() => vaultAsTheIndexerHoldsIt());
+    return Promise.all(vaults.map(vaultRead));
   },
   eventsOf: async () => [],
   createdBy: async () => null,

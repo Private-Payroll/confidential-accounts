@@ -472,6 +472,7 @@ describe('the endings say exactly what is known — and no more', () => {
     const codes: readonly (readonly [SendRefusal, RegExp])[] = [
       ['on-its-way', /already sent this payment.*result is not known yet/u],
       ['already-sent', /already sent this payment.*after you started this one/u],
+      ['tried-since', /tried this same payment after you started this one.*did not go through/u],
       ['landed-after-all', /first payment went through.*home screen and press Understood/u],
       ['unread', /Check with the people you paid.*press Understood on the home screen/u],
       ['newer', /Reload this page/u],

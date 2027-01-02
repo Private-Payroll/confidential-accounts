@@ -1,4 +1,7 @@
-/** The kinds of transaction the fee route pays for, each held to what the chain says before any payer is asked. */
+/**
+ * The kinds of transaction the fee route pays for. Each is checked against what the chain says before any payer is
+ * asked.
+ */
 import type * as LedgerV9 from '@midnightntwrk/ledger-v9';
 import type { MaintenanceUpdate } from '@midnightntwrk/ledger-v9';
 import {
@@ -24,7 +27,10 @@ import type { CompanyWritesAt } from '../db/company-at.js';
 import { creationChecks } from './account-creation-checks.js';
 import { type CompanyVaultReads, fold, HEX64 } from './company-vault-reads-and-sends.js';
 
-/** Why a transaction is not paid for: 503 when the chain could not be asked, which never says anything of the transaction. */
+/**
+ * Why no fee is paid for a transaction. Status 503 means the chain could not be asked, and says nothing about the
+ * transaction itself.
+ */
 export interface NotPaidFor {
   readonly status: 409 | 422 | 503;
   readonly error: string;
@@ -35,7 +41,10 @@ type Company = NonNullable<Awaited<ReturnType<CompanyVaultReads['deps']['company
 /** What a kind is judged with: the company as the chain holds it, and its rows for the kinds that read one. */
 export interface Asked {
   readonly tx: SubmittedTransaction;
-  /** The company's account as the chain holds it; null before it is there, and only a creation is paid for then. */
+  /**
+   * The company's account as the chain holds it. Null until the account is on the chain, and until then only the
+   * company's creation is paid for.
+   */
   readonly company: Company | null;
   /** The company's rows; absent for a person who is no member yet. */
   readonly rows: CompanyWritesAt | null;
@@ -93,7 +102,10 @@ const releasedKeysOf = (state: unknown, contract: ReleasedContract): ReleasedKey
 export function feeKinds(reads: CompanyVaultReads) {
   const { deps, accountCommittee, accountFactsOf, authorityOf, listedVaults, NO_COMPANY } = reads;
 
-  /* A company could run circuits of its own on its account or a vault, and have every call of them paid for here. */
+  /*
+   * Without this check a company could run circuits of its own on its account or a vault and have every call to them
+   * paid for here.
+   */
   const keysRefusal = async (address: Hex, contract: 'account' | 'vault'): Promise<NotPaidFor | null> => {
     const what = contract === 'account' ? "this company's account" : 'this vault';
     let state: unknown;
@@ -117,13 +129,19 @@ export function feeKinds(reads: CompanyVaultReads) {
     return orRefused(why) ?? keysRefusal(company.address, 'account');
   };
 
-  /* The vaults the company's account lists on the chain; never read from this service's rows, and never "none" when unread. */
+  /*
+   * The vaults the company's account lists on the chain, never taken from this service's rows. A list that could not be
+   * read is refused, never treated as empty.
+   */
   const vaultsListed = async (company: Company): Promise<readonly string[] | NotPaidFor> => {
     const listed = await listedVaults(company.address);
     return listed.of === 'read' ? listed.addresses : unread('which vaults the company has', listed.why);
   };
 
-  /* The vault a call or a deposit names, as the company's account lists it; one money goes into is not retired either. */
+  /*
+   * The vault a call or a deposit names. The company's account must list it, and a vault that takes money in must not
+   * be retired.
+   */
   const listedVault = async (
     { tx, company }: OnChain,
     takesMoney: boolean
@@ -205,7 +223,10 @@ export function feeKinds(reads: CompanyVaultReads) {
     }
     if (owed === null)
       return refused("every step of this company's creation is on the chain already. Nothing was sent.");
-    /* A step is signed at the counter its place gives it: an account changed since can never take it. */
+    /*
+     * Each step is signed for the account's counter at that point, so once the account has been changed in any other
+     * way the step can never land.
+     */
     const held = await authorityOf(recorded.address as Hex);
     if (held.state !== 'read') return unread("who holds the company's account", held.why);
     if (held.authority.counter !== BigInt(owed - 1)) {

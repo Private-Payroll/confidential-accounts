@@ -18,7 +18,7 @@ export interface CompanyAsked extends CopiesAsked {
   keyChecks?: NewerKeysAsked['keyChecks'];
 }
 
-/** The served keys, with the checks of the asked company's newer keys beside its own. */
+/** The served keys, with the checks of the newer keys added to the entry of the company that was asked about. */
 export const servedWithChecks = (
   served: Awaited<ReturnType<typeof servedForTheWallet>>,
   company: CompanyAsked | 'new' | null

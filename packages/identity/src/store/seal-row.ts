@@ -43,8 +43,8 @@ export const savedFileKeyOf = (identity: Identity): Uint8Array =>
   labelled(identity.authority(Purposes.Profile, 0), SAVED_FILE);
 
 /**
- * What a sealed row's name is kept as: one digest for each part, each made of the parts before it too, so rows that begin
- * alike are still found together and nothing is named in the clear.
+ * The name a sealed row is kept under: one digest for each part, made from that part and all the parts before it. Rows
+ * that begin alike can still be found together, and nothing is named in the clear.
  */
 export function sealedName(key: RecordsKey, kind: string, parts: readonly string[]): readonly string[] {
   const names = labelled(key, ROW_NAMES);

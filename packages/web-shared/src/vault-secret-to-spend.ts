@@ -17,8 +17,10 @@ type SpendDoors = Pick<PoolDoors, 'me' | 'records'> & {
   readonly builder: Pick<VaultBuilderClient, 'secretIsTheVaults' | 'ownChainCopy'>;
 };
 
-/** Every secret the company's records hold for the vault, oldest first; none when there is none or it does not open
- * here. A records read that fails is thrown: it is never answered as nothing filed. */
+/**
+ * Every secret of the vault in the company's records, oldest first; empty when there is none, or none opens here. When
+ * the records cannot be read this throws, so a failed read is never taken for an empty one.
+ */
 export async function recordSecretsOf(doors: Pick<PoolDoors, 'me' | 'records'>, vault: Hex): Promise<Hex[]> {
   const filed = await doors.records('nonce-secret').get(vault);
   if (filed === null) return [];
@@ -32,8 +34,10 @@ export async function recordSecretsOf(doors: Pick<PoolDoors, 'me' | 'records'>, 
   }
 }
 
-/** The secrets of every filed version of the vault's secret, newest first, after the newest record's own: a version
- * filed over the one the vault holds hides no secret from a payment. Read only; a version not opened here gives none. */
+/**
+ * The secrets in the newest record, then in every earlier version, newest first, so one filed on top of the version the
+ * vault uses never hides its secret from a payment. Writes nothing; a version that does not open adds nothing.
+ */
 async function everyFiledSecretOf(doors: Pick<PoolDoors, 'me' | 'records'>, vault: Hex): Promise<Hex[]> {
   const all = (await recordSecretsOf(doors, vault)).reverse();
   let versions: readonly (FiledPoolVersion | PassedOverVersion)[];
@@ -59,8 +63,10 @@ async function everyFiledSecretOf(doors: Pick<PoolDoors, 'me' | 'records'>, vaul
   return all;
 }
 
-/** This signer's own copy of the vault's secret on the chain, under the commitment `of` names, opened by their wallet:
- * the commitment looked under and the secret, null when there is none or it does not open. Used once the vault agrees. */
+/**
+ * This signer's own copy of the vault's secret on the chain, under the commitment `of` names: that commitment, and the
+ * secret, null when there is no copy or it does not open. Callers use the secret only once the vault confirms it.
+ */
 export async function ownChainSecret(
   doors: SpendDoors,
   vault: Hex,
@@ -112,8 +118,10 @@ export async function theSecretToSpend(doors: SpendDoors, vault: Hex, state: str
   );
 }
 
-/** Every secret a step of this vault may have been built with: every filed version's, newest first, and with `state`
- * this signer's own copy on the chain. Throws when there is none. */
+/**
+ * Every secret an earlier step of this vault may have been built with: those of every filed version, newest first, and,
+ * given `state`, this signer's own copy on the chain. Throws when there is none.
+ */
 export async function secretsToTry(doors: SpendDoors, vault: Hex, state?: string): Promise<Hex[]> {
   const all = await everyFiledSecretOf(doors, vault);
   const own =
@@ -130,8 +138,10 @@ export async function secretsToTry(doors: SpendDoors, vault: Hex, state?: string
   return all;
 }
 
-/** The coin a step kept, under whichever of `secrets` made one the chain holds, since each step is named with the secret
- * the vault held then; null when none does. */
+/**
+ * The coin a step kept, tried under each of `secrets`, because a step's coin is named with the secret the vault had at
+ * the time. Null when the chain holds none of them.
+ */
 export async function keptOnTheChainUnder(
   doors: { readonly builder: Pick<VaultBuilderClient, 'stepKept' | 'commitments'> },
   vault: Hex,

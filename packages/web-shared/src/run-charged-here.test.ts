@@ -95,7 +95,7 @@ vi.mock('./vault-read-here.js', async (real) => ({
 }));
 const { chargeTheRunHere, runsInThePeriod, RunNotChargedHere, ChargeNotYetSeen } =
   await import('./run-charged-here.js');
-const { inFlightInMemory } = await import('./vault-operation.test-support.js');
+const { inFlightInMemory, lookedAtAround } = await import('./vault-operation.test-support.js');
 const { RecordNotReadHere } = await import('./in-flight-on-this-device.js');
 
 const leaf = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
@@ -387,6 +387,17 @@ describe('CHARGING AN APPROVED RUN BEFORE IT IS PAID', () => {
     expect(readsOfTheCharge).toEqual(['0f'.repeat(32), '0f'.repeat(32)]);
     /* RED WHEN: a charge the chain shows is still kept as on its way, so the next charge from the vault waits on it. */
     expect(store.kept.size).toBe(0);
+  });
+
+  it('A CHARGE IS TOLD ON THE CHAIN BY THE RUN NO LONGER OPEN, SO NOBODY PAYS ITS FEE AGAIN', async () => {
+    const looks: (readonly [boolean, boolean])[] = [];
+    const over = doors();
+    await chargeTheRunHere(
+      { ...over, handOver: lookedAtAround(over.handOver, looks) },
+      { order: anOrder(103n, 104n, '2'), proposalId: 'prp_theRunAAAAAA', vouched: V1 }
+    );
+    /* RED WHEN: a charge not made is taken as made, or one made is paid a fee for again. */
+    expect(looks).toEqual([[false, true]]);
   });
 
   it('A VAULT WITH NO POLICY IS PAID AS IT ALWAYS WAS: NOTHING IS BUILT OR SENT', async () => {

@@ -125,8 +125,8 @@ export { type CommitteeInstallRefusal, committeeInstallRefusals, whyNotInstallab
  * write, and every refusal is a named code. The kind is read after everything common. */
 export function parseAsk(raw: unknown, observedOrigin: string, now: number): Ask {
   const { body, asking } = common(raw, observedOrigin, now);
-  // No kind of ask may name an address, so it is refused before the kind is read, as `origin` is; a want naming one is
-  // `wantsOf`'s.
+  // No kind of ask may name an address, so one that does is refused before its kind is read, as `origin` is. `wantsOf`
+  // refuses an address named in a want.
   if ('address' in body) {
     throw new RequestError(
       'proposes-an-address',
@@ -565,8 +565,8 @@ function disclosureAskOf(body: Record<string, unknown>, asking: Asking): Disclos
         'has been shown to them.'
     );
   }
-  // A disclosure answers in the clear over the channel, so an inbox key is refused; with a join's own check, neither
-  // adding nor stripping `kind: 'join'` yields an ask to approve.
+  // A disclosure is answered in the clear over the channel, so an inbox key is refused. A join checks the opposite, so
+  // adding or removing `kind: 'join'` never makes an ask that can be approved.
   if ('inboxPublicKey' in body) {
     throw new RequestError(
       'inbox-key-on-a-disclosure',

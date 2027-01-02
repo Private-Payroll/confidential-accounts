@@ -67,6 +67,7 @@
   "service.prover.notUsed": "Not used: {service}, because {why}. Payments are proved on the device of the signer who pays. An admin can choose again.",
   "service.prover.notUsed.late": "it was not recorded within a day",
   "service.prover.notUsed.recovery": "it was chosen before the company's records were recovered",
+  "service.prover.notUsed.removal": "a signer was removed around the time it was chosen, or after",
   "service.prover.notUsed.over": "it replaced an earlier choice that was never recorded",
   "service.prover.unread": "The company's choice could not be read. Until it can, payments are proved on the device of the signer who pays. Reload the page.",
   "service.prover.before": "A service used before, {service}, may still read what it has seen. It can also read a vault's new private payments and deposits, until that vault has a new secret.",

@@ -31,7 +31,7 @@ export type ManifestStore = (typeof MANIFEST_STORES)[number];
 /** The one record a company's seat directory is, as its entries name it. */
 export const DIRECTORY_RECORD = 'directory';
 
-/** What one entry says: which record, which version, and the digest of what its filer signed. */
+/** What one entry says: which record it names, which version, and the digest of what the record's filer signed. */
 export interface ManifestEntryBody {
   readonly store: ManifestStore;
   /** The store's own kind: a company record's kind, a vault record's name, or the store's name for the other three. */
@@ -54,8 +54,10 @@ export interface ManifestEntry extends ManifestEntryBody {
   readonly filedBy: { readonly publicKey: Hex; readonly signature: Hex };
 }
 
-/** Who held the account as the anchoring seat judged its batch: approvals, signer root (big-endian hex) and each slot's leaf.
- * The `anchor` call refuses unless approvals and root are the account's; the leaves are believed only when they make that root. */
+/**
+ * Who held the account when the anchoring seat judged its batch: the approvals needed, the signer tree's root
+ * (big-endian hex), both checked by the `anchor` call, and each slot's leaf, believed only when they make that root.
+ */
 export interface BatchHolders {
   readonly approvals: number;
   readonly signerRoot: Hex;
@@ -99,7 +101,10 @@ export const manifestPaths = {
   treeProofs: (company: string) => accountPath(company, '/manifest/tree/proofs')
 };
 
-/** A bound on one request to enter entries, not on a batch: a device with more to enter sends several. */
+/**
+ * The most entries one request may carry. It is not the limit of a batch: a device with more to enter sends several
+ * requests.
+ */
 export const ENTRIES_AT_ONCE = 64;
 
 /** A company record's entry: the digest of what `signCompanyFiling` signs. */
@@ -120,8 +125,10 @@ export const vaultRecordEntry = (record: WireRecord, rec: SealedPool): ManifestE
   digest: digestOfBody(filingMessage(record, rec))
 });
 
-/** A run's entry: the digest of what `signRunFiling` signs. A run changes in place, so its version is the count of its
- * entries and the filer names the one after the newest it has seen. */
+/**
+ * A run's entry: the digest of what `signRunFiling` signs. A run is changed in place, so its version is the number of
+ * its entries; the filer uses one more than the newest it has seen.
+ */
 export const runEntry = (company: string, run: RunToFile, version: number): ManifestEntryBody => ({
   store: 'run',
   kind: 'run',
@@ -141,8 +148,10 @@ export const proposalEntry = (company: string, f: ProposalFiling): ManifestEntry
 
 const DIRECTORY_DOMAIN = 'confidential-accounts/directory-filing/v1';
 
-/** A directory version's entry: the digest of the whole filing with the signatures inside it, since none of them is a
- * record filing's own signature. */
+/**
+ * A directory version's entry: the digest of the whole filing, including the signatures inside it, because none of
+ * those is a signature of the kind a record filing has.
+ */
 export const directoryEntry = (filing: DirectoryFiling): ManifestEntryBody => ({
   store: 'directory',
   kind: DIRECTORY_RECORD,
@@ -151,8 +160,10 @@ export const directoryEntry = (filing: DirectoryFiling): ManifestEntryBody => ({
   digest: digestOfBody(canonical({ domain: DIRECTORY_DOMAIN, filing }))
 });
 
-/** What a seat's role must let it file to anchor a batch or witness a directory version: neither is a record filing, and
- * every role but a viewer's may file a proposal. */
+/**
+ * The kind of record a seat's role must be allowed to file before it may anchor a batch or witness a directory version.
+ * Neither of those files a record, so a proposal stands in for both: every role but a viewer's may file one.
+ */
 export const WITNESSED_AS: FiledKind = 'proposal';
 
 /**
@@ -216,7 +227,10 @@ export const signedWithItsEntry = (
   return { ...signed, entry: signManifestEntry(signed.company, companyRecordEntry(signed), signingSecret) };
 };
 
-/** The words that mark an entry refused because a later version of its record is already entered: superseded, never anchored. */
+/**
+ * Words that appear in every refusal of an entry whose record already has a later version entered. Such an entry is
+ * never anchored.
+ */
 export const SUPERSEDED = 'was superseded';
 
 /** Why an entry below a version already entered is never entered: superseded, in words that say what stands. */
@@ -242,8 +256,10 @@ const namesARecord = (store: ManifestStore, kind: string, id: string): boolean =
           ? kind === 'proposal' && PROPOSAL_ID.test(id)
           : kind === DIRECTORY_RECORD && id === DIRECTORY_RECORD;
 
-/** Why this is not an entry of `company`'s manifest signed by its filer, or null when it is one; whose key signed it is
- * the directory's question, asked by the caller. */
+/**
+ * Why this is not an entry of `company`'s manifest signed by its filer, or null when it is. The caller checks in the
+ * directory whose key signed it.
+ */
 export const manifestEntryRefusal = (company: string, value: unknown): string | null => {
   if (value === null || typeof value !== 'object') return 'it is not an entry';
   const store = MANIFEST_STORES.find((x) => 'store' in value && x === value.store);
@@ -281,8 +297,10 @@ export interface DirectoryAsAnchored {
   readonly digests: ReadonlyMap<number, Hex>;
 }
 
-/** What a device may say of one version of a record it read, against what its read holds of the record tree; `never-entered`
- * is a version the anchor passed over, and `past-a-stop` one the read stopped before. */
+/**
+ * What a device may say about one version of a record it read, compared with what it holds of the record tree.
+ * `never-entered` is a version the anchor passed over; `past-a-stop` is one after the point where the read stopped.
+ */
 export type RecordStanding =
   | 'anchored'
   | 'older-than-anchored'
@@ -293,8 +311,10 @@ export type RecordStanding =
   | 'past-a-stop'
   | 'never-entered';
 
-/** One version of a record as a device read it: which record, and the digest of what its filer signed. A run's bytes
- * carry no version, so its version is the one whose entry names those bytes. */
+/**
+ * One version of a record as a device read it: which record, and the digest of what its filer signed. A run carries no
+ * version number, so its version is that of the entry that names those bytes.
+ */
 export interface RecordRead {
   readonly store: ManifestStore;
   readonly kind: string;

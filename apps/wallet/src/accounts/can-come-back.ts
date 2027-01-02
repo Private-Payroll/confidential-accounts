@@ -10,7 +10,7 @@ import { madeAt } from './record-checks.js';
 export interface WaysBack {
   /** When the person last showed that they have the words. */
   readonly words: number | null;
-  /** Where the pieces are, also when too many of them are lost. */
+  /** Where the pieces are, even when too many of them are lost. */
   readonly pieces: SecuredSetup | null;
   /** When pieces brought the wallet here. */
   readonly piecesUsed: number | null;

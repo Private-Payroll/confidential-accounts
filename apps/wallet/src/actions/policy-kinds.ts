@@ -1,5 +1,7 @@
-/** A vault's spending policy, and the approvals any policy change needs, as kinds of the one approval. A policy's terms are
- * this wallet's own reading of the record the proposal commits to, never the page's, and exactly those are approved. */
+/**
+ * A vault's spending policy, and the approvals any policy change needs, as two kinds of proposal. What is shown and
+ * approved is what this wallet read from the record the proposal names, never what the page says.
+ */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import {
   type Asset,
@@ -87,7 +89,7 @@ const daysOf = (seconds: string): string => {
   return rest === '00' ? whole : `${whole}.${rest}`;
 };
 
-/** The lines naming the vault a policy is for, by the name the company's records hold, and its currency. */
+/** The lines naming the policy's vault, by the name in the company's records, and its currency. */
 export const policyVaultShown = (token: string, named: VaultInfoRead): Words[] => [
   vaultNamedLine(named),
   { key: 'act.approve-policy.shown.policy', values: { token } }
@@ -128,7 +130,7 @@ export const termsShown = (t: PolicyRead['opening']['terms'], asset: Asset): Wor
         days: daysOf(String(t.periodLength))
       }
     },
-    /* Said beside the limit: carrying the change out starts the running period's total again, whatever was paid in it. */
+    /* Carrying this out starts the period's total again from zero, whatever was already paid in it. */
     { key: 'act.approve-policy.shown.period-starts-again', values: { limit, symbol: asset.symbol } },
     { key: 'act.approve-policy.shown.confirm-period-starts-again' },
     {
@@ -148,15 +150,17 @@ const readShown = (read: PolicyRead, asset: Asset, named: VaultInfoRead): Words[
 const isPolicyRead = (read: unknown): read is PolicyRead =>
   typeof fieldOf(read, 'asset') === 'string' && typeof fieldOf(read, 'chainId') === 'string';
 
-/** What the first step read of a policy, as the approval and the carrying out are handed it; refused when nothing was read. */
+/** The policy the first step read. Refused when nothing was read, or when it belongs to another proposal. */
 const policyReadOf = (round: RoundHere): PolicyRead => {
   const { read } = round;
   if (!isPolicyRead(read) || read.chainId !== round.chainId) throw new StepRefused(why('not-read'));
   return read;
 };
 
-/** The doors the shared code takes a policy change through: every change's, with the spending policies read, filed only with
- * `files`, and the seats under a raised removal, refused when they cannot be read in full. */
+/**
+ * What the shared code changes a policy through. Policies are filed only with `files`, and a raised removal that cannot
+ * be read in full refuses the change.
+ */
 export const policyDoorsFor = (
   r: CompanyReach,
   reach: Pick<PolicyKindsReach, 'pause' | 'waitMs' | 'everyMs'>,
@@ -176,7 +180,9 @@ export const policyDoorsFor = (
   };
 };
 
-/** A refusal of the shared code's, or one that stopped after something was handed over to be sent, in this kind's words. */
+/**
+ * Ends the step in this kind's words: the shared code's refusal, or a stop after something was handed over to be sent.
+ */
 const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   if (
     e instanceof StepRefused ||
@@ -192,7 +198,7 @@ const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   );
 };
 
-/** The carrying out at the bar: the shared code, asked only to carry out, answers done or nothing was sent. */
+/** Refuses when the shared code did not carry the change out. It was asked to do nothing else, so nothing was sent. */
 const carriedOr = (out: GovernedOutcome): void => {
   if (out.state !== 'done') {
     throw Object.assign(
@@ -204,8 +210,10 @@ const carriedOr = (out: GovernedOutcome): void => {
   }
 };
 
-/** One vault's spending policy for one currency: read with the seat's keys in the first step, confirmed as read, and
- * approved and carried out only while the proposal still sets those terms, at the seat bar. */
+/**
+ * A vault's spending policy for one currency. The first step reads it with the seat's keys and the person confirms it;
+ * it is then approved and carried out only while the proposal still sets those terms.
+ */
 export function spendingPolicyKind(reach: PolicyKindsReach): ProposalKind {
   const registry = reach.assets ?? theAssets;
   const vaultOf = (intent: ActIntent): string => (intent.fields['vault'] ?? '').toLowerCase();
@@ -311,8 +319,8 @@ const barRefusal = (bar: number, seats: number): string | null =>
     : null;
 
 /**
- * A bar handed to the shared code, refused first while it is more than the seats the chain holds, and checked against
- * the seats again before every send: raised, approved or carried out as `steps` say.
+ * Raises, approves or carries out a change of the approvals a policy change needs, as `steps` says. Refused when it is
+ * more than the seats the chain holds, which is checked again before every send.
  */
 export const policyBarOnDevice = async (
   reach: Pick<PolicyKindsReach, 'pause' | 'waitMs' | 'everyMs'>,
@@ -342,8 +350,10 @@ export const policyBarOnDevice = async (
   );
 };
 
-/** The approvals any change to a spending policy needs: refused unless the proposal sets the number shown, and while that
- * is more than the seats the chain holds. Judged at the seat bar. */
+/**
+ * The approvals any policy change needs. Refused when the proposal sets another number than the one shown, or more than
+ * the seats the chain holds.
+ */
 export function policyBarKind(reach: PolicyKindsReach): ProposalKind {
   const barOf = (intent: ActIntent): number => {
     const f = intent.fields['bar'] ?? '';

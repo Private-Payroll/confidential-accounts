@@ -192,7 +192,7 @@ export class WalletCache {
     };
     const db = await openDatabase(this.#factory, opening);
     if (missing(db).length === 0) return db;
-    // A product that names one more store is given it by a version of its own.
+    // When a product names a store the database lacks, the store is added by raising the database's version.
     const version = db.version + 1;
     db.close();
     return openDatabase(this.#factory, { ...opening, version });

@@ -28,8 +28,10 @@ import { proposalsAndSeatsOf } from './proposals-and-seats-read.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/** Sending a seated signer's invitation again when their inviter left: the same terms signed by this seat, under a
- * link only this window shows. It gives no new seat; refused before signing when this seat may not invite. */
+/**
+ * Sends a seated signer their invitation again after the person who invited them left. The terms are the same, now
+ * signed by this seat, and only this window shows the link. It gives no new seat.
+ */
 
 /** What the re-issue reads the company with: the wallet's own chain and builder. */
 export interface ReissueInvitationReach {

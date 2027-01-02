@@ -41,8 +41,10 @@ async function anotherIsServed(): Promise<boolean> {
   }
 }
 
-/** Loads a framed page again when the ask named by `asked` finds another wallet served since, or wallets it can read no more: loaded
- * afresh it is asked again. True while it looks. A page that never could read its wallets says why instead. */
+/**
+ * Loads a framed page again when `asked` arrives and a newer wallet is served, or this page can no longer read its
+ * wallets; the fresh page is asked again. True while it checks. A page that never could read them shows why.
+ */
 export function useFreshWhenAsked(phase: Phase['name'], asked: string | null, loadAgain: () => void): boolean {
   const [lookedFor, setLookedFor] = useState<string | null>(null);
   useEffect(() => {

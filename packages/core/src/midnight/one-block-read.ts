@@ -1,4 +1,6 @@
-/** The vault and its account, and the company's account alone, read at one block, and the base64 form each crosses in. */
+/**
+ * Reads a vault and its account, or the account alone, at one block, and gives the base64 form in which each is sent.
+ */
 import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 
 import { fromBase64, toBase64 } from '../core/base64-bytes.js';
@@ -40,8 +42,10 @@ export interface AccountCallChainOnTheWire {
 /** The part of the indexer's reader that names a block and reads contracts as of it, as the package declares it. */
 export type BlockReader = Pick<PublicDataProvider, 'queryBlock' | 'queryZSwapAndContractState' | 'queryContractState'>;
 
-/** Both contracts and the commitment tree at one block, since the vault's call reads the account inside its circuit; null when the
- * indexer names no block or holds either contract at none. */
+/**
+ * Both contracts and the commitment tree at one block, because the vault's call reads the account inside its circuit.
+ * Null when the indexer names no block, or holds one of the two contracts at no state there.
+ */
 export async function atOneBlockOver(r: BlockReader, vault: string, account: string): Promise<VaultAtOneBlock | null> {
   const block = await r.queryBlock();
   if (block === null) return null;
@@ -61,8 +65,8 @@ export async function atOneBlockOver(r: BlockReader, vault: string, account: str
 }
 
 /**
- * A contract's state AT the block `newest` names, with that block's own time, epoch ms: the block is named first and the
- * state read as of it, so the two are one block's. Null when no block is named or it holds no such contract.
+ * A contract's state at the block `newest` names, with that block's own time in epoch ms. The block is named first and
+ * the state is read as of it, so both belong to one block. Null when no block is named or it holds no such contract.
  */
 export async function contractAtATimedBlock(
   newest: () => Promise<{ readonly hash: string; readonly time: number } | null>,
@@ -85,7 +89,10 @@ export interface AccountAtOneBlock {
   readonly parameters: StatesRead['ledgerParameters'];
 }
 
-/** The account and the ledger's parameters at the newest block named; null when the indexer names none or holds the account at none. */
+/**
+ * The account and the ledger's parameters at the newest block. Null when the indexer names no block, or does not hold
+ * the account there.
+ */
 export async function accountAtOneBlockOver(r: BlockReader, account: string): Promise<AccountAtOneBlock | null> {
   const block = await r.queryBlock();
   if (block === null) return null;

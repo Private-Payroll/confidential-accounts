@@ -1,4 +1,4 @@
-/** What the product asks of a ledger: the account's records and status, and the writes it sends and watches. */
+/** What the product asks of a ledger: the account's records and status, and the fee it adds to what a signer's wallet sends. */
 
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 
@@ -8,7 +8,7 @@ import type { AssetId } from './assets.js';
 import type { Hex, Sealed } from './crypto.js';
 import type { WiringName } from './provenance.js';
 
-/** A transaction handed to the chain; `transactionHash` is set when the fee was paid again and another transaction was sent. */
+/** A transaction a ledger answers for: its reference and when it was made. No ledger here sets `transactionHash`. */
 export interface TxRef {
   ref: string;
   at: string;
@@ -30,17 +30,25 @@ export interface SealedStateAt {
   sealed: Sealed;
 }
 
-/** The change a proposal makes rather than the state it results in, so a deposit made during a round is not discarded. */
+/** The change a proposal makes, not the state it leads to, so that a deposit made while it is open is not lost. */
 export interface StateChange {
-  /** The asset that moves; nothing opens the change commitment, so the payout leaf's token is what refuses another token. */
+  /**
+   * The asset that moves. Nothing opens the change commitment, so what refuses another token is the token in the payout
+   * leaf.
+   */
   asset: AssetId;
   /** How much leaves the account, in `asset`'s smallest unit; zero for every governance round. */
   amount: bigint;
   /** Digest over the entries this change appends to the log. */
   batchDigest: Hex;
-  /** The proposal's salt: every governance circuit recomputes the proposal's id from it, so it travels in the sealed payload. */
+  /**
+   * The proposal's salt. Every governance circuit works out the proposal's id from it again, so it is carried in the
+   * sealed payload.
+   */
   salt: Hex;
-  /** A payroll run's records head and random value, from which its salt is made; absent on every other proposal. */
+  /**
+   * For a payroll run only: the records head its device checked and a random value, from which the run's salt is made.
+   */
   vouched?: Vouched;
 }
 
@@ -90,7 +98,7 @@ export interface SignerRef {
 export interface AccountOpening {
   /**
    * The blinded leaves of the founding signers, `[0]` the founding signer; both ledgers refuse an empty array.
-   * `MidnightLedger.open` seats only the first and refuses more: every later seat comes from an invitation.
+   * `MidnightLedger.open` always refuses: a signer's wallet deploys the account, and later seats come from invitations.
    */
   signerLeaves: Hex[];
   threshold: number;
@@ -141,7 +149,7 @@ export interface PaymentsAmong {
 
 /** An account on a ledger: its opening, its reads, and the fee added to what a signer's wallet sends, on simulation and chain. */
 export interface Ledger {
-  /** Brings the account into being. On Midnight, deploying the contract. */
+  /** Brings the account into being. On Midnight it refuses, as a signer's wallet deploys the contract. */
   open(accountId: string, opening: AccountOpening): Promise<TxRef>;
 
   /**
@@ -154,8 +162,8 @@ export interface Ledger {
   status(accountId: string): Promise<LedgerStatus | null>;
 
   /**
-   * Which of a run's payout leaves have been paid, or null when the account is not on this ledger.
-   * A read, never an authorisation: the contract is what refuses paying a payee twice.
+   * Which of a run's payout leaves have been paid, or null when the account is not on this ledger. This only reads:
+   * what stops a payee being paid twice is the contract.
    */
   paidAmong(accountId: string, leaves: Hex[]): Promise<PaymentsAmong | null>;
 

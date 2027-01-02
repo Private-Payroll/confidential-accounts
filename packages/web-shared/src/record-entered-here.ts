@@ -158,8 +158,8 @@ const signedHere = async (
 };
 
 /**
- * The entries of what one seat files for a company, over the manifest of its view. `stops` says why this seat files
- * nothing more, or null, or throws `SeatFilesNothingNow` where that is not known: what a leaving seat files is past its boundary.
+ * Signs and enters what one seat files for a company, through its view's manifest. `stops` says why this seat files
+ * nothing more, or null, and throws `SeatFilesNothingNow` when unknown. A leaving seat's filings would not be believed.
  */
 export const recordsEnteredFor = (
   manifest: ManifestService,

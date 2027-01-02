@@ -52,8 +52,8 @@ const keysOf = (v: Readonly<Record<string, unknown>>): string => Object.keys(v).
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
 
 /**
- * The choice `value` says, or null when it says none a company can make. A hosted service this build does not list is
- * still the company's choice: it cannot be reached, which is said where a payment asks it.
+ * The choice `value` holds, or null when it is not one a company can make. A hosted service that this build does not
+ * list is still a valid choice; that it cannot be reached is said when a payment asks for it.
  */
 export const companyProverOf = (value: unknown): CompanyProver | null => {
   if (!isRecord(value)) return null;
@@ -71,9 +71,14 @@ export const companyProverOf = (value: unknown): CompanyProver | null => {
 /** What an admin signs when they choose. */
 export interface ProverChoice {
   readonly choice: CompanyProver;
-  /** The chain's time as it was signed, in milliseconds: a service counts only if it is anchored close to it. */
+  /**
+   * The chain's time at signing, in milliseconds. A service counts only when its choice is anchored soon after this.
+   */
   readonly signedAt: number;
-  /** The digest of the version it was chosen over, null for the first: an old choice shown after another names another. */
+  /**
+   * The digest of the version this choice replaces, or null for the first. An old choice brought back after a newer one
+   * names the wrong version here, so it does not count.
+   */
   readonly over: Hex | null;
 }
 

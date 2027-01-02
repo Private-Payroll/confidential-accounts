@@ -81,14 +81,17 @@ const seatOfHere = (here: DirectoryBelieved, held: HeldAsAnchored) => {
   };
 };
 
-/** **WHERE A DEVICE NEW TO THE COMPANY STARTS CHECKING**, and, for a vouched head, the record the run's approvers vouched with: it must prove into the root reached. */
+/**
+ * Where a device new to the company starts checking. For a head vouched for by a run, `holds` is the record its
+ * approvers vouched with, which must prove into the root reached.
+ */
 export interface StartHere {
   readonly from: CheckedHead;
   readonly said: StartedFrom;
   readonly holds?: { readonly name: RecordName; readonly digest: Hex };
 }
 
-/** What a device keeps from the moment it starts at `start`: that head alone, its seq the first of its heads. */
+/** What a device keeps at the moment it starts at `start`: that one head, as the first of its heads. */
 const keptAt = (start: StartHere): CheckedHeads => ({
   latest: start.from,
   fromZero: null,
@@ -279,6 +282,7 @@ async function heldFrom(
     },
     landedOf: heads.landedOf,
     lastRecovery: landed.filter((l) => l.recovered === true).at(-1)?.at ?? null,
+    lastRemoval: now.lastRemoval,
     ...(stop !== null && servedShort !== undefined ? { directoryServed: servedShort } : {})
   };
   return { landed, now, here, records, pending: new Set(pending.map(entryIdOf)) };
@@ -296,8 +300,8 @@ export const newestWaitingOf = (
 };
 
 /**
- * What is not yet anchored of the entries waiting: at each version of an asked record newer than its leaf, the entry this
- * page filed there if listed (`own`), else the first by a seat that may file it now, none past its raised boundary.
+ * The entries not anchored yet, at most one for each version of an asked record newer than its leaf: this page's own
+ * (`own`) where the service lists it, else the first by a seat that may file now. None past a leaving seat's boundary.
  */
 const waitingAmong = (
   pending: readonly ManifestEntry[],

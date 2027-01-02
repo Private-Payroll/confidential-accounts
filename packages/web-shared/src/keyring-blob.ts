@@ -67,8 +67,10 @@ const RETIRED = new Set(['rostersBelieved']);
 
 const fields = z.record(z.string(), z.unknown());
 
-/** What of saved keys did not read, kept exactly as it was so every later write carries it unchanged: entries by part
- * and name, and whole parts that are not the shape their part has. */
+/**
+ * The parts of saved keys that could not be read, kept exactly as they were so every later write carries them
+ * unchanged: single entries by part and name, and whole parts with the wrong shape.
+ */
 export interface UnreadParts {
   readonly entries: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly fields: Readonly<Record<string, unknown>>;
@@ -396,8 +398,10 @@ const publishedOf = (s: ServedKeys, key: Hex): boolean =>
   inboxPublicKey(key, s.accountId).toLowerCase() === s.inboxPublicKey.toLowerCase() ||
   (s.keyChecks ?? []).some((c) => keyCheckOf(s.accountId, c.epoch, key) === c.check.toLowerCase());
 
-/** Each company's viewing key, opened with the seat's wrapping secret and given only when it is one the company published
- * (`publishedOf`), so the page cannot have the wallet open anything else for it. */
+/**
+ * Each company's viewing key, opened with the seat's wrapping secret. It is given only when it is a key that company
+ * published (`publishedOf`), so a page cannot have the wallet open anything else.
+ */
 export function servedKeysOpenedFrom(k: Keyring, served: readonly ServedKeys[]): Record<string, Hex> {
   const out: Record<string, Hex> = {};
   for (const s of served) {
@@ -424,8 +428,10 @@ interface CreationTidy {
   readonly what: 'aside' | 'forget';
 }
 
-/** The page's asked changes to creations, made only where the saved keys agree: set aside keeps its keys and its account,
- * and a drop is made only where nothing was signed or recorded. Returns `k` itself when nothing changed. */
+/**
+ * Makes the page's asked changes to creations, only where the saved keys agree. One set aside keeps its keys and
+ * account; one is dropped only when nothing was signed or recorded for it. Returns `k` itself when nothing changed.
+ */
 export function tidiedWith(k: Keyring, tidy: readonly CreationTidy[]): Keyring {
   let next = k;
   for (const t of tidy) {

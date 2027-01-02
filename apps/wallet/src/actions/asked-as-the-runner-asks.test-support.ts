@@ -38,6 +38,7 @@ export const askedAsTheRunnerAsks = (
     deadline: 1,
     latched: () => null,
     closed: () => false,
+    close: () => undefined,
     handedOver: () => handedOver,
     where: () => 'a step under test',
     log: () => undefined

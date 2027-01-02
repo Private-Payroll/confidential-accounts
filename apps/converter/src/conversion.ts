@@ -15,7 +15,10 @@ import {
   type Way
 } from './wallets/wallet.js';
 
-/** A record in this browser that cannot be read. While it is there, nothing new of its token starts that way in that wallet. */
+/**
+ * A kept payment that this browser cannot read. While it is there, no new payment of that token, in that direction, can
+ * start with that wallet.
+ */
 export interface UnreadRecord {
   readonly wallet: WalletName;
   readonly way: Way;
@@ -37,11 +40,16 @@ export type Unfinished =
 /** What the page is doing with a conversion, or what became of the last one it was asked about. */
 export type Now =
   | { readonly of: 'idle' }
-  /** `what` is the conversion asked about, or what the person settled on where it is only now being kept. */
+  /**
+   * `what` is the conversion being asked about. For a new payment that is not kept yet, it is what the person chose on
+   * the form.
+   */
   | { readonly of: 'running'; readonly what: Wanted | Conversion; readonly step: RunStep }
   | { readonly of: 'ended'; readonly what: Wanted | Conversion; readonly end: ConversionEnd };
 
-/** The one state the screens draw. A new object at each change, so it can be handed to `useSyncExternalStore`. */
+/**
+ * The one state the screens draw. Each change makes a new object, because `useSyncExternalStore` compares by identity.
+ */
 export interface ConversionState {
   readonly now: Now;
   readonly unfinished: Unfinished;
@@ -49,20 +57,32 @@ export interface ConversionState {
   readonly converted: readonly string[];
 }
 
-/** Each call is one press. None throws: what went wrong is in the state. A call made while one runs does nothing. */
+/**
+ * Each call answers one press. None of them throws: what went wrong is in the state. While one runs, `start` and `next`
+ * do nothing.
+ */
 export interface Conversions {
   readonly state: () => ConversionState;
   /** Calls `changed` at each change of the state, and returns the way to stop. */
   readonly watch: (changed: () => void) => () => void;
   /** Reads what this browser keeps. Call it when the page opens, and again where another tab may have changed it. */
   readonly read: () => Promise<void>;
-  /** Starts a new payment. One of the same token, way and wallet that is unfinished stops it. */
+  /**
+   * Starts a new payment. It is refused while an earlier payment of the same token, in the same direction and wallet,
+   * is unfinished.
+   */
   readonly start: (wallet: PageWallet, wanted: Wanted) => Promise<void>;
-  /** Does what its end offered: `same` sends this very payment again, `look` only asks, `clear` lets go of it. */
+  /**
+   * Does what the last end offered. `same` sends this same payment again, `look` only asks what became of it, and
+   * `clear` stops keeping it as unfinished.
+   */
   readonly next: (wallet: PageWallet, conversion: Conversion, what: Exclude<Next, 'new'>) => Promise<void>;
-  /** Stops waiting for the one that runs. It may go on in the wallet, so the page then only offers to look for it. */
+  /**
+   * Stops waiting for the payment that is running. The wallet may still finish it, so the page then offers only to look
+   * for it.
+   */
   readonly stopWaiting: () => void;
-  /** Puts the end away, back to the form. Nothing that is unfinished is forgotten by it. */
+  /** Takes the end off the screen and shows the form again. An unfinished payment stays kept. */
   readonly done: () => void;
 }
 
@@ -86,14 +106,17 @@ export function conversions(): Conversions {
       /* Said on the screen as a record that cannot be read, which stops every new payment. */
       return null;
     });
-    /* A read that a later one overtook says nothing. */
+    /* A later read has started since, so this older answer is dropped. */
     if (mine !== reads) return;
     if (kept === null) return set({ unfinished: { of: 'not-read' } });
     const { unfinished, notRead, converted } = kept;
     return set({ unfinished: { of: 'read', conversions: unfinished, notRead }, converted });
   };
 
-  /* The run that is on screen. One the person stopped waiting for goes on and is no longer it. */
+  /*
+   * Counts runs, so that only the newest one draws on the screen. A run the person stopped waiting for goes on, but no
+   * longer draws.
+   */
   let shown = 0;
   const run = async (what: Wanted | Conversion, go: (running: Running) => Promise<Asked>): Promise<void> => {
     if (state.now.of === 'running') return;
@@ -112,7 +135,10 @@ export function conversions(): Conversions {
     }).catch(() => ({ conversion: null, end: endOf('not-known', null, ['look']) }));
     if (conversion !== null) about = conversion;
     await read();
-    /* What was learned after the person stopped waiting still replaces "we cannot tell yet" of the same payment. */
+    /*
+     * If the person stopped waiting, the screen says "we cannot tell yet". What is learned later about that same
+     * payment still replaces it.
+     */
     if (mine === shown || (isKept(about) && isAbout(state.now, about))) set({ now: { of: 'ended', what: about, end } });
   };
 
@@ -152,7 +178,7 @@ export function conversions(): Conversions {
     },
     stopWaiting: () => {
       const { now } = state;
-      /* Before it is kept nothing was asked, and there is nothing yet to look for. */
+      /* Before the payment is kept, nothing has been asked of the wallet, so there is nothing to look for. */
       if (now.of !== 'running' || !isKept(now.what)) return;
       shown += 1;
       set({ now: { of: 'ended', what: now.what, end: endOf('not-known', 'stopped-waiting', ['look']) } });

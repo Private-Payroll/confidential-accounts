@@ -101,7 +101,9 @@ export class InvitationAt {
     const filed = await this.write(async (s): Promise<SeatRequestRefused | 'filed'> => {
       const seats = await seatsOf(s);
       if (seats === null) return 'not-found';
-      /* Nobody is ever taken off the members, so the caller says when the chain holds no seat of this one. */
+      /*
+       * Nobody is ever taken off the members here, so the caller must say when the chain holds no seat for this person.
+       */
       const listed = seatIsGone ? { ...seats, memberUserIds: [] } : seats;
       if (alreadyOnTheCompany(listed, pending.userId)) return 'already-on-this-account';
       await writePart(s, 'pendingSigners', [...seats.pendingSigners, pending], seats.pendingVersion);

@@ -13,7 +13,7 @@ export function WalletWindow({ onClose }: { onClose: () => void }) {
   const t = useText();
   const [state, setState] = useState(walletFrameState);
   const shown = state !== 'away';
-  /* The action has ended and the wallet is left open to be read: nothing is asked for any more. */
+  /* The action has ended and the window stays open to be read. Nothing more can be approved in it. */
   const over = state === 'over';
   const place = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -34,7 +34,10 @@ export function WalletWindow({ onClose }: { onClose: () => void }) {
     if (inside instanceof HTMLElement) inside.focus();
     return () => {
       if (was instanceof HTMLElement && was !== document.body) was.focus();
-      /* What opened the window may be gone or switched off: on to the heading of what the page now shows. */
+      /*
+       * What opened the window may be gone or disabled by now. Then the focus goes to the heading of what the page
+       * shows.
+       */
       if (document.activeElement !== was || was === document.body)
         document.querySelector<HTMLElement>('main h1')?.focus();
     };

@@ -54,7 +54,7 @@ const sealBuilt = async <K, I, U extends CreationUpdate>(
   return built.tx;
 };
 
-/** Seals what is owed, waits until the chain shows it, and only then lets go of what was kept of the creation. */
+/** Seals what is still owed and waits until the chain shows it. Only then is the saved creation dropped. */
 export const foundingSealed = async <K, I, U extends CreationUpdate>(run: CreationRun<K, I, U>): Promise<void> => {
   const { reach, ctx, f } = run;
   const at = await standingOf(run);
@@ -65,7 +65,7 @@ export const foundingSealed = async <K, I, U extends CreationUpdate>(run: Creati
     await sentFromHere(run, tx, call, await chainClock(reach, at.account), sealed);
     while (!(await sealed())) await reach.pause(LOOK_AGAIN_MS, ctx.signal);
   }
-  /* A creation our service never held stays kept, so the next opening hands it over again. */
+  /* A creation our service never recorded stays saved, so the next press hands it over again. */
   if (isBuilt(f.creation) && !f.creation.recorded)
     await recordedWithUs(run, f.creation, { onTheChain: true, carriedAgain: false });
   if (f.creation.recorded) await ctx.keyring!.keep((k) => withoutCreation(k, f.creation.accountId));

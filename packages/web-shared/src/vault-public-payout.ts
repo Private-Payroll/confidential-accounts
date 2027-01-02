@@ -122,7 +122,8 @@ async function paidPublicly(
       handedOver(doors.handOver, {
         tx: built.tx,
         call: { kind: 'public-payout', contract: vault, circuit: 'payoutUnshielded', account: doors.account },
-        before: THE_CHAIN_IS_THE_RECORD
+        before: THE_CHAIN_IS_THE_RECORD,
+        shown: () => recordedAsPaid(doors, vault, payment)
       })
     );
   } catch (e) {

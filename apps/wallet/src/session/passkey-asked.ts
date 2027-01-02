@@ -6,11 +6,17 @@ import { usePasskey as askPasskey } from 'midnight-identity/browser';
 import { ORIGIN, RP_ID } from '../page-origin.js';
 import { FRAMED_BY } from './framed-by.js';
 
-/** The answer of a passkey asked for by name: an authenticator may then leave out whose it is, and the name says it. */
+/**
+ * Fills in whose passkey it is when it was asked for by its id: an authenticator may then leave that out, and the id
+ * already says it.
+ */
 const saidWhose = (assertion: AssertionInput, passkey: Passkey, named: boolean): AssertionInput =>
   named && assertion.userHandle === null ? { ...assertion, userHandle: passkey.personHandle } : assertion;
 
-/** The ways to reach each. One that a cloud copies may be on another device than the one it was made on, so it is offered every way. */
+/**
+ * The ways to reach each passkey. One that a cloud copies may be on another device by now, so no ways are given for it
+ * and the browser offers every one.
+ */
 const waysOf = (offered: readonly Passkey[]): Readonly<Record<string, readonly string[]>> =>
   Object.fromEntries(offered.filter((p) => !p.syncsToACloud).map((p) => [p.credentialId, p.transports]));
 

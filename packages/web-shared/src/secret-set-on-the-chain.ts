@@ -24,20 +24,20 @@ export function removalsWhenTheSecretWasSet(
   commitment: string
 ): number {
   const wanted = commitment.toLowerCase();
-  const set = steps.vault.find((s) => s.succeeded && hex(read.vault(s.state).nonceCommitment) === wanted);
+  const set = steps.vault.find((s) => hex(read.vault(s.state).nonceCommitment) === wanted);
   if (set === undefined) {
     throw new Error(
       "the vault's history at the indexer your wallet names does not yet show its secret being set. Try again shortly."
     );
   }
-  const before = steps.account.filter((s) => s.succeeded && s.block.height < set.block.height).at(-1);
+  const before = steps.account.filter((s) => s.block.height < set.block.height).at(-1);
   if (before === undefined) {
     throw new Error(
       "the account's history at the indexer your wallet names does not reach back to when the vault's secret was set. Try again shortly."
     );
   }
   const was = read.account(before.state);
-  const after = steps.account.filter((s) => s.succeeded && s.block.height === set.block.height).at(-1);
+  const after = steps.account.filter((s) => s.block.height === set.block.height).at(-1);
   if (after === undefined) {
     throw new Error(
       "the account's history at the indexer your wallet names does not show the block the vault's secret was set in, so who was seated then was not read. Try again shortly."

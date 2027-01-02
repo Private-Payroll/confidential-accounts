@@ -54,7 +54,10 @@ const keySaid = (k: { readonly value: string }): string => `${k.value.slice(0, 1
 const isSignatureList = (v: unknown): v is NonNullable<ProposalFile['signatures']> =>
   Array.isArray(v) && signatureListRefusal(v) === null;
 
-/** What our service keeps of the change and its signatures, as it gave it: every part is checked against the chain. */
+/**
+ * The change and its signatures as our service returned them. Nothing here is trusted yet: every part is checked
+ * against the chain.
+ */
 async function keptWithUs(
   ctx: StepContext,
   record: string,

@@ -129,7 +129,7 @@ export type PrivateForm = { readonly of: 'available' } | { readonly of: 'not-yet
 export function privateForm(asset: Asset): PrivateForm {
   /* Available means the asset has a private token; whether a vault holds any is asked at payment. */
   if (ledgerFormOf(asset, 'shielded').of === 'token') return { of: 'available' };
-  /* `why` says what the public side costs and promises nothing: no converter is deployed. */
+  /* `why` says what the public side costs. */
   return {
     of: 'not-yet',
     why: `${asset.symbol} can only be paid publicly. Anyone can read the recipient's address and the amount.`

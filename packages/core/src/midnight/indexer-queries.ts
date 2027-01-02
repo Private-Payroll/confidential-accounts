@@ -16,6 +16,7 @@ import {
   theQuestionCannotBeAsked,
   type VaultTransactions
 } from './note-index.js';
+import { type PartResult, partResultsIn } from './part-results.js';
 
 /** What the indexer answers a query with, nothing in it checked. */
 interface Answered<Data> {
@@ -156,15 +157,17 @@ async function servedEventsOf(where: string, served: unknown): Promise<ServedEve
   });
 }
 
-/** One transaction found by an identifier this device worked out itself from its parts. Binding it and adding the fee
- * leave those as they were, so a page finds the very one its wallet signed without being told its hash. */
+/**
+ * One transaction, found by an identifier this device worked out from the transaction's parts. Binding it and adding
+ * its fee leave those unchanged, so a page finds what its own wallet signed without being told the hash.
+ */
 export interface TransactionByIdentifier {
   /** The hash of the transaction as the chain finalised it, fee and all. */
   readonly hash: string;
   /** `SUCCESS`, `PARTIAL_SUCCESS` or `FAILURE` as the indexer reports it; null when it reports none. */
   readonly status: string | null;
   /** Each part's own result, which the indexer reports for a partial success only; null when it reports none. */
-  readonly segments: readonly { readonly id: number; readonly success: boolean }[] | null;
+  readonly segments: readonly PartResult[] | null;
   /** Every contract the transaction called or deployed, and the circuit it called (null for a deploy). */
   readonly calls: readonly { readonly address: string; readonly entryPoint: string | null }[];
 }
@@ -217,14 +220,7 @@ export function indexerTransactionsByIdentifier(
       return txs.map((tx: ListedTransaction | null): TransactionByIdentifier => ({
         hash: bare(String(tx?.hash ?? '')),
         status: typeof tx?.transactionResult?.status === 'string' ? tx.transactionResult.status : null,
-        segments: Array.isArray(tx?.transactionResult?.segments)
-          ? tx.transactionResult.segments
-              .filter(
-                (g: { id?: unknown; success?: unknown } | null): g is { id: number; success: boolean } =>
-                  Number.isInteger(g?.id) && typeof g?.success === 'boolean'
-              )
-              .map((g) => ({ id: g.id, success: g.success }))
-          : null,
+        segments: partResultsIn(tx?.transactionResult?.segments),
         calls: Array.isArray(tx?.contractActions)
           ? tx.contractActions.map((a: { address?: unknown; entryPoint?: unknown } | null) => ({
               address: bare(String(a?.address ?? '')),
@@ -251,8 +247,10 @@ export const theGlobalSocket = (url: string, protocol: string): IndexerSocket =>
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the global socket, of which only this part is used
   new WebSocket(url, protocol) as IndexerSocket;
 
-/** Every transaction that acted on a vault, whole only once the newest, asked for over HTTP, has come past on the
- * subscription. A list short of it is an error: it would deny a note the chain holds. */
+/**
+ * Every transaction that acted on a vault. The list is complete only once the newest transaction, asked for over HTTP,
+ * has appeared on the subscription; anything shorter is an error, because it could deny a note the chain holds.
+ */
 export function indexerVaultTransactions(
   indexerUrl: string,
   indexerWsUrl: string,
@@ -290,8 +288,10 @@ export function indexerVaultTransactions(
   };
 }
 
-/** How many vaults' histories one request asks: the indexer's default query complexity (200) over the seven fields
- * each vault's part of the request names. */
+/**
+ * How many vaults' histories are asked for in one request: the indexer's default limit on query complexity, 200,
+ * divided by the seven fields each vault adds to the request.
+ */
 export const HISTORIES_AT_ONCE = 28;
 
 /** The most actions asked for one contract in a query; the indexer may list fewer, newest first. */
@@ -299,8 +299,10 @@ export const ACTIONS_LISTED = 500;
 
 /** Every transaction that acted on each of many vaults, with its zswap events, asked in one request. */
 export interface VaultHistories {
-  /** For each vault, the zswap events of every transaction that acted on it, or null where one request cannot vouch
-   * the list is whole. Throws `NoteIndexUnaskable` or `NoteIndexUnreadable`. */
+  /**
+   * For each vault, the zswap events of every transaction that acted on it, or null when one request cannot show that
+   * the list is complete. Throws `NoteIndexUnaskable` or `NoteIndexUnreadable`.
+   */
   eventsOfEvery(vaults: readonly Hex[]): Promise<readonly (readonly ServedEvent[] | null)[]>;
 }
 

@@ -2,7 +2,7 @@
 /** A deposit and a fee paid in the worker, as the actions ask for them: who holds the coins, and what is told of an end. */
 import { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { finishedFrom, withItsFeeAdded } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { MayStillLand } from 'vaults-web-shared/hand-over.js';
@@ -27,8 +27,10 @@ import { type WalletWorker, walletWorker } from './wallet-worker-client.js';
 /** Whether the services a wallet is opened over can be reached. */
 let opens: boolean;
 
-/* A deposit needs a proven call and a fee needs DUST, which the wallet on the stand-in has not: both choose public coins here,
- * by the running wallet, and leave by the same door. */
+/*
+ * The stand-in wallet holds no DUST and no proven call, which a fee and a deposit need. So both are stood in for here
+ * by a choice of public coins, made by the running wallet and given back or used in the same way.
+ */
 const chosen = async (o: { inHand?: DepositPaid.BalanceDoors['inHand']; facade: () => Promise<unknown> }) => {
   const facade = await o.facade();
   if (!(facade instanceof WalletFacade) || o.inHand === undefined) throw new Error('no running wallet pays');
@@ -226,7 +228,10 @@ describe("a fee paid from the person's own DUST in the worker", () => {
 describe('a call whose fee somebody else was asked to pay', () => {
   const ACCOUNT = 'ac'.repeat(32);
   const call = callsIn([[ACCOUNT, 'approve']]);
-  const paidByThem = { tx: toBase64(withItsFeeAdded(call).serialize()) };
+  /* A payer adds its fee to the bytes it was given. */
+  const paidByThem = (given: string) => ({
+    tx: toBase64(withItsFeeAdded(finishedFrom(fromBase64(given))).serialize())
+  });
   const saysNo = Object.assign(new Error('not now'), { status: 503, error: 'not now', nothingWasSent: true });
   const send = (way: FeeAndSubmit): Promise<void> => {
     const ledger = async () => ({
@@ -245,9 +250,9 @@ describe('a call whose fee somebody else was asked to pay', () => {
 
   it('may still land when the worker dies as they answer', async () => {
     const sending = send({
-      sponsor: async () => {
+      sponsor: async (tx) => {
         workers[0]?.fail('out of memory');
-        return paidByThem;
+        return paidByThem(tx);
       }
     });
     /* RED WHEN: a call they can send is told as not sent, so the action lets go of its record and makes it again. */

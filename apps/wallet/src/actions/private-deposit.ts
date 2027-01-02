@@ -91,7 +91,10 @@ export function depositDoorsFor(
   };
 }
 
-/** A stop whose line in the deposit journal could not be marked as never sent: the stop's own words, the line said after. */
+/**
+ * The refusal for a deposit that stopped and whose line in the deposit journal could not be marked as never sent: the
+ * stop's own words first, then the words about the line.
+ */
 const lineNotEnded = (stop: Words, code: string | undefined): StepRefused =>
   new StepRefused(
     why('line-not-ended', { ...(stop.values ?? {}), stop: stop.key }),
@@ -116,7 +119,7 @@ function saidOf(e: unknown, tell: StepContext['tell']): StepRefused {
     tell({ state: DEPOSIT_STATE.refused });
     return new StepRefused(refusedWords(e, why), e.after.vault);
   }
-  /* Every other stop is one before the deposit left, or of one that never did. */
+  /* Any other stop came before the deposit left this wallet, or is about a deposit that never left. */
   tell({ state: DEPOSIT_STATE.notSent });
   if (e instanceof VaultSecretBeingChanged) return new StepRefused(why('secret-being-changed'));
   if (e instanceof StepRefused) return e;
@@ -178,7 +181,10 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
       const read = keptReach(
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
-      /* The vault's coins kept here as the first step asks: one more at the deposit is another window's, landed since. */
+      /*
+       * The vault's coins kept in this browser when the first step ran. If there is one more when the deposit is made,
+       * another window's deposit has landed since.
+       */
       let coinsBefore: ReadonlySet<string> = new Set();
       const seat: ActionStep = {
         title: { key: 'act.private-deposit.step.seat' },

@@ -74,13 +74,13 @@ const doorsOf = (holders: number, onChain: number, builder: number, indexer: num
 const INVITE_AT_N = [
   { routes: 15, doors: doorsOf(1, 1, 1, 3) },
   { routes: 12, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 48, doors: doorsOf(6, 3, 5, 9) },
+  { routes: 48, doors: doorsOf(6, 3, 5, 10) },
   { routes: 47, doors: doorsOf(5, 3, 6, 5) }
 ];
 const INVITE_AT_2N = [
   { routes: 15, doors: doorsOf(1, 1, 1, 3) },
   { routes: 12, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 48, doors: doorsOf(6, 3, 5, 9) },
+  { routes: 48, doors: doorsOf(6, 3, 5, 10) },
   { routes: 47, doors: doorsOf(5, 3, 6, 5) }
 ];
 const invite = (person: string) =>

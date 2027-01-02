@@ -1,4 +1,7 @@
-/** The apps this wallet takes asks from, and what each may ask. An app is one entry here, known by the address its build setting names. */
+/**
+ * The apps this wallet answers, and what each may ask for. Each app has one entry here, and a build setting gives its
+ * address.
+ */
 import { COMPANY_FIELDS } from './act-ask.js';
 import { type AskKind, RequestError } from './ask-types.js';
 import { buildSetting, embedderFrom, relyingPartyIdFor, sharedSite, SiteRefusal, usableOrigin } from './origin.js';
@@ -8,18 +11,21 @@ const PUBLIC_BALANCES = 'see your public balances';
 const PRIVATE_BALANCES = 'see your private balances';
 const PRIVATE_ADDRESS = 'see your private address';
 
-/* Seeing balances says nothing of seeing an address. */
+/* Permission to see balances does not include permission to see an address. */
 type Permission = typeof PLUG_IN | typeof PUBLIC_BALANCES | typeof PRIVATE_BALANCES | typeof PRIVATE_ADDRESS;
 
 interface App {
   /** The build setting that names the app's address. */
   readonly setting: string;
   readonly may: readonly Permission[];
-  /** The actions this app may ask a person to approve that are its own, by name. No other app may. */
+  /** The actions that belong to this app alone. Only it may ask a person to approve them. */
   readonly approves: readonly string[];
 }
 
-/** The app whose address alone gives the wallet's passkeys their name; every other must share that name. */
+/**
+ * Payroll's address alone decides the name the wallet's passkeys are made for. Every other app's address must share
+ * that name.
+ */
 const PAYROLL: App = {
   setting: 'VITE_APP_ORIGIN',
   may: [PLUG_IN, PUBLIC_BALANCES, PRIVATE_BALANCES, PRIVATE_ADDRESS],
@@ -48,10 +54,13 @@ const NEEDS: Readonly<Partial<Record<AskKind, readonly Permission[]>>> = {
   act: [PLUG_IN]
 };
 
-/** What the same ask needs when it leaves the private address out of its answer. */
+/** What an ask for balances needs when its answer leaves the private address out. */
 const BALANCES_ALONE: readonly Permission[] = [PUBLIC_BALANCES, PRIVATE_BALANCES];
 
-/** An ask as far as its permission goes: its kind, the address the browser saw, an action's name, and whether it leaves the address out. */
+/**
+ * The parts of an ask that decide whether it is allowed: its kind, the address the browser saw, the action's name, and
+ * whether the address is left out.
+ */
 export interface AskToAllow {
   readonly kind: string;
   readonly requester: { readonly origin: string };
@@ -96,7 +105,7 @@ export interface ListedApp {
   readonly origin: string;
 }
 
-/** Checks an app's address against payroll's: its own, and under one site with it. */
+/** Checks another app's address against payroll's. It must be a different address, under the same site. */
 function checkBeside(payroll: ListedApp, { setting, origin }: ListedApp): void {
   if (origin === payroll.origin) {
     throw new SiteRefusal(
@@ -152,7 +161,7 @@ export function listedApps(
   return listed;
 }
 
-/** What a wallet served from one host goes by: the name its passkeys are made for, and the apps it answers. */
+/** What a wallet served from one host uses: the name its passkeys are made for, and the apps it answers. */
 export interface AppsAnswered {
   readonly passkeyName: string;
   readonly apps: readonly ListedApp[];

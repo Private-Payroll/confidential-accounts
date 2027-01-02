@@ -57,7 +57,10 @@ const savedWalletIn = (row: unknown): SavedWallet | null => {
   return isText(dust) ? { chain, asOf, shielded, unshielded, dust, records, history } : null;
 };
 
-/** Whether a part's text was written from these keys on this network. The library restores another wallet's as readily. */
+/**
+ * Whether a part's text was written from these keys on this network. It must be checked here, because the library
+ * restores another wallet's text just as readily.
+ */
 const isOf = (text: string, field: string, name: string, key: string): boolean => {
   const said: unknown = JSON.parse(text);
   if (!isFields(said) || said.networkId !== NETWORK) return false;

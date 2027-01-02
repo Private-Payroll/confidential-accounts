@@ -161,7 +161,10 @@ export const chainSeats = {
   asked: [] as string[][],
   fails: false
 };
-/* The company as this device opens it, stood in for: what `kr.account` holds, noted to the console report as the page's own read notes it. */
+/*
+ * Stands in for opening the company on this device: it gives what `kr.account` holds, or throws it if it is an error,
+ * and reports the signers' check to the console as the page's own read does.
+ */
 const openedAsKept = async (_view: unknown, sealed: { id: string }) =>
   (await import('vaults-web-shared/roster-here.js')).signersCheckNoted(async () => {
     if (kr.account instanceof Error) throw kr.account;

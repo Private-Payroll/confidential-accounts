@@ -53,13 +53,16 @@ class KeysOfPayments extends ZKConfigRegistry {
 /** Where a proof server's requests take their keys: the wallet's own files, for the circuits that pay and nothing else. */
 export const keysOfPayments = (own: ZKConfigRegistry): ZKConfigRegistry => new KeysOfPayments(own);
 
-/** What stays this device's of a payment proved elsewhere: the keys, and each circuit's check, whose answer goes into the transaction. */
+/**
+ * What this device keeps doing when a server proves the payment: it supplies the keys, and it runs each circuit's
+ * check, whose result goes into the transaction.
+ */
 interface FromThisDevice {
   readonly keys: ZKConfigRegistry;
   readonly check: ProvingProvider['check'];
 }
 
-/** Keys already in hand, for one request: its time is counted from when it starts, not from when its keys did. */
+/** Keys already fetched, for one request, so that the request's time limit does not include fetching them. */
 class KeysInHand extends ZKConfigRegistry {
   constructor(private readonly inHand: ZKConfig<string> | undefined) {
     super([]);
@@ -76,7 +79,10 @@ const { supportedEras: ERAS } = createLedger9ProofProvider({
   lookupKey: async () => undefined
 });
 
-/** What became of one transaction at a server: its first failure as thrown, since the ledger passes one on as text. */
+/**
+ * What happened to one transaction at a server. The first failure is kept as it was thrown, because the ledger passes
+ * errors on only as text.
+ */
 interface AtTheServer {
   failed?: { readonly error: unknown };
   asked: number;

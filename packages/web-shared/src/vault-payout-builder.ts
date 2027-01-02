@@ -1,4 +1,7 @@
-/** A company vault's payouts and merges, built and proved in the proving worker on the signer's own device. */
+/**
+ * A company vault's payouts and merges, built in the vault worker on the signer's own device. A merge is proved there; a
+ * payout is proved there or at the server `prover` names.
+ */
 
 import type { ImpureCircuits } from 'vaults-contracts/vault';
 import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
@@ -41,8 +44,10 @@ const runOf = (order: Omit<PrivatePaymentOrderOnTheWire, 'payments'>, payment: P
   } satisfies Parameters<ImpureCircuits<unknown>['payout']>[1];
 };
 
-/** A payment's vault, account, round and leg, each checked as described in full, and the vault in the form a payment is
- * built with. @throws when any is not, before anything is built. */
+/**
+ * Checks that a payment names its vault, account, round and leg in full, and returns them with the contract form that
+ * builds a payment. @throws when any is missing or malformed, before anything is built.
+ */
 const paymentDescribedInFull = (
   deps: Pick<VaultBuilderDeps, 'compiledWith'>,
   input: {
@@ -82,7 +87,7 @@ const proverOf = (
   return deps.proveAt(prover, company);
 };
 
-/** One public payment out of the vault, built and proved here: no note is spent and no change comes back, and only a
+/** One public payment out of the vault, built here and proved here or at `prover`: no note is spent and no change comes back, and only a
  * leg named public whose address decodes as public is built. */
 export async function buildPublicPayout(
   deps: VaultBuilderDeps,
@@ -137,8 +142,10 @@ export async function buildPublicPayout(
   return { proven: proven.serialize() };
 }
 
-/** Each note's index read now from the events of the transaction that created it, by the one function every spend
- * reads it by: the pool with each index read, and each note at its place. */
+/**
+ * Reads each note's place in the chain's tree from the events of the transaction that created it, with the same
+ * function every spend uses. Returns the pool with each place filled in, and the notes as the circuit takes them.
+ */
 const indexesReadFromTheChain = async (
   vault: Hex,
   all: readonly { readonly note: Note; readonly events: readonly EventOnTheWire[] }[]
@@ -161,7 +168,7 @@ const indexesReadFromTheChain = async (
   return { notes, places };
 };
 
-/** One private payment out of the vault, built and proved here from the notes this device chose, each index read now
+/** One private payment out of the vault, built here, and proved here or at `prover`, from the notes this device chose, each index read now
  * from the chain; the payee's two keys come from one decode of their address. */
 export async function buildPayout(
   deps: VaultBuilderDeps,

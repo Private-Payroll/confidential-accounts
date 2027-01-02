@@ -12,7 +12,10 @@ export const FEE_PAYER_SECRET_SETTING = 'MIDNIGHT_FEE_PAYER_SECRET';
 
 /** The loopback port the fee payer answers on. The web process names the same one. */
 export const FEE_PAYER_PORT_SETTING = 'MIDNIGHT_FEE_PAYER_PORT';
-/** The file holding the seed of the wallet that pays, with no default: two processes paying from one wallet book the same coins. */
+/**
+ * The file holding the seed of the wallet that pays. It has no default, because two processes that pay from one wallet
+ * would book the same coins.
+ */
 export const FEE_PAYER_SEED_SETTING = 'MIDNIGHT_FEE_PAYER_SEED_FILE';
 /** The settings that name a login the service never holds: the schema owner's and the backup's. */
 export const URLS_THE_SERVICE_NEVER_HOLDS = ['MIGRATION_DATABASE_URL', 'BACKUP_DATABASE_URL'] as const;
@@ -30,7 +33,7 @@ interface About {
   readonly secret?: true;
   /** What to write to turn on a setting that is off, shown commented out. */
   readonly shown?: string;
-  /** The default in words, where the name itself would mean nothing to a reader. */
+  /** The default described in words, for a setting whose default value would mean nothing to a reader. */
   readonly inWords?: string;
   /** Written as a line to fill in, though the service starts without it. */
   readonly toFillIn?: true;

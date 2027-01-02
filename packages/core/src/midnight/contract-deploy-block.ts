@@ -1,5 +1,7 @@
-/** The block a contract was deployed in, by the first action of its own history. A state read at that block is the one at its
- * end, whatever else the block did to the contract: the indexer keeps one a block. */
+/**
+ * The hash of the block a contract was deployed in, from the first action in its history. A state read there is the
+ * state at the block's end, whatever else it did to the contract: the indexer keeps one state per block.
+ */
 import { bare, HEX64 } from '../core/crypto.js';
 import { everyActionOf, type ListWording } from './contract-actions.js';
 import { type IndexerSocket, theGlobalSocket } from './indexer-queries.js';
@@ -16,8 +18,8 @@ const WORDING: ListWording = {
 };
 
 /**
- * The hash of the block that holds the deploy of `address`. A deploy whose transaction failed made nothing, so it is passed over.
- * @throws when the first action is no deploy, or the indexer does not answer within `timeoutMs`
+ * The hash of the block that holds the deploy of `address`. A failed deploy made nothing, so it is skipped. @throws
+ * when the first action that did not fail is not a deploy, or the indexer does not answer within `timeoutMs`
  */
 export async function deployBlockOf(
   indexerWsUrl: string,

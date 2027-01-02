@@ -16,7 +16,10 @@ import type { ConversionEnding, ConversionsKept, KeptConversion } from './kept.j
 /** What became of a conversion, as its record stands. */
 export interface ConversionEnd {
   readonly became: Exclude<ConversionState, 'no-record'>;
-  /** The transaction it landed in, where the chain has just shown it; null for one that landed too, where it has not. */
+  /**
+   * The transaction it landed in, where the chain has just shown it. Null otherwise, also for one that landed but is
+   * not shown.
+   */
   readonly txHash: string | null;
   /** Why this run did not land it, where the library said so. */
   readonly stopped: ConversionStopped | null;
@@ -30,7 +33,10 @@ export interface ConversionAsks {
   readonly stillWanted: () => boolean;
   /** Shows the person the fee, in SPECKs, and is true only on their yes. */
   readonly confirm: (fee: bigint) => Promise<boolean>;
-  /** Told just before it leaves: from then on it may land. It answers at once, so that nothing comes in between. */
+  /**
+   * Told just before the payment leaves: from then on it may land. It must not wait for anything, so that nothing can
+   * happen in between.
+   */
   readonly leaves: () => void;
   /** Told when it did not leave after all. */
   readonly notLeft: () => void;
@@ -39,7 +45,10 @@ export interface ConversionAsks {
 /** The worker's one ask for a conversion. */
 export type ConversionDoor = (what: ConversionAsk, asker?: Asker<'conversion'>) => Asked<'conversion'>;
 
-/** Answers what the library asks of the row, and keeps its two refusals apart from a record that cannot be read. */
+/**
+ * Answers what the library asks of the record. "Closed" and "lost" are given as answers; a record that cannot be read
+ * throws.
+ */
 async function answeredFromTheRow(
   kept: ConversionsKept,
   request: ConverterRequest,
@@ -56,7 +65,7 @@ async function answeredFromTheRow(
   }
 }
 
-/** How a conversion stands on its record. One that is gone or cannot be read may still land. */
+/** How a conversion stands by its record. If the record is gone or cannot be read, it may still land. */
 const asKept = async (kept: ConversionsKept, { request }: KeptConversion): Promise<ConversionEnd['became']> => {
   const here = await kept.at(request).catch((cause: unknown) => {
     console.warn('The record of a conversion could not be read again.', nameOf(cause));
@@ -65,7 +74,7 @@ const asKept = async (kept: ConversionsKept, { request }: KeptConversion): Promi
   return here?.request.nonce === request.nonce ? (here.ended ?? 'may-still-land') : 'may-still-land';
 };
 
-/** Writes an end down. One that could not be written is found again by the next look. */
+/** Records how a conversion ended. If that fails, the next look finds the end again. */
 const written = (closed: Promise<boolean>): Promise<boolean> =>
   closed.catch((cause: unknown) => {
     console.warn('The end of a conversion could not be written down.', nameOf(cause));
@@ -85,7 +94,7 @@ export async function converted(
 ): Promise<ConversionEnd> {
   const { account, request, ended } = conversion;
   const nothing = { txHash: null, stopped: null, failure: undefined };
-  /* One that landed is asked for again, since only the chain tells its transaction. */
+  /* One that landed is sent to the worker again, because only the chain can give its transaction. */
   if (ended !== null && ended !== 'landed') return { ...nothing, became: ended };
   let tried: string | null = null;
   let mayHaveLeft = false;
@@ -124,7 +133,10 @@ export async function converted(
     return { ...nothing, became: 'landed', txHash: answer.landed };
   }
   const stopped = 'stopped' in answer ? answer.stopped : null;
-  /* The worker knows whether it left. One that ended without a word had not sent it before the yes. */
+  /*
+   * The worker says whether the payment left. If it ended without saying, the payment counts as left only if the worker
+   * had already asked to let it leave.
+   */
   if (!(stopped?.hasLeft ?? mayHaveLeft)) await written(kept.notSent(request, stopped?.txId ?? tried));
   return {
     ...nothing,

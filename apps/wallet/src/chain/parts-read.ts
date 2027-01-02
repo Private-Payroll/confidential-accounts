@@ -41,7 +41,10 @@ export class PartsRead {
     for (const part of PARTS) this.#keep(part, state[part], asOf[part]);
   }
 
-  /** The library goes on calling a part complete when its reading has failed, so its time moves only as its position does. */
+  /**
+   * Records what each part reports. The library goes on calling a part complete after its reading has failed, so a
+   * part's time moves only when its position does.
+   */
   heard(state: WalletParts): void {
     for (const part of PARTS) {
       const { complete, applied } = standingOf(part, state[part]);
@@ -52,7 +55,10 @@ export class PartsRead {
     }
   }
 
-  /** The last two passes over the DUST that read to different blocks, oldest first; none of a DUST that is to be read again. */
+  /**
+   * The last two passes over the DUST that read to different blocks, oldest first. Empty once the DUST is to be read
+   * again.
+   */
   get dustReadings(): readonly DustPass[] {
     return this.#readings;
   }
@@ -62,7 +68,7 @@ export class PartsRead {
     this.#keep('dust', dust, Date.now());
   }
 
-  /** What such a pass read. */
+  /** Keeps what one pass over the DUST found. */
   dustRead(reading: DustPass): void {
     if (this.#left.has('dust')) return;
     const others = this.#readings.filter(({ readTo }) => readTo !== reading.readTo);
@@ -79,9 +85,8 @@ export class PartsRead {
   }
 
   /**
-   * These are to be read again, so nothing they say from here on is taken for whole.
-   *
-   * @param late The pass that found the DUST must be, which still says what it found spent.
+   * Marks these parts to be read again, so nothing they report from now on is taken as complete. @param late The pass
+   * that showed the DUST must be read again. It is kept, because what it found spent is still true.
    */
   leave(parts: readonly WalletPart[], late?: DustPass): void {
     if (parts.includes('dust')) this.#readings = late === undefined ? [] : [late];
@@ -92,7 +97,9 @@ export class PartsRead {
     }
   }
 
-  /** The time of each part that stood as it is known both before and after it was written out; null for one that did not. */
+  /**
+   * The time of each part that was unchanged both before and after it was written out; null for a part that changed.
+   */
   timesOf(before: WalletParts, after: WalletParts): HeardAt {
     const timeOf = (part: WalletPart): number | null => {
       const last = this.known.value[part];

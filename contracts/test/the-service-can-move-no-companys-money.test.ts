@@ -1,5 +1,8 @@
 /** What a service holding its database, settings and fee key can build against a company: every call, tried with that alone, is refused by contract or ledger. */
-/* A call made up without its circuit has no proof: the node refuses it, and the installed ledger package checks none. */
+/*
+ * A call made up without running its circuit has no proof. A node would refuse it, but the installed ledger package
+ * does not check proofs.
+ */
 import * as L from '@midnightntwrk/ledger-v9';
 import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { type ACCOUNT_CIRCUIT_TABLE } from 'vaults-core/midnight/deferral.js';

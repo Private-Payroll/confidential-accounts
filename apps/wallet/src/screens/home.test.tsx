@@ -179,7 +179,7 @@ describe('THE CARRIED QUESTION, a pending send lives on the home screen', () => 
         feeSpent: ['7'],
         fromBlock: '1'
       },
-      new Set()
+      new Map()
     );
   /** The worker as the card asks it: it answers each payment it is given with `outcome`, or nothing yet. */
   const says = (outcome: PendingOutcome | null, onceMore: PendingOutcome | null = null) => {
@@ -256,7 +256,9 @@ describe('THE CARRIED QUESTION, a pending send lives on the home screen', () => 
     const never = says({ name: 'never', at: 1 });
     render(theCard(never));
     expect(await screen.findByText(/A payment never went through/u)).toBeTruthy();
-    expect(told()).toMatch(/It never went through\. The money is still in this wallet\..*safely pay it again/u);
+    expect(told()).toMatch(
+      /It never went through\. The money is still in this wallet\. You can pay it again\..*goes on checking/u
+    );
     /* RED WHEN: a payment told as never gone through is asked about no more, so a later landing is never heard. */
     await waitFor(() =>
       expect(never.follow.mock.lastCall?.[1]).toMatchObject([{ identifiers: ['idA'], isEnded: true }])
@@ -338,6 +340,67 @@ describe('THE CARRIED QUESTION, a pending send lives on the home screen', () => 
     expect(screen.getByRole('status').textContent).toMatch(/may show its money as still here/u);
   });
 
+  const madeAgain = async (outcome: PendingOutcome): Promise<void> => {
+    await paid();
+    const { records: [first] = [] } = await readSends(secret);
+    await records.settle('idA', outcome);
+    const same = { recipientBech32: first!.recipientBech32, stars: BigInt(first!.stars) };
+    const { key: _, account: __, submittedAt: ___, outcome: ____, understood: _____, again: ______, ...about } = first!;
+    const draft = {
+      ...about,
+      ...same,
+      parts: [1],
+      feeSpent: ['7'],
+      fromBlock: '1',
+      feeSpecks: 1n,
+      identifiers: ['idB']
+    };
+    await records.write(draft, await records.atThePress(same));
+  };
+  it.each([
+    [{ name: 'never', at: 1 } as const, /A payment never went through/u],
+    [{ name: 'let-go', at: 1 } as const, /Still not known whether this payment went through/u],
+    [{ name: 'failed', at: 1, reason: 'Refused.' } as const, /A payment did not go through/u]
+  ])(
+    'a payment that ended as $name and was made again says when, and no more that it may be paid',
+    async (outcome, title) => {
+      await madeAgain(outcome);
+      render(theCard());
+      const card = (await screen.findByText(title)).closest('[role="alert"]')!;
+      /* RED WHEN: a card left open tells the person, or somebody else at the wallet, to pay what was paid since. */
+      expect(card.textContent).not.toMatch(/You can pay it again|lets you pay it again|you may now pay again/u);
+      expect(card.textContent).toMatch(/You sent the same amount to the same address again on .*do not pay it again/u);
+      expect(card.textContent).toMatch(/submitted \d/u);
+      await records.settle('idB', { name: 'never', at: 2 });
+      /* RED WHEN: a payee stays unpaid because of a second payment that failed too. */
+      await waitFor(() => expect(card.textContent).not.toMatch(/You sent the same amount/u));
+    }
+  );
+
+  it('one not known any more, made again since, says when beside its button to pay', async () => {
+    await madeAgain({ name: 'failed', at: 1, reason: 'Refused.', atTheDoor: true });
+    await records.settle('idA', { name: 'unconfirmed', at: 2 });
+    render(theCard());
+    const card = (await screen.findByText(/It is not known whether a payment went through/u)).closest(
+      '[role="alert"]'
+    )!;
+    /* RED WHEN: the one card that offers to pay again does not say that it was paid again already. */
+    expect(card.textContent).toMatch(/You sent the same amount to the same address again on .*do not pay it again/u);
+  });
+
+  it('one the node refused says that it is still looked for, and is, also once it was understood', async () => {
+    await paid();
+    await records.settle('idA', { name: 'failed', at: 1, reason: 'The network did not accept it.', atTheDoor: true });
+    silent.letGo.mockClear();
+    render(theCard());
+    expect(told()).toMatch(/This wallet checks for about two hours, while its home page is open/u);
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    /* RED WHEN: a payment a dishonest node passed on lands with nobody looking. */
+    expect(silent.letGo).not.toHaveBeenCalled();
+    expect(silent.follow.mock.lastCall?.[1]).toMatchObject([{ identifiers: ['idA'], isEnded: true }]);
+  });
+
   it('payments of two accounts are asked about apart', async () => {
     await paid();
     await sendRecordsFor(secret, 4).write(
@@ -352,7 +415,7 @@ describe('THE CARRIED QUESTION, a pending send lives on the home screen', () => 
         feeSpent: ['8'],
         fromBlock: '2'
       },
-      new Set()
+      new Map()
     );
     render(theCard());
     const asked = silent.follow.mock.calls.map(([account, sends]) => [account, sends.map((one) => one.identifiers[0])]);

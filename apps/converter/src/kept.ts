@@ -11,10 +11,10 @@ const PAYMENTS = 'payments';
 /** A write counts only once it would survive a crash. */
 const DURABLE = { durability: 'strict' } as const;
 
-/** Where a payment is kept: one wallet, one way, one public token. At most one there is unfinished. */
+/** Where a payment is kept: by wallet, direction and public token. At most one payment in each place is unfinished. */
 export type Place = Pick<Conversion, 'wallet' | 'way' | 'token'>;
 
-/** With Lace alone: the request as the converter's library made it, and what it gave of each try. */
+/** Kept for Lace alone: the request the converter's library made, and the id it gave each try. */
 interface OfLace {
   readonly request: ConverterRequest;
   readonly txIds: readonly string[];
@@ -30,7 +30,10 @@ interface Row {
   readonly lace?: OfLace;
 }
 
-/** What is there cannot be read as a payment. It stops its token, and is never taken for nothing there. */
+/**
+ * What is kept cannot be read as a payment. It stops new payments of that token, and is never treated as if nothing
+ * were kept.
+ */
 export class RecordNotRead extends Error {
   override readonly name = 'RecordNotRead';
 
@@ -56,7 +59,9 @@ const AMOUNT = /^[1-9][0-9]{0,38}$/u;
 /** The converter's own word for each way: the circuit it calls, and the kind of its request. */
 export const KIND = { in: 'wrap', back: 'redeem' } as const satisfies Record<Way, ConverterRequest['kind']>;
 
-/** Whether a kept request is the one its key and its row speak of. The library checks what is in it as it sends it. */
+/**
+ * Whether a kept request matches the key and the row it is under. The library checks the rest of it when it sends it.
+ */
 const isRequestOf = (value: unknown, { way, token, id }: Kept, amount: unknown): value is ConverterRequest =>
   isObject(value) &&
   value['kind'] === KIND[way] &&
@@ -81,7 +86,7 @@ const isRow = (value: unknown, kept: Kept): value is Row =>
   typeof value['over'] === 'boolean' &&
   (kept.wallet === 'lace' ? isOfLace(value['lace'], kept, value['amount']) : !('lace' in value));
 
-/** What a key says, which is all there is of a payment whose row cannot be read. */
+/** What the key says. For a payment whose row cannot be read, this is all that is known. */
 type Kept = Place & Pick<Conversion, 'id'>;
 
 const isWallet = (value: unknown): value is WalletName => value === 'ours' || value === 'lace';
@@ -101,7 +106,7 @@ function keptAt(key: IDBValidKey): Kept {
 
 type Found = readonly { readonly kept: Kept; readonly row: Row | null }[];
 
-/** Pairs what one transaction read, a row that cannot be read being null. */
+/** Joins the keys and values that one transaction read. `row` is null where a row cannot be read. */
 const found = (keys: readonly IDBValidKey[], values: readonly unknown[]): Found =>
   keys.map((key, at) => {
     const kept = keptAt(key);
@@ -114,7 +119,7 @@ async function withDatabase<T>(act: (db: IDBDatabase) => Promise<T>): Promise<T>
     ...DATABASE,
     upgrade: (db) => void db.createObjectStore(PAYMENTS)
   });
-  /* One that opens after nobody waits for it any more is closed, so that it holds up no other tab. */
+  /* If the database opens only after nobody waits for it, it is closed, so that it does not hold up another tab. */
   let isWaitedFor = true;
   void opening.then(
     (db) => {
@@ -148,8 +153,10 @@ const read = (parts: readonly IDBValidKey[]): Promise<Found> =>
     })
   );
 
-/** Gives `make` the row as it is now and keeps what it answers, in one transaction, or throws with nothing written. A row that
- * was not there is kept only where nothing else at its place is unfinished or cannot be read. */
+/**
+ * Gives `make` the row as it is now and writes what it returns, in one transaction. If anything throws, nothing is
+ * written. A new row is written only when no other payment in its place is unfinished or unreadable.
+ */
 const change = (kept: Kept, make: (row: Row | undefined) => Row): Promise<void> =>
   withDatabase((db) =>
     runTransaction<void>(db, [PAYMENTS], 'readwrite', DURABLE, (step) => {
@@ -176,7 +183,10 @@ const conversionOf = (kept: Kept, { amount, startedAt }: Row): Conversion => ({
   startedAt
 });
 
-/** Everything kept for this network: the unfinished ones, newest first, those not read, and each token converted. */
+/**
+ * All that is kept for this network: the unfinished payments, newest first; the places of those that cannot be read;
+ * and every token ever converted here.
+ */
 export interface AllKept {
   readonly unfinished: readonly Conversion[];
   readonly notRead: readonly Place[];
@@ -241,7 +251,7 @@ export const requestsAt = (place: Place, now: () => number = Date.now): RequestD
     })
 });
 
-/** Asks the browser not to clear what is kept here for want of room. It may say no, and what is kept is then kept as before. */
+/** Asks the browser not to delete this data when space runs low. If it says no, the data is kept as before. */
 export const askToBeKept = async (): Promise<void> => {
   try {
     await navigator.storage.persist();
@@ -250,6 +260,8 @@ export const askToBeKept = async (): Promise<void> => {
   }
 };
 
-/** Whether a failure to keep something is this browser's record, which cannot be read, and not a write that failed. */
+/**
+ * Whether a payment could not be kept because this browser's record cannot be read, rather than because a write failed.
+ */
 export const isNotRead = (cause: unknown): boolean =>
   cause instanceof RecordNotRead || (cause instanceof StorageError && cause.code === 'newer');

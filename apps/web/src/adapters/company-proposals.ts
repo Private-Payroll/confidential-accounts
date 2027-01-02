@@ -184,7 +184,7 @@ export async function runsHere(
   const ofTheKind = await directory(kindAsked(SERVICE.runKind));
   const named = new Set(namedHere(ofTheKind, SERVICE.runKind, SERVICE.runKind));
   const opened = new Map<string, PayrollRun>();
-  /* One that carries no run's name has no page to open, so however many there are they are one row with no name. */
+  /* Records without a readable name have no page to open, so they all share one row. */
   const nameOf = (id: string): string => (RUN_ID.test(id) ? id : '');
   const unread = new Map<string, RunUnread>([...named].map((id) => [nameOf(id), { id: nameOf(id), period: null }]));
   for (const rec of served) {

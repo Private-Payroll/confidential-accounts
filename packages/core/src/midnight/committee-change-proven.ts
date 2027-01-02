@@ -15,7 +15,10 @@ const neverAsked = {
   lookupKey: async () => undefined
 };
 
-/** What assembling one committee change leaves: how far the signing is, and the transaction once it is complete. */
+/**
+ * The result of putting one committee change together: how many signatures count, and the transaction once there are
+ * enough.
+ */
 export interface CommitteeChangeAssembled {
   readonly have: number;
   readonly required: number;

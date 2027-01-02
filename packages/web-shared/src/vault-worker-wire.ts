@@ -40,7 +40,6 @@ import type {
 } from './governed-call-builder.js';
 import type { RunChargeStanding, RunToChargeOnTheWire, RunTreeOnTheWire } from './run-charge-builder.js';
 
-/** An invitee's call taking an invited seat, as a wallet asks its worker for it: the chain's state as base64. */
 /** One vault and currency whose spending policy keys are asked, and with `policy` (and a run's `total`) what it commits to and needs. */
 export interface SpendingPolicyKeysAsked {
   readonly vault: string;
@@ -53,6 +52,7 @@ export interface SpendingPolicyKeysAsked {
 /** One pair's keys as the worker made them, or why they could not be made: one pair's refusal is never another's. */
 export type SpendingPolicyKeysMade = { readonly keys: SpendingPolicyKeys } | { readonly refused: string };
 
+/** An invitee's call taking an invited seat, as a wallet asks its worker for it: the chain's state as base64. */
 export interface InvitedSeatOnTheWire {
   readonly account: string;
   readonly proposal: string;
@@ -382,7 +382,8 @@ export type VaultAsk =
       indexer: { indexerUri: string; indexerWsUri: string };
       leaves: readonly string[];
     }
-  /* Every run open now that a removal has outrun, read in the worker from the account's history at the indexer the wallet names. */
+  /* Every run open now, with how many signers were removed or replaced since it was raised, 0 included: read in the
+   * worker from the account's history at the indexer the wallet names. */
   | {
       id: number;
       network: string;
@@ -445,8 +446,8 @@ export type VaultAsk =
       indexer: { indexerUri: string; indexerWsUri: string };
       transactions: string[];
     }
-  /* A change of the super admins: the chain's reads and the ledger's part, asked of the worker so the ledger loads only there. */
   | PayoutAsk
+  /* A change of the super admins: the chain's reads and the ledger's part, asked of the worker so the ledger loads only there. */
   | SuperAdminAsk;
 
 export type Answered<A extends VaultAsk['ask'], T> = { id: number; ok: true; ask: A } & T;

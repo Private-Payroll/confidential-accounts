@@ -342,7 +342,8 @@ vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
       landed: [],
       now: { approvals: 1, signerRoot: '00'.repeat(32), signers: ['00'.repeat(32)] },
       seatsNow: ['00'.repeat(32)],
-      removals: {}
+      removals: {},
+      lastRemoval: null
     }),
     /* The value a company-wide run names, which the vault check counts as one of the company's vaults. */
     companyWide: async () => 'cc'.repeat(32),

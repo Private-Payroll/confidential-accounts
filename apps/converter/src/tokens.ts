@@ -7,7 +7,10 @@ import { type ConverterToken, tokensListedOn } from 'vaults-core/core/converter-
 import { tokenIn } from './address.js';
 import { type Holdings, sideOf, type Way } from './wallets/wallet.js';
 
-/** What the list says of a token. A token off the list has no name anywhere, and its amounts are in its smallest unit. */
+/**
+ * What the list says of a token. A token that is not on the list has no name on the page, and its amounts are shown in
+ * its smallest unit.
+ */
 export interface TokenNamed {
   readonly name: string;
   readonly symbol: string;
@@ -15,9 +18,9 @@ export interface TokenNamed {
   readonly verified: boolean;
 }
 
-/** One token a wallet holds on the side that is put in. */
+/** One token the wallet holds on the side it is converted from. */
 export interface TokenRow {
-  /** The public token's id, both ways. */
+  /** The public token's id, in both directions. */
   readonly token: string;
   /** Its id on the side it is held on. */
   readonly heldAs: string;
@@ -27,7 +30,7 @@ export interface TokenRow {
 }
 
 export interface TokenRows {
-  /** False where that side of the wallet could not be read: no row then says nothing of what is held. */
+  /** False where that side of the wallet could not be read. Having no rows then does not mean that nothing is held. */
   readonly read: boolean;
   /** The list's tokens first, in its order. */
   readonly rows: readonly TokenRow[];
@@ -83,8 +86,8 @@ export function rowsOf(
 }
 
 /**
- * Reads an id the person pasted: the public token's, both ways. On the way back it counts only where it is what a private
- * token this wallet holds stands for, private NIGHT included, since turning that back is the way out of it.
+ * Reads a pasted id, which is the public token's id in both directions. When turning back, it counts only if this
+ * wallet holds that token's private form, private NIGHT included, because turning back is its only way out.
  */
 export function pasted(text: string, holdings: Holdings, way: Way, listed: readonly ConverterToken[] = LISTED): Pasted {
   const token = tokenIn(text);

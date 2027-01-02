@@ -25,6 +25,9 @@ export function readLastFee(
   const writtenAt = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
   if (writtenAt === undefined) return null;
   const until = Number(readFileSync(file, 'utf8') || Number.NaN);
-  /* A file cut short by a stop still says that a fee was given, and none lands later than any transaction can. */
+  /*
+   * A file cut short by a crash still proves that a fee was given. No transaction lives longer than
+   * `INTENT_LIFETIME_MS`, so that is taken as its end.
+   */
   return { until: Number.isFinite(until) ? until : writtenAt + INTENT_LIFETIME_MS, writtenAt };
 }

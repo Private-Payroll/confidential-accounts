@@ -137,7 +137,7 @@ export const invitationRoutes = (deps: {
     body: { refused: closed, error: INVITATION_REFUSAL[closed] }
   });
 
-  /** Why an invitation a device filed is not kept, or null when it may be. */
+  /** Why an invitation filed by a device is not kept, or null when it is. */
   const byLink = async (token: string): Promise<Opened | null> => {
     const o = await deps.store.openInvitation(token);
     return o === null ? null : { invite: o.invite, link: deps.store.invitation(o.scope) };
@@ -215,10 +215,8 @@ export const invitationRoutes = (deps: {
   };
   const isAnswer = (x: object): x is Answer => 'status' in x && 'body' in x;
 
-  /*
-   * Opens an invitation for a seat request. An expired one still takes a request for a seat the chain already holds that no
-   * directory entry names (`late`); a withdrawn or used one never does. The same sign-in asking again gets the same id.
-   */
+  /* Opens an invitation for a seat request. An expired one still takes a request for a seat the chain already holds but
+   * no directory entry names (`late`); a withdrawn or used one never. The same sign-in again gets the same id. */
   const acceptingSeatRequest = async (
     req: express.Request,
     acceptance: string,
@@ -276,7 +274,9 @@ export const invitationRoutes = (deps: {
     return (await got.link.waitsFor(invite.subjectId, signedIn)) ? invite.subjectId : null;
   };
 
-  /* An acceptance whose invitation another request changed first: the same person's request is answered with its id. */
+  /*
+   * Another request changed the invitation first. If it came from the same person, they are given that request's id.
+   */
   const acceptedMeanwhile = async (req: express.Request, acceptance: string, own: string | null): Promise<Answer> => {
     const again = own !== null ? await seatRequestAskedAgain(req, acceptance, own) : null;
     if (again !== null) return { status: 201, body: { id: again } };
@@ -449,10 +449,8 @@ export const invitationRoutes = (deps: {
     });
   });
 
-  /*
-   * A payee accepts, only as the kind the invitation was filed as. A field that would carry the hand-over in the clear is
-   * refused by name; who accepted is not written here, since the admitting device reads it from what was handed over.
-   */
+  /* A payee accepts, only as the kind of payee the invitation was filed for. A field that would carry their details in
+   * the clear is refused by name. Who accepted is not written here; the admitting device reads it. */
   router.post('/api/invites/:id/accept-payee', logged, deps.signedIn, json, async (req, res) => {
     for (const [field, what] of [
       ['address', 'a receiving address'],
@@ -561,7 +559,10 @@ export const invitationRoutes = (deps: {
     res.status(filed.status).json(filed.body);
   });
 
-  /* Which of the leaves and keys a wallet asks about an entry already names, retired seats included, so it picks a free seat number. */
+  /*
+   * Which of the leaves and keys a wallet asks about are already named by an entry, retired seats included, so that the
+   * wallet can pick a free seat number.
+   */
   router.post('/api/invites/:id/seats-named', logged, deps.signedIn, json, async (req, res) => {
     const list = (most: number) => z.array(z.string().regex(HEX64_LOW)).max(most);
     if (!(await deps.meterOffer(req, res))) return;

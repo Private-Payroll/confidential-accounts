@@ -1,4 +1,7 @@
-/** An action that is handed a short list of doors by name, and never the wallet's identity or its secret. */
+/**
+ * Runs an action that is given only a short, named list of what it may use, and never the wallet's identity or its
+ * secret.
+ */
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { type Kind, type RecordsOfOne, walletIdOf } from 'midnight-identity/store';
@@ -11,7 +14,7 @@ import type { Asked, Asker, WalletWorker } from '../chain/wallet-worker-client.j
 import { NETWORK } from '../config.js';
 import type { ActionDefinition, StepContext, StepEnd, Words } from './definition.js';
 
-/** What this wallet lets the action do. Whoever lists the action gives it. */
+/** What this wallet lets such an action use. Whoever registers the action provides it. */
 export interface DoorsGiven<K extends AskName> {
   /** The worker that holds the wallet's keys, and the one thing the action may ask of it. */
   readonly worker: (identity: Identity) => Pick<WalletWorker, 'ask'>;
@@ -38,7 +41,10 @@ export interface NamedContext<K extends AskName> extends Pick<
   readonly addressOf: (side: 'private' | 'public', account: number) => string;
   /** The one thing the action may have the wallet's worker do. */
   readonly ask: (what: WalletAsks[K]['ask'], asker?: Asker<K>) => Asked<K>;
-  /** Refuses any other kind of record than the one the action was given, what is drawn from memory and the wallet's cache. */
+  /**
+   * Refuses every kind of record but the one the action was given. It also refuses records held in memory and the
+   * wallet's cache.
+   */
   readonly records: RecordsOfOne;
 }
 
@@ -79,7 +85,7 @@ function oneKind(all: RecordsOfOne, { name: only }: Kind): RecordsOfOne {
   };
 }
 
-/** The step's context by name, made new: what is not listed here does not reach the action, at run time either. */
+/** Builds the step's context with only the listed members, so that nothing else reaches the action at run time. */
 function namedContext<K extends AskName>(given: DoorsGiven<K>, ctx: StepContext): NamedContext<K> {
   const { held } = ctx;
   const walletId = walletIdOf(held.secret);
@@ -104,8 +110,8 @@ function namedContext<K extends AskName>(given: DoorsGiven<K>, ctx: StepContext)
 }
 
 /**
- * Turns an action written for named doors into one the wallet runs. This holds for the action's steps on the screen's side
- * alone: what its one ask does in the worker is done with the keys.
+ * Turns an action written for named doors into one the wallet can run. The limit covers only the action's steps on the
+ * screen's side: its one ask in the worker is carried out with the wallet's keys.
  */
 export function withNamedDoors<K extends AskName>(action: NamedAction<K>, given: DoorsGiven<K>): ActionDefinition {
   return {

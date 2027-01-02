@@ -23,8 +23,8 @@ import {
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/* Finishing adding a signer who took their seat by address: checked against the seat the chain shows their invitation's
-   proposal took, filed into the roster and given the company's key; a chain not read stops it to be pressed again. */
+/* Finishes adding a signer who took their seat by address: checked on the chain against their invitation's proposal,
+ * then filed in the roster and given the company's key. If the chain cannot be read, the person presses again. */
 
 /** What the admit action reads the company with: the wallet's own chain and builder, and the account's commitments. */
 export interface AdmitSignerReach {
@@ -83,8 +83,8 @@ export function admitSignerAction(reach: AdmitSignerReach): ActionDefinition {
           const commitments = await reach.commitments();
           const { roster } = governanceDoorsFor(r, (ms) => reach.pause(ms, ctx.signal));
           try {
-            /* Taken up again after filing, the roster read here enters this seat's filing again if lost, so nothing is filed
-               twice; only an entry with the waiting request's own seat counts (another seat under the id is refused). */
+            /* On a second press, reading the roster enters this seat's own lost filing again, so nothing is filed
+             * twice. Only the seat the waiting request holds counts; another under that id is refused. */
             const here = await rosterHere(roster);
             const waiting = here.opened.signers.find((s) => s.id === signerId && s.status === 'pending');
             if (

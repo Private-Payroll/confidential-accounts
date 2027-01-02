@@ -14,8 +14,10 @@ export type DepositCheckDoors = Omit<DepositSettlingDoors, 'inFlight' | 'kept'>;
 
 /** What checking a vault's deposits found, each part said on the screen. */
 export interface DepositsChecked {
-  /** The newest deposit filed: in the record, in the vault, spent since, not there yet and able to arrive until `until`,
-   * never to arrive, or in the vault and named by no record yet; `none` when none is filed that this signer can open. */
+  /**
+   * Where the newest deposit filed stands: recorded, in the vault, spent since, on its way until `until`, never to
+   * arrive, or in the vault with no record yet. `none` when this signer can open none that was filed.
+   */
   readonly deposit:
     | {
         readonly state:
@@ -113,8 +115,10 @@ const recordToCheck = (doors: DepositCheckDoors): VaultRecordOpened => {
   };
 };
 
-/** The deposits the vault's deposit journal names, each judged against the chain and the vault's record: the newest line
- * not ended, and every other that can still land; a journal this signer cannot open says none. */
+/**
+ * Judges the deposits named in the vault's deposit journal against the chain and the vault's record: the newest line
+ * not ended, and every other that can still land. Gives none when this signer cannot open the journal.
+ */
 async function journalledForARead(
   doors: DepositCheckDoors,
   vault: Hex,
@@ -159,8 +163,10 @@ async function journalledForARead(
   return { ...judged, alsoJournalled: also };
 }
 
-/** The notes in the vault's record that do not name the transaction that made them: those the chain can name, left for a
- * signer's wallet to file, and those it cannot yet. */
+/**
+ * The notes in the vault's record that do not name the transaction that made them, in two groups: those the chain can
+ * name now, which a signer's wallet then files, and those it cannot name yet.
+ */
 async function notesNotNamed(
   doors: DepositCheckDoors,
   vault: Hex

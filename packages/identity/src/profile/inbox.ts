@@ -36,7 +36,7 @@ export interface SealedAcceptance {
 export type InboxFailure =
   | 'not-an-inbox-key'
   | 'will-not-agree'
-  /* Opening: each is a fact of its own about one item, and they are never told as one. */
+  /* Opening an item: each of these says something different about it, so they are never shown as one. */
   | 'not-a-sealed-item'
   | 'will-not-open'
   | 'not-a-notice';

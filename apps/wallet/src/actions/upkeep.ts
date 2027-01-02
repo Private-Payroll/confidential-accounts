@@ -62,7 +62,10 @@ export interface UpkeepReach {
   readonly vaultSecrets?: VaultDoorsReach;
 }
 
-/** How a step finds the company it acts on, and forgets it so the next read sees what the head step filed or anchored. */
+/**
+ * How a step finds the company it acts on, and how it forgets that read, so that the next one sees what the first step
+ * filed or anchored.
+ */
 export interface UpkeepCompany {
   readonly reach: (ctx: StepContext) => Promise<CompanyReach>;
   readonly renew: () => void;
@@ -102,8 +105,8 @@ const pauseUntil = (ms: number, signal: AbortSignal): Promise<void> =>
 const VAULT_SECRETS: VaultDoorsReach = { pause: pauseUntil, indexerHttp: '' };
 
 /**
- * What one vault's records are filed again from: this seat, the directory's signers and the coins kept. `read` spares a
- * second directory read; `held` defers the filing into the step's one checked batch.
+ * What one vault's records are filed again from: this seat, the signers in the directory and the coins kept here. Pass
+ * `read` to use a directory already read; pass `held` to send the filings later, in the step's one checked batch.
  */
 export function rebuildDoorsIn(
   ctx: StepContext,
@@ -146,8 +149,8 @@ export async function heldFilingsSent(held: Pick<VaultRecordsHeld, 'sent'>, left
 }
 
 /**
- * Gives each vault's secret to every other seat that lacks it, before the anchor so the copies are anchored too; only a
- * seat whose role may file it gives. What is skipped is left for the next seat action; only a stop ends the step.
+ * Gives each vault's secret to every other seat that lacks it, before the anchor so that the copies are anchored too.
+ * Only a seat whose role may file a secret does this. What could not be given is left for the next seat action.
  */
 async function vaultSecretsGiven(
   ctx: StepContext,
@@ -230,8 +233,8 @@ async function vaultSecretsFinished(
 }
 
 /**
- * Seals again each policy in force that leaves out a signer who stays, as one batch after the vault filings; a seat
- * that may not file one names what it still owes. A refused or failed seal leaves the upkeep partial.
+ * Seals each policy in force again when a signer who stays cannot open it, as one batch after the vault filings. A seat
+ * that may not file policies names the ones still to be sealed. A refused or failed seal leaves the upkeep partial.
  */
 async function policiesSealedAgain(
   ctx: StepContext,
@@ -281,7 +284,10 @@ const vaultRecordsDeclared = async (r: CompanyReach, vaults: readonly string[]):
   }
 };
 
-/** What `read` answers, or `otherwise` with the step told as left for later where it fails; only a stop is thrown. */
+/**
+ * What `read` answers. When it fails, gives `otherwise` and marks the step's work as left for later; only a stop is
+ * thrown.
+ */
 const orLeft = <T>(read: Promise<T>, otherwise: T, left: () => void): Promise<T> =>
   read.catch((e: unknown) => {
     if (e instanceof ActionStopped) throw e;
@@ -289,13 +295,16 @@ const orLeft = <T>(read: Promise<T>, otherwise: T, left: () => void): Promise<T>
     return otherwise;
   });
 
-/** Names to the person each offer of vault keys the fold refused, and each seat whose rights this wallet cannot read yet. */
+/**
+ * Tells the person which offers of vault keys the roster refused, and which seats have rights this wallet cannot read
+ * yet.
+ */
 const whatIsLeftShown = (ctx: StepContext, offers: readonly string[], seats: readonly string[]): void => {
   if (offers.length > 0) ctx.show({ key: 'act.upkeep.left.vault-keys-refused', values: { offers: offers.join('; ') } });
   if (seats.length > 0) ctx.show({ key: 'act.upkeep.left.seat-rights-unread', values: { seats: seats.join(', ') } });
 };
 
-/* What is said of a filing another took the place of, by the kind of its record. */
+/* What the person is told when another filing was recorded in place of theirs, by the kind of record. */
 const REPLACED_WORDS: Readonly<Record<string, string>> = Object.freeze({
   person: 'act.upkeep.left.replaced-person',
   vendor: 'act.upkeep.left.replaced-person',
@@ -316,8 +325,8 @@ const LEFT_FOR_LATER: ReadonlySet<KeyRotated['state']> = new Set(['not-rotated',
 const NOT_YET_ANCHORED = /not yet anchored/u;
 
 /**
- * The head runs before the action seals anything, since a company owed a key change seals nothing new: it files the
- * owed entry, changes the key, follows the roster. The tail refiles vault records, gives secrets, reseals, anchors.
+ * The first step runs before the action seals anything: it files this seat's owed entry, changes a key that must change
+ * and updates the roster. The last files the vaults' records, gives their secrets, seals policies and anchors.
  */
 export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { readonly ownEntry?: boolean } = {}) {
   let partial = false;
@@ -333,13 +342,19 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
     return didAnything ? 'done' : 'not-needed';
   };
   const offersRefused: string[] = [];
-  /* Something left for the next seat action; an offer of vault keys the fold refused is named, seat and reason, to the person in this window. */
+  /*
+   * Marks something as left for the next seat action. When it is an offer of vault keys the roster refused, the person
+   * is told its seat and why.
+   */
   const left = (offerRefused?: string): void => {
     partial = true;
     if (offerRefused !== undefined) offersRefused.push(offerRefused);
   };
   const payKeyDoors = { rotationDoorsIn, left, waits, pause: pauseUntil };
-  /* Why who is leaving went unread for the anchor: its own line with its own remedy, said once for each step. */
+  /*
+   * When the anchor could not read who is leaving, that is shown on a line of its own saying what to do, once for each
+   * step.
+   */
   const leavingUnread = (ctx: StepContext) => {
     const said = new Set<string>();
     return (reason: string): void => {
@@ -457,77 +472,87 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
     }
   };
 
+  const lastRun = async (ctx: StepContext): Promise<StepEnd | undefined> => {
+    ctx.doing?.('checking-records');
+    const w = watchedSteps(ctx);
+    const r = w.watching(await company.reach(ctx));
+    let vaults: readonly string[] = [];
+    let retired: readonly string[] = [];
+    let seats: readonly string[] = [];
+    try {
+      const held = await r.holders();
+      vaults = held.adoptedVaults;
+      seats = held.seats;
+    } catch (e) {
+      if (e instanceof ActionStopped) throw e;
+      left();
+    }
+    /* Read once for the whole step; one that cannot be read leaves the upkeep partial and holds back no adopted vault's work. */
+    try {
+      retired = await retiredVaultsKeptHere(r, {
+        builder: r.builder,
+        indexer: async () => r.chain.indexer,
+        account: r.account
+      });
+    } catch (e) {
+      if (e instanceof ActionStopped) throw e;
+      left();
+    }
+    await vaultRecordsDeclared(r, vaults);
+    /* Every vault's records and secret copies are filed together after they are all read: one check, then each in order. */
+    const held = new VaultRecordsHeld((writes) => r.stepView.current().write(writes));
+    for (const vault of vaults) {
+      const notes = await vaultNotesHere(rebuildDoorsIn(ctx, r, undefined, held), vault.toLowerCase() as Hex);
+      w.rethrow();
+      if ((notes.of !== 'as-filed' && notes.of !== 'filed') || (notes.unsealed ?? []).length > 0) left();
+    }
+    /* A retired vault whose secret is still kept, or half changed, is finished and given as an adopted one is. */
+    await vaultSecretsFinished(ctx, r, w, reach, { adopted: vaults, retired }, left);
+    await vaultSecretsGiven(ctx, r, w, [...vaults, ...retired], seats, left, held);
+    ctx.doing?.('checking-records');
+    await heldFilingsSent(held, left);
+    w.rethrow();
+    await payKeySealedHere(ctx, r, w, left, payKeySealingIn(r, false));
+    await policiesSealedAgain(ctx, r, w, left);
+    let anchored = 0;
+    ctx.doing?.('anchoring-records');
+    try {
+      const done = await anchoredAtTheEnd(await anchorDoorsIn(r, leavingUnread(ctx)));
+      if ('notAnchored' in done) left();
+      else anchored = done.anchored;
+    } catch (e) {
+      if (e instanceof ActionStopped) throw e;
+      left();
+    }
+    const replaced = displacedToTell(r.accountId);
+    if (replaced.length > 0) left();
+    for (const key of new Set(replaced.map(replacedWords))) ctx.show({ key });
+    w.rethrow();
+    const window = await keepRecoveryWindowHere(
+      r.accountId,
+      () => recoveryWindowHere(r, { anchoredOnly: true }),
+      r.treeKept
+    ).catch((e: unknown) => {
+      if (e instanceof ActionStopped) throw e;
+      return null;
+    });
+    if (window?.unread !== undefined) left();
+    w.rethrow();
+    ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done, anchored });
+    await seatsNeverTakenLetGo(ctx, r);
+    return replaced.length > 0 ? 'not-finished' : undefined;
+  };
   const last: ActionStep = {
     title: { key: 'act.upkeep.step.last' },
     run: async (ctx) => {
-      ctx.doing?.('checking-records');
-      const w = watchedSteps(ctx);
-      const r = w.watching(await company.reach(ctx));
-      let vaults: readonly string[] = [];
-      let retired: readonly string[] = [];
-      let seats: readonly string[] = [];
       try {
-        const held = await r.holders();
-        vaults = held.adoptedVaults;
-        seats = held.seats;
+        return await lastRun(ctx);
       } catch (e) {
-        if (e instanceof ActionStopped) throw e;
-        left();
+        /* What the action was asked for is done by now, so a no to this step's own fee leaves the upkeep partial and no more. */
+        if (!(e instanceof ActionStopped) || ctx.saidNoToAFee?.() !== true) throw e;
+        ctx.tell({ upkeep: UPKEEP.partial });
+        return 'not-finished';
       }
-      /* Read once for the whole step; one that cannot be read leaves the upkeep partial and holds back no adopted vault's work. */
-      try {
-        retired = await retiredVaultsKeptHere(r, {
-          builder: r.builder,
-          indexer: async () => r.chain.indexer,
-          account: r.account
-        });
-      } catch (e) {
-        if (e instanceof ActionStopped) throw e;
-        left();
-      }
-      await vaultRecordsDeclared(r, vaults);
-      /* Every vault's records and secret copies are filed together after they are all read: one check, then each in order. */
-      const held = new VaultRecordsHeld((writes) => r.stepView.current().write(writes));
-      for (const vault of vaults) {
-        const notes = await vaultNotesHere(rebuildDoorsIn(ctx, r, undefined, held), vault.toLowerCase() as Hex);
-        w.rethrow();
-        if ((notes.of !== 'as-filed' && notes.of !== 'filed') || (notes.unsealed ?? []).length > 0) left();
-      }
-      /* A retired vault whose secret is still kept, or half changed, is finished and given as an adopted one is. */
-      await vaultSecretsFinished(ctx, r, w, reach, { adopted: vaults, retired }, left);
-      await vaultSecretsGiven(ctx, r, w, [...vaults, ...retired], seats, left, held);
-      ctx.doing?.('checking-records');
-      await heldFilingsSent(held, left);
-      w.rethrow();
-      await payKeySealedHere(ctx, r, w, left, payKeySealingIn(r, false));
-      await policiesSealedAgain(ctx, r, w, left);
-      let anchored = 0;
-      ctx.doing?.('anchoring-records');
-      try {
-        const done = await anchoredAtTheEnd(await anchorDoorsIn(r, leavingUnread(ctx)));
-        if ('notAnchored' in done) left();
-        else anchored = done.anchored;
-      } catch (e) {
-        if (e instanceof ActionStopped) throw e;
-        left();
-      }
-      const replaced = displacedToTell(r.accountId);
-      if (replaced.length > 0) left();
-      for (const key of new Set(replaced.map(replacedWords))) ctx.show({ key });
-      w.rethrow();
-      const window = await keepRecoveryWindowHere(
-        r.accountId,
-        () => recoveryWindowHere(r, { anchoredOnly: true }),
-        r.treeKept
-      ).catch((e: unknown) => {
-        if (e instanceof ActionStopped) throw e;
-        return null;
-      });
-      if (window?.unread !== undefined) left();
-      w.rethrow();
-      ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done, anchored });
-      await seatsNeverTakenLetGo(ctx, r);
-      return replaced.length > 0 ? 'not-finished' : undefined;
     }
   };
 

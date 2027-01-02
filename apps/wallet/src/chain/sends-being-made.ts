@@ -1,4 +1,7 @@
-/** The payments this page is making, from Confirm until the chain is asked of them, and those that stopped unseen. */
+/**
+ * The payments this page is making, from Confirm until the chain is asked about them, and those that stopped after
+ * their screen was left.
+ */
 import type { SendState } from './send.js';
 import { type Payment, type SendDraft, SendRefused } from './send-record.js';
 
@@ -67,7 +70,7 @@ export function refusedBesideItsLike(walletId: string, { recipientBech32, stars 
   if (same) throw new SendRefused('on-its-way');
 }
 
-/** Whether this page is making any payment of a wallet: from Confirm until the chain is asked of it. */
+/** Whether this page is making any payment of a wallet: from Confirm until the chain is asked about it. */
 export const isMakingOne = (walletId: string): boolean =>
   made.some((one) => one.why === null && one.walletId === walletId);
 

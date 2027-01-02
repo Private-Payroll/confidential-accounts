@@ -36,7 +36,10 @@ import {
 export interface Landing {
   readonly root: Secret;
   readonly arrived: Arrived;
-  /** The passkeys made for it, beside those it has here already. Left out, it is one kept again, which must not be new here. */
+  /**
+   * The passkeys just made for it, kept beside any it has here. Left out, this is a wallet being kept again, and then
+   * it must be one that is known here already.
+   */
   readonly passkeys?: readonly Passkey[];
   /** Rows of any kind that come with it; one that is here already is met by its kind's own rule. */
   readonly records?: readonly RowToKeep[];
@@ -60,7 +63,7 @@ export interface ReadyToLand {
   /** The row found before, whose root was opened and compared. */
   readonly before: unknown;
   readonly still: StillHeld | null;
-  /** Whether this tab had found the wallet gone, whoever has put its row back since. */
+  /** Whether this tab had found the wallet gone, even if another tab has put its row back since. */
   readonly wasGone: boolean;
 }
 
@@ -144,10 +147,11 @@ export function land<T>(step: Step<T>, ready: ReadyToLand, then: (landed: boolea
       return;
     }
     if (isNewer(here, ROW_VERSION)) throw newerRow();
-    // What this tab holds of a wallet that was gone may be nowhere else, also when another tab was first to keep it again.
+    // What this tab holds of a wallet that was gone may exist nowhere else, even when another tab was the first to keep
+    // the wallet again.
     const still = here === undefined || ready.wasGone ? ready.still : null;
     const isNew = here === undefined && still === null;
-    // Only a wallet that is kept again says nothing of passkeys: with nothing left of it, it was forgotten meanwhile.
+    // Only a wallet being kept again brings no passkeys. If nothing is left of it, it was forgotten in the meantime.
     if (isNew && landing.passkeys === undefined) throw noWallet();
     if (isNew && wallets.some(([id]) => typeof id === 'string' && !landing.seen.includes(id)))
       throw new StorageError('unseen', 'Another wallet was added to this browser meanwhile. This one was not saved.');

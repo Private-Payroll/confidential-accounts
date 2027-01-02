@@ -1,5 +1,7 @@
-/* Which presses a proposal or a leg is offered, and who a vault's one-off payments can go to, from what the records and
- * the chain show. The wallet decides again, with its words, before it signs anything. */
+/*
+ * Which buttons a proposal or a leg of a run gets, and which vendors a one-off payment can go to, worked out from the
+ * records and the chain. The wallet decides again, and tells the person, before it signs anything.
+ */
 import { type AssetRegistry, assets } from 'vaults-core/core/assets.js';
 import { type TokenAmount } from 'vaults-ui';
 import {
@@ -18,8 +20,10 @@ import { amountOf, markOf, paidTo, type VendorRow } from './records-as-rows.js';
 /** The wallet's name for a row's kind, read off the wallet's one list of kinds; none for a kind the wallet does not act on. */
 export const walletKindOf = (row: ProposalRow): string | undefined => WALLET_KIND[row.kind];
 
-/** A waiting proposal of a kind the wallet knows, carrying the fields its kind takes; and a one-off payment held approved
- * while the chain shows it not paid, since paying does not close it. Never one shown paid, or not read. */
+/**
+ * Whether Approve is offered: on a waiting proposal of a known kind with that kind's fields, and on an approved one-off
+ * the chain shows unpaid, since paying does not close it. Never on one shown paid, or whose payment was not read.
+ */
 export const canApprove = (row: ProposalRow): boolean =>
   (row.status === 'open' ||
     (row.status === PROPOSAL_STANDING.approved && row.kind === 'transfer' && row.paidOnChain === false)) &&
@@ -70,8 +74,9 @@ export interface PayableVendor {
   address: string;
 }
 
-/** The vendors the payee select offers: those a signer could pay now, so choosing one never ends in a refusal the list
- * already knew the reason of. */
+/**
+ * The vendors a payment can be made to now. One the wallet would refuse for a reason already known here is not listed.
+ */
 export function payableVendors(vendors: readonly VendorRow[]): readonly PayableVendor[] {
   return vendors.flatMap((v) =>
     v.standing === STANDING.active && v.notPayable === null && v.address !== null

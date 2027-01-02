@@ -5,8 +5,8 @@ import { I18nextProvider, useTranslation } from 'react-i18next';
 import { chooseLanguage, directionOf, FALLBACK, type Language, type Messages } from 'vaults-ui/i18n/languages';
 
 /*
- * A translator for these languages, with English for anything missing. Keys are flat, dots and all, and each language's
- * words are copied in, so words added later never reach the caller's own.
+ * Makes a translator for these languages. Anything missing falls back to English. Keys are flat, dots and all. Each
+ * language's words are copied in, so words added later never reach the caller's own.
  */
 export function createTranslator(languages: readonly Language[], language: string): I18n {
   const i18n = createInstance();
@@ -34,8 +34,8 @@ export interface LanguageProviderProps {
 }
 
 /*
- * The one language provider: the words come from the files the application passes in and from `WithMessages`. The page's
- * `lang` and `dir` follow the language shown, and so does the direction the kit's own parts are drawn in.
+ * The one language provider. Words come from the files the application passes in and from `WithMessages`. The page's
+ * `lang` and `dir`, and the direction the kit's parts are drawn in, follow the language shown.
  */
 export function LanguageProvider({ languages, pick, children }: LanguageProviderProps) {
   const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
@@ -68,14 +68,14 @@ export function useLanguage(): string {
   return useTranslation().i18n.language;
 }
 
-/** Words a screen needs and the first download does not carry: each language's, by its tag. */
+/** Words a screen needs that the first download leaves out, by language tag. */
 export type MoreMessages = Readonly<Record<string, Messages>>;
 
 const ADDED = new WeakMap<I18n['store'], Set<MoreMessages>>();
 
 /*
- * Puts words that came later into the translator before `children` are drawn, once per provider, so no screen shows a
- * key. The translator is found by its store, the one thing every hook hands back the same.
+ * Adds words that came late to the translator before `children` are drawn, once per provider, so no screen shows a key.
+ * A provider is known by its store, the one object every hook hands back unchanged.
  */
 export function WithMessages({ more, children }: { more: MoreMessages; children?: ReactNode }) {
   const { i18n } = useTranslation();

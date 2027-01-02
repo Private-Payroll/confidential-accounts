@@ -21,7 +21,7 @@ export function UnopenableDetails({
   readonly children: string;
 }): ReactNode {
   const say = useText();
-  // Any other refusal ends by itself or with a reload, and details that a newer wallet wrote are whole.
+  // Any other refusal passes by itself or with a reload, and details that a newer wallet wrote are whole.
   const forGood = code === 'damaged' || code === 'unopenable';
   return (
     <StatusAlert tone="danger" title={say('details.unopenable.title')}>

@@ -4,8 +4,8 @@ import type * as React from 'react';
 import { cn } from 'vaults-ui/lib/utils';
 
 /*
- * shadcn's item, less the parts nothing here draws (its group, separator, header and footer), and with a second content
- * that gives way to the first, so a long value wraps inside its row.
+ * shadcn's item without the parts nothing here draws (group, separator, header and footer). A second content gives way
+ * to the first, so a long value wraps inside its row.
  */
 
 const itemVariants = cva(

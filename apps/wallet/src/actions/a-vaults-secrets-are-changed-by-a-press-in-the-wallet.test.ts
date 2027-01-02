@@ -173,8 +173,7 @@ describe('ONCE A REMOVAL IS CARRIED OUT, THE WALLET CHANGES THE SECRET OF EVERY 
     );
     const { ctx } = ctxOf();
     const told = await afterARemoval(vaultReach).afterCarried!(ctx, companyRead(), {
-      leaf: LEAVER,
-      round: { id: 'prp_1', chainId: 'dd' }
+      leaf: LEAVER
     });
     const asked = t.asked[0]!;
     /* RED WHEN: the change after a removal raises nothing, so no vault is ever changed until a signer presses. */
@@ -196,8 +195,7 @@ describe('ONCE A REMOVAL IS CARRIED OUT, THE WALLET CHANGES THE SECRET OF EVERY 
     adopted = [];
     const { ctx } = ctxOf();
     const told = await afterARemoval(vaultReach).afterCarried!(ctx, companyRead(), {
-      leaf: LEAVER,
-      round: { id: 'prp_1', chainId: 'dd' }
+      leaf: LEAVER
     });
     /* RED WHEN: a company with no vault still runs the change, reading the company's key and directory for nothing. */
     expect(t.asked).toEqual([]);

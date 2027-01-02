@@ -1,4 +1,4 @@
-/** The account's pay key moved to the one the company's newest key change carries, by the seats that stay. */
+/** Moves the account's pay key to the one in the company's newest key change. The seats that stay do it. */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { accountPayKeyLinks, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
 import { ownPayKeyIn, ownWrapsIn, type PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
@@ -14,10 +14,11 @@ import {
   type RotationDoors
 } from 'vaults-web-shared/company-key-here.js';
 import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { shownOnTheChain } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { NotHandedOver } from 'vaults-web-shared/hand-over.js';
 
-import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { governanceDoorsFor, governanceRecordsFor } from './company-doors-of-the-step.js';
 import { type CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { sentFromTheOwnWallet } from './pay-key-sealed-here.js';
@@ -27,8 +28,8 @@ import { ActionStopped } from './run.js';
 export const ROTATION_SUMMARY = "Change the company's pay key to the one its newest key change carries";
 
 /**
- * The new pay key and its commitment when the account still owes the change to it: the newest key change's pay key is
- * not the chain's newest epoch. Null when nothing is owed; 'not-checked-here' when this seat holds no copy of that key.
+ * The new pay key and its commitment, when the chain's newest pay key is not yet the one in the newest key change. Null
+ * when nothing is owed; 'not-checked-here' when this seat holds no copy of the new key.
  */
 export function rotationOwedIn(
   now: Pick<CompanyKeyHere, 'epoch' | 'newest' | 'payKey'>,
@@ -47,7 +48,8 @@ const closedFromTheOwnWallet = (r: CompanyReach) => async (proposal: Hex) => {
   if (close === undefined) throw new NotHandedOver('this wallet cannot build the close of a run. Nothing was sent.');
   const chain = await governedCallServiceThrough(r.stepView).callState(r.accountId);
   const { tx } = await close.call(r.builder, { account: r.account, proposal, chain });
-  await send(tx, { kind: 'account-call', contract: r.account, circuit: 'closeDeadProposal' });
+  const call = { kind: 'account-call', contract: r.account, circuit: 'closeDeadProposal' } as const;
+  await send(tx, call, undefined, shownOnTheChain(governanceRecordsFor(r), proposal, call.circuit));
 };
 
 /** What changing the pay key reads and sends through, each from this seat's own wallet. */
@@ -67,8 +69,8 @@ export interface PayKeyRotationDoors {
 }
 
 /**
- * The chain read again after closing every open run past its window, so a run nobody can pay never holds the change,
- * with why the first close that failed did, or null when every close was sent.
+ * Closes every open run past its window, so a run nobody can pay never holds up the change, then reads the chain again.
+ * Also returns why the first close that failed did, or null when every close was sent.
  */
 async function runsPastTheirTimeClosed(
   doors: PayKeyRotationDoors,
@@ -87,7 +89,10 @@ async function runsPastTheirTimeClosed(
   return { read: await doors.onChain(), notClosed };
 }
 
-/** The key of the chain's newest epoch, from the keys this seat reaches or its own wrap on the chain; null when neither. */
+/**
+ * The pay key in force on the chain, from the keys this seat holds or its own sealed copy there; null when it has
+ * neither.
+ */
 async function keyInForceOnTheChain(
   doors: PayKeyRotationDoors,
   now: Pick<CompanyKeyHere, 'payKeys'>,
@@ -103,8 +108,8 @@ async function keyInForceOnTheChain(
 }
 
 /**
- * Where the change of the pay key stands after this seat did what it could. 'not-checked-here': this seat holds no copy
- * of the new key, so the seats that hold it raise and approve the change; 'in-force-not-held': it holds no key in force.
+ * Where the change stands after this seat did what it could. 'not-checked-here': this seat has no copy of the new key,
+ * so the seats that do raise and approve it. 'in-force-not-held': this seat cannot reach the key now in force.
  */
 export type PayKeyRotated =
   | { readonly state: 'not-owed' }
@@ -117,8 +122,8 @@ export type PayKeyRotated =
   | { readonly state: 'runs-not-closed'; readonly runs: number; readonly why: string };
 
 /**
- * Raises the change of the pay key, or approves it, and carries it out once no run is open: one a removal voided or
- * that may be past its deadline is passed over and raised again. Changes nothing when none is owed.
+ * Raises or approves the change of the pay key, and carries it out once no run is open. A proposal that a removal
+ * voided, or that may be past its deadline, is passed over and a new one raised. Does nothing when no change is owed.
  */
 export async function payKeyRotatedHere(doors: PayKeyRotationDoors): Promise<PayKeyRotated> {
   const now = await doors.companyKey();
@@ -154,8 +159,8 @@ export async function payKeyRotatedHere(doors: PayKeyRotationDoors): Promise<Pay
 }
 
 /**
- * The upkeep's take on the change of the pay key: true once carried out (its seals still owed leave the upkeep partial);
- * `left` when it is the next action's. A seat that cannot check it stands aside; one waiting on open runs says so.
+ * Runs the pay key change in the upkeep; true once carried out, even with seals still owed. `left` marks work for a
+ * later action. A seat that cannot check the change does nothing; one waiting on open runs tells the person.
  */
 export async function payKeyTakenUp(
   ctx: Pick<StepContext, 'show'>,

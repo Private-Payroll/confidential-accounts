@@ -186,8 +186,10 @@ async function withdrawalReadHere(doors: GovernedCallDoors, input: WithdrawalAsk
   return { served, opened, chainId, onChain, records };
 }
 
-/* A proposal the chain never held, marked withdrawn in the company's records with no call, only by the seat that wrote
- * it down and only once no raise of it can still land; refused otherwise, saying until when. */
+/*
+ * Marks a proposal the chain never held as withdrawn in the company's records, with no call. Only the seat that wrote
+ * it down may, and only once no raise of it can still land; otherwise it refuses and says until when.
+ */
 async function withdrawnFromTheRecordsHere(
   doors: GovernedCallDoors,
   input: WithdrawalAsked,

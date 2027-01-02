@@ -53,8 +53,10 @@ export async function foundingRead(ctx: StepContext, asked: string): Promise<Fou
         })());
   const pinned = pinnedFor(ctx, label);
   if (pinned.of === 'pinned' ? pinned.from !== 'created' : !wallet.drewTheLabel(label)) refuse('not-drawn-here');
-  /* A pin with no deploy kept beside it, or a deploy for another account, is the saved keys disagreeing with
-   * themselves: nothing is built over it. */
+  /*
+   * A company pinned to an account other than the one saved with its creation means the saved keys contradict
+   * themselves, so nothing is built.
+   */
   if (pinned.of === 'pinned' && accountOfCreation(creation)?.toLowerCase() !== pinned.account)
     refuse('pinned-without-deploy');
   const seat = await foundingSeatOf(ctx.held.identity, label);

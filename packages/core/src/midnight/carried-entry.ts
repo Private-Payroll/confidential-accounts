@@ -1,6 +1,6 @@
 /**
- * The signed entry a filing travels with: whether it is the filing's own, checked on the filing's bytes and signatures
- * and never on the service's word, so the service keeps both or neither and any seat's device can enter a company record.
+ * Checks the signed company-record entry a filing carries, by the filing's bytes and signatures and never the service's
+ * word: so the service keeps both or neither, and any seat's device can enter a record.
  */
 import type { Hex } from '../core/crypto.js';
 import { companyRecordEntry, type ManifestEntryBody, manifestEntryRefusal } from './record-manifest.js';

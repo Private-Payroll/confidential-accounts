@@ -14,7 +14,10 @@ import { standingOf, type StateOf, type WalletPart } from './wallet-parts.js';
 /** A screen is told no oftener than this. */
 const NEWS_EVERY_MS = 250;
 
-/** What each part holds; null for DUST that cannot be worked out, since a figure not shown stops nothing. */
+/**
+ * What each part holds. Null where DUST cannot be worked out, since a balance that cannot be shown must stop nothing
+ * else.
+ */
 const BALANCES: { readonly [Part in WalletPart]: (state: StateOf<Part>, at: Date) => PartRead['balances'] | null } = {
   shielded: ({ balances }) => balances,
   unshielded: ({ balances }) => balances,
@@ -28,7 +31,10 @@ const BALANCES: { readonly [Part in WalletPart]: (state: StateOf<Part>, at: Date
   }
 };
 
-/** One part as it is told: read to its end, as it is; else as it last stood whole, with the time of that. */
+/**
+ * One part as a screen is told it. Once it is read to its end, this is how it stands now; until then, how it last stood
+ * whole, with the time of that.
+ */
 function toldOf<Part extends WalletPart>(
   part: Part,
   now: StateOf<Part>,

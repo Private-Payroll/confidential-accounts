@@ -37,7 +37,10 @@ import type { DirectoryBelieved } from './vault-page-doors.js';
 export interface Declared {
   readonly records?: readonly RecordName[];
   readonly kinds?: readonly KindAsked[];
-  /** The record of every entry not yet anchored, as an anchor reads them: declared before the directory is read, one held read serves both. */
+  /**
+   * Asks for the record of every entry not yet anchored, as an anchor reads them. Declared before the directory is
+   * read, so one held read serves both.
+   */
   readonly everyPending?: true;
 }
 
@@ -81,8 +84,8 @@ export interface CompanyView<H> extends ReadsOnce {
   /** Once a view, lets go of the held answer and what it was built from, for a body read after it; false when already done. */
   heldAgain(): Promise<boolean>;
   /**
-   * What is built once per view, by `build`, under `name`: forgotten with the filings, or, under a `chain-read:` name,
-   * kept until a proposal's write, a call sent to the chain or `heldAgain` (`chainReadLayer`).
+   * What `build` makes under `name`, once per view. Forgotten when the filings are; under a `chain-read:` name, kept
+   * until a proposal's write, a call sent to the chain or `heldAgain` (`chainReadLayer`).
    */
   layer<T>(name: string, build: (view: CompanyView<H>) => Promise<T>): Promise<T>;
   /** The record tree and the manifest, as the code that anchors and files asks them, through this view. */
@@ -93,7 +96,10 @@ export interface CompanyView<H> extends ReadsOnce {
   readonly doors: Pick<ViewDoors<H>, 'onChain'> & {
     /** The builder's reads through the view; the vaults on the chain refuse when the opener gave no way to read them. */
     readonly builder: Required<ViewDoors<H>['builder']>;
-    /** The account's anchors read again now, counted, never from a kept answer: what a send is watched and a race judged by. */
+    /**
+     * Reads the account's anchors again now, with their count, never from a kept answer. A send is watched with this,
+     * and a race is judged by it.
+     */
     readonly onChainNow: () => Promise<AnchorsOnChain>;
     /**
      * The account, as the view reads it once: what a door needs before the view's first read (where the company is on
@@ -339,8 +345,8 @@ export interface ViewHeld<H> {
 }
 
 /**
- * The step's view, held one at a time: one ended by this side's own send or a write refused or not known is opened again
- * on its next use from what it read (`carried`), so the next check still compares against that reading.
+ * Holds the step's view, one at a time. One ended by this side's own send, or by a write refused or not known, is
+ * opened again on its next use from what it had read (`carried`), so the next check compares with that.
  */
 export const viewHeldOver = <H>(open: (from?: Baseline) => CompanyView<H>): ViewHeld<H> => {
   let view = open();

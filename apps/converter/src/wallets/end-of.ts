@@ -2,7 +2,7 @@
 import { allKept, AnotherUnfinished, isNotRead, type Place } from '../kept.js';
 import type { Asked, ConversionEnd, EndState, Next } from './wallet.js';
 
-/** An end, with nothing more to say of it unless `more` does. */
+/** Describes how a payment ended. `landed` and `says` are null unless `more` gives them. */
 export const endOf = (
   state: EndState,
   why: ConversionEnd['why'],
@@ -10,7 +10,7 @@ export const endOf = (
   more: Partial<Pick<ConversionEnd, 'landed' | 'says'>> = {}
 ): ConversionEnd => ({ state, why, next, landed: null, says: null, ...more });
 
-/** Why a new payment was not begun, where this browser would not keep it: nothing was asked of any wallet. */
+/** Why a new payment did not start because this browser would not keep it. No wallet was asked for anything. */
 export async function notBegun(place: Place, cause: unknown): Promise<Asked> {
   if (cause instanceof AnotherUnfinished) {
     const kept = await allKept().catch(() => {
@@ -20,7 +20,7 @@ export async function notBegun(place: Place, cause: unknown): Promise<Asked> {
     const open = kept?.unfinished.find(
       ({ wallet, way, token }) => wallet === place.wallet && way === place.way && token === place.token
     );
-    /* The one that is there is what the person is told of, and what they can look for. */
+    /* The person is told about the payment already here, and can look for it. */
     if (open !== undefined) return { conversion: open, end: endOf('another-open', 'unfinished-here', ['look']) };
   }
   return isNotRead(cause)

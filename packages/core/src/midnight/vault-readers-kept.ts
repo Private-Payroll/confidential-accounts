@@ -1,8 +1,10 @@
 /** Who may be left out when a vault's record is sealed again: a signer the company removed, and nobody else. */
 import type { PoolSigner, SealedPoolStore } from './vault-pool.js';
 
-/** Refuses a write that would drop a signer the record is wrapped for: a fresh seal wraps only to the list handed to
- * it, so the write would succeed and end their access. */
+/**
+ * Refuses a write that would drop a signer the record is wrapped for now. Sealing again wraps only to the list given,
+ * so the write would succeed and quietly end that signer's access.
+ */
 export const assertNoSignerWouldLoseAccess = (
   wrappedFor: readonly string[],
   willWrapTo: readonly string[],
@@ -20,8 +22,10 @@ export const assertNoSignerWouldLoseAccess = (
   );
 };
 
-/** The same refusal, asked by every writer of a vault's records before it seals: a signer the account holds no seat for
- * any more is left out, since the company took their access away when it removed them. */
+/**
+ * The same refusal, used by every writer of a vault's records before it seals. A signer who no longer holds a seat on
+ * the account may be left out, because the company ended their access when it removed them.
+ */
 export const assertNoSeatLosesAccess = async (
   store: Pick<SealedPoolStore, 'offTheAccount'>,
   wrappedFor: readonly string[],

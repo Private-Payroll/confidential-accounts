@@ -136,7 +136,10 @@ describe('a public payment is seen to land over the record of payments the walle
       await expect(payPubliclyFromCompanyVault(doors, paying(leaf)), leaf).resolves.toBeUndefined();
     }
     expect([...paidOnTheChain]).toEqual([...LEAVES]);
-    /* RED WHEN: this test stops standing for the wallet's own record, which is read once and does not name them yet. */
+    /*
+     * RED WHEN: the stand-in record already names a payment made in this action, so this test no longer shows that the
+     * wallet reads it only once.
+     */
     expect([reads, (await reach.paymentRecord())(LEAVES).held]).toEqual([1, []]);
     expect(waits).toBe(0);
   });

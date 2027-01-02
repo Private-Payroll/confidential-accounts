@@ -1,7 +1,5 @@
-/*
- * A vault's record is filed first and entered in the company's records second. Cut between the two, the seat that filed
- * it enters it again at its next press and goes on; no other seat does, and nothing a service serves in its place is.
- */
+/* A vault's record is filed first and entered in the company's records second. Cut off between the two, the seat that
+ * filed it enters it at its next press. No other seat does, and nothing a service puts in its place is entered. */
 import express from 'express';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { signManifestEntry, vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';

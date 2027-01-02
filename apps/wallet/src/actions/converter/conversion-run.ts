@@ -1,4 +1,4 @@
-/** One run of a conversion: found as it is kept or kept anew, made, asked about, sent and waited for. */
+/** Runs one conversion: finds or keeps its record, makes it, asks the person, sends it and waits for it to land. */
 import type { ConversionState } from 'midnight-identity/profile/act-intents-converter';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { redeemRequest, wrapRequest } from 'native-token-converter';
@@ -33,17 +33,20 @@ import {
 
 type Context = NamedContext<'conversion'>;
 
-/** How long before the action's time is over it stops by itself, in milliseconds, so that its last word is the record's. */
+/**
+ * How long before the action's time runs out the conversion stops itself, in milliseconds. This leaves time to read
+ * from the record how it ended.
+ */
 const STOPS_BEFORE_THE_END_MS = 5_000;
-/** How much of that its end is waited for before the record is read as it is. */
+/** How long to wait for the running conversion to end, out of that time, before its state is read from the record. */
 const ENDS_WITHIN_MS = 3_000;
 
-/** The hash of a transaction as the page takes one. */
+/** The form the page accepts a transaction's hash in. */
 const HASH = /^[0-9a-f]{64}$/u;
 
 const movedBy = ({ request }: KeptConversion): Moved => ({ token: request.token, amount: BigInt(request.amount) });
 
-/** A value that one step waits for and another gives. */
+/** A promise that one step waits for and another resolves. */
 function promised<T>() {
   let give!: (value: T) => void;
   const given = new Promise<T>((resolve) => {
@@ -59,12 +62,12 @@ function whyOf(
   cut: 'stopped' | 'out-of-time' | null
 ): WhyStopped {
   if (became !== 'not-sent') return became;
-  /* A stop answers the question with a no that is not the person's. */
+  /* Stopping the action also answers the fee question with no. That no is not the person's own refusal. */
   if (cut !== null) return cut;
   if (stopped?.why === 'declined') return 'declined';
   if (stopped?.why === 'not-enough') return stopped.short?.token === 'dust' ? 'no-dust' : 'not-enough';
   if (stopped?.why === 'refused') return 'would-not-pay';
-  /* With nothing that failed, it was found as it had ended before. */
+  /* Nothing failed in this run, so it was found already ended. */
   return stopped === null && failure === undefined ? 'not-sent' : 'not-made';
 }
 
@@ -75,7 +78,7 @@ export class Conversion {
   readonly #fee = promised<bigint>();
   readonly #yes = promised<boolean>();
   readonly #left = promised<null>();
-  /** Its end where the time was up first. */
+  /** How it ended, when the time ran out before the worker answered. */
   readonly #over = promised<ConversionEnd>();
   #kept: ConversionsKept | null = null;
   #made: KeptConversion | null = null;
@@ -83,7 +86,7 @@ export class Conversion {
   #door: StraightDoor | null = null;
   #end: Promise<ConversionEnd> | null = null;
   #hasLanded = false;
-  /** Whether it was sent before this run, and might have landed since. */
+  /** Whether an earlier run sent it, so that it may still land. */
   #wasTried = false;
   #isLeft = false;
   #isOutOfTime = false;
@@ -102,20 +105,26 @@ export class Conversion {
   #concluded(ctx: Context, end: ConversionEnd, { account }: Pick<KeptConversion, 'account'>): void {
     const { became, txHash } = end;
     ctx.tell({ state: became });
-    /* A hash written another way would have the page refuse the whole end, the state with it. */
+    /* The page refuses the whole end, its state included, if the hash is written in any other way. */
     if (became === 'landed' && txHash !== null && HASH.test(txHash)) ctx.tell({ landed: txHash });
     if (became === 'landed') {
       this.#hasLanded = true;
       ctx.show(landedIn(this.#direction, ctx.nameOf(account)));
       return;
     }
-    /* Only one that may still land counts as out of this wallet's hands. */
+    /*
+     * Unless it may still land, tell the action that this transaction will never land, so that it is not counted as on
+     * its way.
+     */
     if (became !== 'may-still-land') this.#door?.refusedForGood?.();
     const cut = this.#isOutOfTime ? 'out-of-time' : ctx.signal.aborted ? 'stopped' : null;
     throw this.#refusal(whyOf(became, end, cut), end.failure);
   }
 
-  /** What became of one that was tried before. Nothing is sent, and one that ended is never told as open. */
+  /**
+   * What became of a conversion that was tried before. Nothing is sent. One whose record says that it ended is never
+   * reported as open.
+   */
   async #lookedFor(ctx: Context, kept: ConversionsKept, its: KeptConversion): Promise<ConversionEnd> {
     const seen = await lookedFor(ctx.ask, kept, its, { isForItsTransaction: true }).catch((cause: unknown) => {
       if (its.ended === null) throw this.#refusal('may-still-land', cause);
@@ -125,7 +134,7 @@ export class Conversion {
     return { became: 'landed', txHash: seen?.txHash ?? null, stopped: null, failure: undefined };
   }
 
-  /** This payment as it is asked for the first time, to and from the account the person picked. */
+  /** Makes this payment's first request, paid from and to the account the person picked. */
   #new(ctx: Context): ConversionToKeep {
     const { account } = ctx;
     if (account === null) throw this.#refusal('no-account');
@@ -142,7 +151,10 @@ export class Conversion {
     }
   }
 
-  /** The conversion that is kept for this payment, or null. @throws StepRefused where the record cannot tell */
+  /**
+   * The kept conversion for this payment, or null if there is none. @throws StepRefused when the record cannot be read,
+   * or names another amount
+   */
   async #found(kept: ConversionsKept): Promise<KeptConversion | null> {
     const kind = this.#direction === 'wrap' ? 'wrap' : 'redeem';
     const here = await kept.at({ networkId: NETWORK, kind, token: this.#asked.token }).catch((cause: unknown) => {
@@ -153,7 +165,10 @@ export class Conversion {
     return here;
   }
 
-  /** Keeps it before anything of it is built. Another of this token that is still open is looked for first. */
+  /**
+   * Keeps the payment before anything is built. If another payment of the same token is still open, that one is looked
+   * for first.
+   */
   async #begun(ctx: Context, kept: ConversionsKept, asked: ConversionToKeep): Promise<KeptConversion> {
     try {
       return await kept.begin(asked);
@@ -174,7 +189,7 @@ export class Conversion {
     }
   }
 
-  /** What is told of it from here on, where nothing of this run has left. */
+  /** What the page is told while nothing has left in this run. */
   readonly #standing = ({ txIds }: KeptConversion): ConversionState =>
     txIds.length > 0 ? 'may-still-land' : 'not-sent';
 
@@ -190,7 +205,7 @@ export class Conversion {
     this.#concluded(ctx, await this.#lookedFor(ctx, kept, here), here);
   };
 
-  /** Finds this payment as it is kept, or keeps it. One that ended before is answered with how it ended. */
+  /** Finds this payment's record, or makes one. If the payment ended before, the page is told how. */
   readonly begin = async (ctx: Context): Promise<void> => {
     const kept = (this.#kept = conversionsKept(ctx.records));
     const here = await this.#found(kept);
@@ -202,7 +217,7 @@ export class Conversion {
         return;
       }
     }
-    /* A payment that was begun goes on from its own account, whichever was picked this time. */
+    /* A payment already begun goes on from the account it was begun in, whichever account is picked now. */
     const made = await this.#begun(ctx, kept, here ?? this.#new(ctx));
     const side = this.#direction === 'wrap' ? 'private' : 'public';
     if (made.request.to !== ctx.addressOf(side, made.account)) throw this.#refusal('not-read');
@@ -211,7 +226,7 @@ export class Conversion {
     this.#made = made;
   };
 
-  /** Has the worker make it, up to the fee. */
+  /** Has the worker make the payment as far as the fee question. */
   readonly prove = async (ctx: Context): Promise<StepEnd> => {
     const [made, kept] = [this.#made, this.#kept];
     if (this.#hasLanded || made === null || kept === null) return 'not-needed';
@@ -238,8 +253,10 @@ export class Conversion {
     return this.#until(ctx, this.#fee.given, made);
   };
 
-  /** Ends what has not left just before the action's time is over: another window may have sent this payment meanwhile, which
-   * only the record can say. One that has left is told as it left. */
+  /**
+   * Just before the action's time runs out, ends a payment that has not left. What is said comes from the record, as
+   * another window may have sent it meanwhile. One that has left is already reported as one that may still land.
+   */
   #timed(ctx: Context, kept: ConversionsKept, made: KeptConversion): void {
     const left = ctx.timeLeft() - STOPS_BEFORE_THE_END_MS;
     if (!Number.isFinite(left)) return;
@@ -269,7 +286,7 @@ export class Conversion {
     ctx.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   }
 
-  /** Waits for its next news, or for its end where that comes first. */
+  /** Waits for the next step's news, or for the end of the conversion if that comes first. */
   async #until(ctx: Context, news: Promise<unknown>, made: KeptConversion): Promise<StepEnd> {
     const end = await Promise.race([news.then(() => null), this.#end, this.#over.given]);
     if (end !== null) this.#concluded(ctx, end, made);
@@ -301,7 +318,10 @@ export class Conversion {
         await Promise.race([this.#left.given, this.#end, this.#over.given]);
       });
     } catch (cause) {
-      /* A stop. Its end is still waited for, so that the record of this try is closed before the wallet locks. */
+      /*
+       * The person stopped it. The end is still waited for, so that the record of this try is closed before the wallet
+       * locks.
+       */
       console.warn('A conversion was stopped before it was sent.', nameOf(cause));
     } finally {
       this.#yes.give(false);

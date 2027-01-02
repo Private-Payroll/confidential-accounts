@@ -27,21 +27,27 @@ interface Panel {
   shown: PanelContent | null;
   open: (content: PanelContent) => void;
   close: () => void;
-  /** Close it as the person asks to, which nothing does while an action runs in it. */
+  /** Closes it when the person asks to. Does nothing while an action runs in it. */
   dismiss: () => void;
-  /** Whether it holds something a person would lose: typed, running, or not read yet. */
+  /** Whether it holds something the person would lose: typed text, a running action, or something not read yet. */
   holds: () => boolean;
 }
 
 type TypedIn = HTMLInputElement | HTMLTextAreaElement;
 
-/** What the open panel holds: the fields typed in, and its forms that say they hold something and which of them run an action. */
+/**
+ * What the open panel holds: the fields typed in, and the forms that hold something, each with whether it is running an
+ * action.
+ */
 interface Held {
   readonly typedIn: Set<TypedIn>;
   readonly forms: Map<string, { readonly running: boolean }>;
 }
 
-/** The browser's own names the panel uses: the events it hears, and a scroll no further than it needs. */
+/**
+ * What the panel gives the browser by name: the events it listens for, a selector, and a scroll that moves no further
+ * than it must.
+ */
 const HEARD = {
   focus: ['focusin', 'focusout'],
   resize: 'resize',
@@ -49,7 +55,10 @@ const HEARD = {
   near: { block: 'nearest' }
 } as const;
 
-/** Whether closing would lose something typed; a date typed in part has no value and shows only as one that cannot be read. */
+/**
+ * Whether closing would lose typed text. A date typed in part has an empty value, so it is found by its unreadable
+ * input instead.
+ */
 const holdsWhatWasTyped = ({ typedIn }: Held): boolean =>
   [...typedIn].some((field) => field.isConnected && field.value !== '') ||
   [...document.querySelectorAll<HTMLInputElement>(HEARD.fields)].some((field) => field.validity.badInput);
@@ -61,8 +70,8 @@ const HeldContext = createContext<RefObject<Held> | null>(null);
 const FooterContext = createContext<HTMLElement | null | undefined>(undefined);
 
 /**
- * What a panel keeps in view while its body scrolls: the press that finishes what it asks, and the words that refuse it.
- * Drawn outside a panel, it is where it is written.
+ * The part of a panel that stays in view while its body scrolls: the button that finishes what it asks, and the words
+ * of a refusal. Outside a panel it is drawn where it is written.
  */
 export function PanelFooter({ children }: { children?: ReactNode }) {
   const footer = useContext(FooterContext);
@@ -70,11 +79,12 @@ export function PanelFooter({ children }: { children?: ReactNode }) {
   return footer === null ? null : createPortal(children, footer);
 }
 
-/** Whether the body being drawn is the panel's, so a form drawn in a page holds nothing open. */
+/** Whether this is being drawn inside the panel. A form drawn in a page holds nothing open. */
 const InPanelContext = createContext(false);
 
 /**
- * Keeps the panel open on a press beside it, and the company, the view and the page as they are, for a form in it.
+ * For a form in the panel: keeps the panel open when the person presses beside it, and keeps the company, the view and
+ * the page as they are.
  * @param held whether closing would lose something: typed, its field shown or not, or an answer or a link not taken yet
  * @param running whether an action runs, which nothing closes the panel over
  */
@@ -127,8 +137,8 @@ export function usePanel(): Panel {
 }
 
 /**
- * What takes the person to another company, view or page, made to wait as a press beside the panel does: it does nothing
- * while the panel holds something or their wallet is asked, and closes the panel otherwise.
+ * Wraps a move to another company, view or page. It does nothing while the panel holds something or the person's wallet
+ * is asking. Otherwise it closes the panel first.
  */
 export function useLeaving(): (leave: () => void) => () => void {
   const panel = useContext(PanelContext);
@@ -142,14 +152,16 @@ export function useLeaving(): (leave: () => void) => () => void {
 const inTheWalletWindow = (where: EventTarget | null): boolean =>
   where instanceof Element && where.closest('[data-account-frame]') !== null;
 
-/** A press or Esc in the wallet's window, which opens over the panel, is that window's own and leaves the panel open. */
+/**
+ * A press or Esc in the wallet's window, which opens over the panel, belongs to that window and leaves the panel open.
+ */
 const keepOpenForTheWalletWindow = (e: { target: EventTarget | null; preventDefault: () => void }): void => {
   if (inTheWalletWindow(e.target)) e.preventDefault();
 };
 
 /**
- * Lets focus into the wallet's window over the panel, whose trap would send it back: focus going there is heard on the
- * window before the panel hears it, and stopped.
+ * Lets focus move into the wallet's window over the panel. The panel's focus trap would send it back, so the event is
+ * caught on the window and stopped before the panel hears it.
  */
 function useLeaveTheWalletWindowItsOwn(): void {
   useEffect(() => {
@@ -164,8 +176,10 @@ function useLeaveTheWalletWindowItsOwn(): void {
   }, []);
 }
 
-/** Keeps the field being typed in on the screen when the page gets shorter, as when a keyboard opens over it on a phone
- * whose browser gives the page less room; one that slides the page instead brings the field up itself. */
+/**
+ * Keeps the focused field in view when the page gets shorter, as when a phone's keyboard opens and the browser shrinks
+ * the page. A browser that slides the page instead brings the field up itself.
+ */
 function useKeepTheFieldInView(): void {
   useEffect(() => {
     const keep = (): void => {

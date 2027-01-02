@@ -9,7 +9,7 @@ import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from './governed-call-builder.js';
-import { handedOver, type HandOver, saysNothingWasSent, serviceNotReached } from './hand-over.js';
+import { handedOver, type HandOver, saysNothingWasSent, serviceNotReached, type ShownAlready } from './hand-over.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
 import { type CompanyRecordsHere, standingOnChainHere } from './run-rebuilt-here.js';
 import type { SeatingReads } from './seat-request-here.js';
@@ -54,8 +54,10 @@ export interface GovernedCallService {
     accountId: string,
     body: {
       proposal: SignedProposalFiling;
-      /** The proposal's salt, so the service holds its identity on the chain to the vault it names, or to none; a run's
-       * commitment to what it pays is keyed with the company's asset blinding too, so the salt does not open it. */
+      /**
+       * The proposal's salt. With it the service checks that the proposal's identity on the chain names this vault, or
+       * none. It does not reveal what a run pays: that commitment is also keyed with the company's asset blinding.
+       */
       salt: string;
       /** A new vault's first secret run, whose one leaf pays a zero amount of no asset: the vault its identity on the chain is made for. */
       vault?: string;
@@ -127,10 +129,26 @@ export async function builtOnTheChainNow(
   return { account: chain.account, tx };
 }
 
-/** `order` built on this device against the account as it stands now, then handed over by its own circuit, with what the step
- * keeps `before` anyone is asked for its fee. */
+/** Whether the chain shows the proposal as `circuit` leaves it: raised, approved by this seat, or closed by anyone. */
+export const shownOnTheChain =
+  (records: Pick<CompanyRecordsHere, 'roundsOnChain'> | undefined, proposal: string, circuit: string): ShownAlready =>
+  async () => {
+    const chainId = proposal.toLowerCase();
+    const now = (await records?.roundsOnChain?.([chainId]))?.[chainId];
+    if (now === undefined) return false;
+    if (circuit === 'propose') return now.held !== 'never';
+    return now.held === 'closed' || (circuit === 'approve' && now.approvedHere === true);
+  };
+
+/**
+ * Builds `order` on this device against the account as it stands now, then hands it over under its own circuit.
+ * `before` is what the step writes down before anyone is asked for the fee.
+ */
 export async function builtAndHandedOver(
-  doors: Pick<GovernedCallDoors, 'service' | 'builder' | 'material' | 'accountId' | 'progress' | 'handOver'>,
+  doors: Pick<
+    GovernedCallDoors,
+    'service' | 'builder' | 'material' | 'accountId' | 'progress' | 'handOver' | 'records'
+  >,
   call: {
     readonly opened: OpenedRound;
     readonly order: GovernedCallOrder;
@@ -146,7 +164,8 @@ export async function builtAndHandedOver(
   await handedOver(doors.handOver, {
     tx,
     call: { kind: 'account-call', contract: account, circuit: call.order.circuit },
-    before: call.before
+    before: call.before,
+    shown: shownOnTheChain(doors.records, call.opened.chainId, call.order.circuit)
   });
 }
 
@@ -183,8 +202,8 @@ export class SentAndNotYetSeen extends Error {
 }
 
 /**
- * Whether a refusal carries its own mark that nothing was sent, never read from its words. A call the service gave
- * no answer to is never read as nothing sent: a step that handed anything over before it says it may have been.
+ * Whether a refusal carries the mark that nothing was sent; its words are never read. A call the service never answered
+ * is not marked so: a step that handed something over earlier says it may have been sent.
  */
 export const nothingWasSentBy = (e: unknown): boolean => !serviceNotReached(e) && saysNothingWasSent(e);
 
@@ -218,8 +237,10 @@ export const theRoundAsked = (answer: RoundOnThePage, proposalId: string, chainI
   return answer;
 };
 
-/** Where a proposal stands, as the chain says (`standingOnChainHere`): the service's answer names it, and every field of
- * where it stands is replaced by the chain's, read at the indexer the person's own wallet names. */
+/**
+ * Where a proposal stands, as the chain says (`standingOnChainHere`). The service's answer only names it; everything
+ * about where it stands comes from the chain, read at the indexer the person's own wallet names.
+ */
 export const onChainHere = async (doors: GovernedCallDoors, round: RoundOnThePage): Promise<RoundOnThePage> => {
   if (doors.records === undefined) {
     throw new NotOpenedOnThisDevice(
@@ -324,8 +345,10 @@ const marked = async <T>(call: () => Promise<T>): Promise<T> => {
 /** A call's refusal marked with whether anything was sent, as `marked` marks it. */
 export { marked as markedNothingSent };
 
-/** A door's fields with the company's keys (opened by a seat, never a wallet's own key) added under the name the shared
- * code reads them by, so no wallet source names the field. */
+/**
+ * Adds the company's keys, which a seat opened and which are never a wallet's own key, to a door's fields under the
+ * name the shared code reads. This way no wallet source names that field.
+ */
 export const withCompanyKeys = <T extends object>(door: T, keys: KeysHeld): T & { readonly viewingKey: KeysHeld } => ({
   ...door,
   viewingKey: keys

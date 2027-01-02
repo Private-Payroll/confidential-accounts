@@ -56,15 +56,15 @@ describe('a vault is named, not addressed', () => {
   });
 
   it('refuses anything that could escape a directory or shadow another entry', () => {
-    // The name becomes a FILENAME and a record key, which is why the rule is
-    // this narrow. `..` and `.` cannot be spelled under it, deliberately.
+    // The name is used in a file name and as a record's key, so the rule is narrow on purpose: `..` and `.` cannot be
+    // written under it.
     for (const n of ['..', '.', 'a/b', 'a b', 'A', '', 'a', 'a--b', '-a', 'a-', 'a.b', 'a_b']) {
       expect(() => assertVaultName(n)).toThrow(/not a usable vault name/);
     }
   });
 
   it('says why it is a name rather than an address, in the refusal itself', () => {
-    // A refusal that does not carry its reason gets "fixed" by widening the rule.
+    // The refusal gives its reason, so that nobody removes the rule as a mistake.
     expect(() => assertVaultName('..')).toThrow(/must never reach a screen/);
   });
 
@@ -248,8 +248,8 @@ describe("the ids a vault's test signers are filed under", () => {
   });
 
   it('says what the key holds in the refusal, because the reason is not guessable from the symptom', () => {
-    // A person reading "already exists" alone concludes the file is stale and
-    // deletes it. What they are actually holding is the only key to a vault.
+    // Told only "already exists", a person may take the file for an old one and delete it, and with it the only key to
+    // a vault.
     expect(() => mintedSignerIds('payroll-uk', 1, ['payroll-uk-signer-1'])).toThrow(/cannot be inverted to recover/);
     expect(() => mintedSignerIds('payroll-uk', 1, ['payroll-uk-signer-1'])).toThrow(/only record of a note's nonce/);
     expect(() => mintedSignerIds('payroll-uk', 1, ['payroll-uk-signer-1'])).toThrow(/RE-SEAL/);
@@ -616,8 +616,8 @@ describe('which names a record gives an address', () => {
 });
 
 describe('nothing resolves a vault name to a vault outside this module', () => {
-  /* Ten doors once turned a name into a vault and only one checked the disposal flag, two by hand-read JSON: the rule the
-   * next door would have to remember is checked here instead. */
+  /* One function turns a vault's name into a vault, and it refuses one no longer in use: no other code looks a vault up by
+   * name for itself and so misses that refusal. */
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
   /* The record is a file the service and its scripts keep. The applications, identity and the contracts never hold it: there
    * `vaults` is the account's own, so a lookup is hunted where the record can be read. */

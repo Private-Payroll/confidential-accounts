@@ -143,8 +143,7 @@ describe('starting the payroll server', () => {
   });
 
   it('says so plainly when there is no .env and nothing in the environment', async () => {
-    // The other half of the same claim. Without this, the case above could pass
-    // for a reason that has nothing to do with reading a file.
+    // Without this case, the one above could pass for a reason that has nothing to do with the `.env` file being read.
     const r = await start(null, { DATABASE_URL: undefined });
     expect(r.out).toContain('DATABASE_URL is not set');
     expect(r.listened).toBe(false);
@@ -218,7 +217,7 @@ describe('starting the payroll server', () => {
     expect(r.out).not.toMatch(/\n\s+at /);
     expect(r.out).not.toContain('node_modules');
 
-    /* And no quiet fallback to the rehearsal that used to be here. */
+    /* It does not fall back to the simulated ledger. */
     expect(r.out.toLowerCase()).not.toContain('simulated');
   });
 

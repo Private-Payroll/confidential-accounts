@@ -1,12 +1,12 @@
 /** What payroll keeps in the wallet's store: its kinds of record, and the names of its caches. */
 import type { Kind } from 'midnight-identity/store';
 
-/** Stays with this browser, and the person is told so before the wallet goes to another device. */
+/** Stays in this browser. The person is told so before the wallet goes to another device. */
 const STAYS = { by: 'never', isMissed: true } as const;
 /** Goes in a file alone: a company can have more of these than two devices can show each other in codes. */
 const IN_A_FILE = { by: 'file' } as const;
 
-/** A record that the person's own key for the company seals, since the company's page keeps the same ones. */
+/** A record sealed with the person's own key for the company, since the company's page keeps the same records. */
 const ownSealed = <const N extends string, const F extends Kind['atForget'], const L extends Kind['leaves']>(
   name: N,
   atForget: F,
@@ -45,7 +45,10 @@ export const PayrollKinds = {
     atForget: 'stays',
     leaves: STAYS
   },
-  /** The sealed copies each secret was handed out in, under its vault, until they are filed. Told of with their secret. */
+  /**
+   * The sealed copies that each secret was handed out in, under its vault, until they are filed. The person is told of
+   * them together with their secret.
+   */
   vaultSecretRun: {
     name: 'payroll/vault-secret-run',
     version: 1,
@@ -63,8 +66,8 @@ type Declared = typeof VaultMoneyKinds & typeof PayrollKinds;
 type Leaving<By> = { [K in keyof Declared]: Declared[K]['leaves'] extends By ? K : never }[keyof Declared];
 
 /**
- * Which line tells a person of a kind that another device will not have, in the order of the lines. One that stays, or goes
- * in a file alone, and has no line here does not compile.
+ * Which line tells a person about a kind that another device will not have, in the order the lines are shown. A kind
+ * that stays, or goes in a file alone, does not compile without a line here.
  */
 const LINE_OF_WHAT_STAYS = {
   deposit: 'deposits',

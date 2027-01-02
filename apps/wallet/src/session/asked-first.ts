@@ -1,4 +1,5 @@
-// What leaves a wallet with the means to be it: done here alone, and only with the passkey asked for it.
+// The two things that hand over the whole wallet: its recovery pieces and its words. Both are made only here, and only
+// with the passkey asked for them.
 import type { PieceSet, Placement, Secret } from 'midnight-identity';
 import { splitSecret, wordsFromSecret } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';

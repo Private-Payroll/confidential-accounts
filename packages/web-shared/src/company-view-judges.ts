@@ -1,6 +1,6 @@
 /**
- * What the judges read a company through, over its one view so every judge of a step or screen shares each read, and
- * the one order in which what rests on its directory is built (`inOrder`).
+ * What the judges read a company through: its one view, so every judge of a step or screen shares each read. `inOrder`
+ * gives the one order in which everything that rests on the directory is built.
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
@@ -101,8 +101,8 @@ export const heldThrough = async (
 };
 
 /**
- * What a held read depends on, so two directories compare equal exactly when a held read judged against one holds for
- * the other: the seats it believes, its key changes and who holds the account.
+ * What a held read depends on: the seats the directory believes, its key changes and who holds the account. Two
+ * directories compare equal exactly when a held read judged against one is good for the other.
  */
 const judgedAs = (directory: DirectoryBelieved): string =>
   JSON.stringify([directory.dir, directory.holders], (_k, v: unknown) =>
@@ -135,8 +135,8 @@ const sameFilings = (now: readonly DirectoryFiling[], then: readonly DirectoryFi
   now === then || JSON.stringify(now) === JSON.stringify(then);
 
 /**
- * How a view reads held, against the directory a directory read handed it, refused once the view's filings changed
- * since; it keeps and files again from the view's own stores, the ones an anchor through the same view signs into.
+ * Reads held for a view, judged against the directory handed to it, and refuses once the view's filings changed since.
+ * Keeps and files again through the view's own stores, as an anchor through that view does.
  */
 export const heldReaderOver =
   (doors: HeldDoorsHere): HeldReader =>
@@ -156,8 +156,8 @@ const notGiven = (what: string) => async (): Promise<never> => {
 };
 
 /**
- * Which records the company's anchor holds, judged against `directory`: the view's one kept held read when it was
- * judged against this directory from the same filings, otherwise a held read of its own with `doors`.
+ * Which records the company's anchor holds, judged against `directory`. It reuses the view's kept held read when that
+ * was judged against this directory from the same filings; otherwise it makes its own with `doors`.
  */
 const anchoredInTheView = async (
   view: JudgeView,
@@ -177,8 +177,8 @@ const anchoredInTheView = async (
 };
 
 /**
- * What the account holds under each seat's retirement entry, read through the view's roles ask at the keys the
- * account's own function makes; an answer that does not name every key asked, in order, is refused.
+ * What the account holds under each seat's retirement entry, asked through the view at the keys the account's own
+ * function makes. An answer that does not name every key asked, in order, is refused.
  */
 const retiredThroughTheView =
   (view: JudgeView) =>

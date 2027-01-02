@@ -27,8 +27,8 @@ export const OUR_SERVICE: CompanyService = Object.freeze({ service: 'ours' as co
 const MOST_ADDRESS = 255;
 
 /**
- * Why `value` cannot be the address of a company's own service, or null when it can: a site's secure origin alone,
- * named by its name, never by a number or as this device.
+ * Why `value` cannot be the address of a company's own service, or null when it can. It must be a site's https address
+ * and nothing more, written by name, never as a number or as this device.
  */
 export function serviceAddressRefusal(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0) return "no address was named for the company's own service";
@@ -164,8 +164,8 @@ export interface ServiceInForce {
 }
 
 /**
- * The choice in force: the newest one that `needed` different believed seats filed, unchanged, one version after
- * another. A version asking something else starts a new count.
+ * The choice in force: the newest one filed unchanged by `needed` different believed seats, in versions that follow one
+ * another. A version that asks for something else starts a new count.
  */
 export function serviceInForce(versions: readonly ServiceVersion[], needed: number): ServiceInForce {
   const bar = Math.max(1, Math.floor(needed));

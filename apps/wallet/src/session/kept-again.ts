@@ -14,7 +14,7 @@ import { derivePhase } from './phase.js';
 export function useKeptAgain(hand: Hand, phase: Phase) {
   const { challenges, sayNow, setBusy, setPhase } = hand;
   const gone = phase.name === 'gone';
-  /** Whether the cover came back over the wallet since its keeping began. */
+  /** Whether the cover came back over the wallet after the keeping began. */
   const coveredSince = useRef(false);
   useLayoutEffect(() => {
     if (phase.name === 'gone' && !phase.proved) coveredSince.current = true;

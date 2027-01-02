@@ -37,7 +37,7 @@ const verifiersFor = (
   return circuits.map((c) => [c, base64.encode(all.get(c) ?? refuse('not-built-with-keys'))] as const);
 };
 
-/* What the later steps insert: this build's own keys, so none are kept with the creation. */
+/* The keys the later steps insert. They are this build's own, so they are not saved with the creation. */
 const laterKeys = (reach: Pick<FinishCompanyReach, 'verifiers'>): Insert =>
   verifiersFor(reach, LATER_STEP_CIRCUITS).map(([circuit, key]) => ({ circuit, key }));
 
@@ -46,7 +46,7 @@ const keysOfThisBuild = (reach: Pick<FinishCompanyReach, 'built'>) => {
   return built.of === 'built' ? built.keys : refuse('not-built-with-keys');
 };
 
-/** What the deploy is held to: the account its own constructor makes here for this person and this label. */
+/** What the deploy must match: the account its constructor makes here, for this person and this label. */
 export const deployExpected = async <K, I, U extends CreationUpdate>(
   { reach, f }: Pick<CreationRun<K, I, U>, 'reach' | 'f'>,
   tx: string
@@ -171,7 +171,7 @@ export const creationBuilt = async <K, I, U extends CreationUpdate>(
   });
 };
 
-/* The same account in fresh transactions, kept before either is handed over. */
+/* Builds the same account's transactions again with a new expiry, and saves them before either is sent. */
 const carriedAgain = async <K, I, U extends CreationUpdate>(
   run: CreationRun<K, I, U>,
   c: BuiltCreation,
@@ -206,8 +206,8 @@ export const lifeLeft = async (
 };
 
 /**
- * Carries the kept transactions again, and keeps them, when what is still to land (every one, or the one later step
- * owed) has too little life left by the chain's clock. True when it did.
+ * Builds the saved transactions again when those still to land would soon expire by the chain's clock. `owed` is the
+ * one later step still to land, or null for all of them. @returns true when it built them again
  */
 export const carriedIfShort = async <K, I, U extends CreationUpdate>(
   run: CreationRun<K, I, U>,

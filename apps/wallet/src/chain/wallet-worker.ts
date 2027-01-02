@@ -1,4 +1,4 @@
-/** The side of the open wallet that runs the library: it holds the running wallets and answers what the screen's side asks. */
+/** The worker's side of the open wallet. It holds the running wallets and answers what the screen's side asks. */
 import type { MoneyKeys } from 'midnight-identity/keys/derivation';
 import { openWalletCache, whenForgotten } from 'midnight-identity/store';
 import { config } from 'rxjs';
@@ -51,7 +51,7 @@ export type AskTheScreen = <Q extends QuestionName>(
 export interface Answering<K extends AskName> {
   readonly tell: (news: WalletAsks[K]['news']) => void;
   readonly askTheScreen: AskTheScreen;
-  /** Hears each word said of this ask, those said before it listened too. */
+  /** Listens for what the person says of this ask. Words said before it began to listen are given to it first. */
   readonly hear: (listener: (word: Word) => void) => void;
   readonly identity: OpenWallet;
   /** The wallet that runs for an account, which the ask then holds and releases. */
@@ -68,7 +68,10 @@ interface Asking {
   refuse(why: Error): void;
 }
 
-/** How long the asks have to end once every wallet has stopped: a proof under way is left to the end of the worker. */
+/**
+ * How long the asks get to end after every wallet has stopped, in milliseconds. A proof still being made is not waited
+ * for; it ends with the worker.
+ */
 const ASKS_END_WITHIN_MS = 250;
 
 const CLOSED = 'this wallet was closed';
@@ -82,8 +85,10 @@ export function startWalletWorker(
   doors: WalletDoors & Required<Pick<WalletDoors, 'proving'>>,
   openCache: () => ReturnType<typeof openWalletCache> = openWalletCache
 ): void {
-  /* The library watches its own parts with no handler for their failure, which would be thrown here and end the worker with
-   * every other ask. The running wallet hears of it by itself, and ends. */
+  /*
+   * The wallet library leaves some failures of its own parts unhandled. Unhandled, one would end this worker and every
+   * other ask with it. The running wallet learns of the failure separately, and ends.
+   */
   config.onUnhandledError = (cause) => console.warn('A part of a running wallet failed.', nameOf(cause));
   const post = <Q extends QuestionName>(message: Exclude<FromTheWorker, { kind: 'question' }> | QuestionOf<Q>): void =>
     scope.postMessage(message);
@@ -186,7 +191,7 @@ export function startWalletWorker(
     asker.listener?.(word);
   };
 
-  /** The person's side has ended, so it has answered no to all that was asked of it. */
+  /** The screen's side has ended, so every question still open is answered with no. */
   const stopped = async (): Promise<void> => {
     isStopping = true;
     for (const { refuse } of questions.values()) refuse(new Error(CLOSED));

@@ -2,7 +2,7 @@
 import type { IntentShape } from './act-intent-shape.js';
 import type { ActEnded } from './channel.js';
 
-/** How a payment may stand, as the wallet's own record has it. `no-record`: the wallet knows nothing of this one. */
+/** How a payment stands by the wallet's own record. `no-record`: the wallet has no record of this payment. */
 export const CONVERSION_STATES = [
   'landed',
   'refused',
@@ -30,7 +30,10 @@ export const CONVERSION_STOPS = [
 ] as const;
 export type ConversionStop = (typeof CONVERSION_STOPS)[number];
 
-/** The steps of each kind of ask, in order. The wallet runs them and tells the page only their count, so both read them here. */
+/**
+ * The steps of each kind of ask, in order. The wallet tells the page only how many steps there are, so both read the
+ * list from here.
+ */
 export const CONVERSION_STEPS = Object.freeze({
   payment: Object.freeze(['begin', 'prove', 'pay', 'arrive'] as const),
   look: Object.freeze(['look'] as const)
@@ -43,8 +46,10 @@ const CONVERSION = Object.freeze({
     /** The public token's id, both ways. */
     token: 'token' as const,
     amount: 'amount' as const,
-    /** The page's own number for this payment. It asks with `lookAgain: 'no'` once, noted before the window opens; each later
-     * ask for it is a look, and a new try after `not-sent` is a new payment. */
+    /**
+     * The page's own number for this payment. The page asks with `lookAgain: 'no'` only once, after saving the number.
+     * Every later ask for that number is a look. A new try after `not-sent` is a new payment, with a new number.
+     */
     payment: 'payment' as const,
     /** `yes` only asks what became of it, and sends nothing. */
     lookAgain: 'yes-or-no' as const
@@ -62,14 +67,20 @@ export const CONVERTER_INTENTS = Object.freeze({ wrap: CONVERSION, unwrap: CONVE
 
 /** What a page is told of a payment. */
 export interface ConversionTold {
-  /** `another-open`: another payment of this token may still arrive, so this one was not started. `not-known` is never "not sent". */
+  /**
+   * `another-open`: an earlier payment of this token may still arrive, so this one was not started. `not-known` never
+   * means "not sent".
+   */
   readonly state: ConversionState | 'another-open' | 'not-known';
   readonly why: ConversionStop | null;
   /** The transaction it landed in, where the network showed it. */
   readonly landed: string | null;
 }
 
-/** Reads the end of `wrap` or `unwrap` for the page. Its count of what is unconfirmed is no word on the payment, and is left out. */
+/**
+ * Reads how `wrap` or `unwrap` ended, for the page. The end's `unconfirmed` count does not say how this payment stands,
+ * so it is not used.
+ */
 export function conversionTold({ outcome, code }: Pick<ActEnded, 'outcome' | 'code'>): ConversionTold {
   const why = CONVERSION_STOPS.find((stop) => stop === code) ?? null;
   const state = CONVERSION_STATES.find((one) => one === outcome?.['state']) ?? 'not-known';

@@ -37,7 +37,10 @@ export const ownFeePaidAndSent = (
           const taken = await submit(toBase64(paid.serialize()));
           if (taken === 'taken') return undefined;
           return facade.submitTransaction(paid).catch((e: unknown) => {
-            /* A copy on its way elsewhere carries the same proof, so only its refusal speaks for that copy too. */
+            /*
+             * Another copy may already be on its way, and it carries the same proof. Only a refusal of that proof
+             * therefore rules out the other copy too.
+             */
             const refusal = poolRefusalOf(e);
             throw taken.mayBeHeld && (refusal === null || !proofNotValid(refusal))
               ? new MayStillLand(said(e), { cause: e })

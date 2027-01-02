@@ -74,25 +74,13 @@ codebase's history; it is cheap to prevent and expensive to undo.
 
 A server-side host imports the first and never pulls the second into its bundle.
 
-## Receiving now, sending later — without a rewrite
+## Receiving and sending
 
-The standalone wallet **receives and shows** money: an address, what has arrived, the history behind
-it. That is a read from the indexer and nothing more — no proving, no dust, no transaction building,
-which is most of the SDK's complexity left out for now.
-
-**Sending is meant to arrive later without anything being rebuilt**, so two rules apply from the
-first line of code:
-
-- **Nothing is named or typed as read-only.** No `ReadOnlyWallet`, no `canSend: false`. The wallet
-  is a wallet; what exists today is the reading half of it. A type that encodes the limitation has
-  to be unpicked from every call site the day the limitation goes.
-- **Reading and spending are separate ports from the start.** `WalletReader` — balance, history,
-  address — is what we implement. `WalletSpender` is declared and has no implementation. Adding one
-  later is a new file and a wiring change, not a redesign.
-
-What must NOT be done in the name of preparing for it: building the facade, the proof server wiring
-or dust handling before anything uses them. Designing for a feature nobody has asked to ship is its
-own kind of waste. The rule is that the seam exists, not that the machinery does.
+The library gives the address and the keys behind it. The standalone wallet shows what arrived, which it
+reads from the indexer, and sends through Midnight's wallet SDK, which balances, proves and submits; both
+are in `apps/wallet/src/chain/`. The indexer's operator learns each address the wallet asks about.
+The wallet asks when the person does, and without being told to after it is brought back, about every account, and
+after a payment: until it is known how the payment ended, or up to an hour past its deadline where a node refused it.
 
 ## What must never end up in here
 

@@ -10,11 +10,12 @@ import { newRoot } from './arriving.js';
 import { FRAMED_BY } from './framed-by.js';
 import type { Hand } from './hand.js';
 import { ceremony } from './hand.js';
+import { askToBeKept } from './kept-by-the-browser.js';
 import { makePasskey } from './passkey-made.js';
 
 /**
- * Settles the name of a wallet that has just landed, and answers it: the one typed, or the one it had. A new wallet lands
- * with it; one that was here already kept its own until now.
+ * Settles the name of a wallet that has just been kept here, and answers it: the name typed, or the one it had. A new
+ * wallet is kept with its name already; one that was here before has its old name until now.
  */
 export async function settleWalletName(walletId: string, given: string | undefined): Promise<string | null> {
   const asked = (given ?? '').trim();
@@ -55,6 +56,7 @@ export function useCreateAccount(hand: Hand) {
           seen
         });
         openWallet(walletId);
+        askToBeKept();
         setJustMade(walletId);
         made = walletId;
         hand.setPhase({ name: 'unlocked', identity: identityFromSecret(secret), secret });

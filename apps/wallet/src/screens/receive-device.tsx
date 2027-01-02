@@ -53,7 +53,8 @@ function Pairing(): ReactNode {
     setStep(next);
   };
   const at: At = { go, tried, outOfTime };
-  // From the numbers on, what this page holds opens the wallet as soon as it comes: it waits no longer than an open one.
+  // From the numbers on, this page holds what opens the wallet as soon as it arrives, so it waits no longer than an
+  // open wallet does.
   useIdleClock(step.of === 'last' ? step.request : null, () => {
     setStep({ of: 'intro' });
     setWhy(say('arriving.dropped'));

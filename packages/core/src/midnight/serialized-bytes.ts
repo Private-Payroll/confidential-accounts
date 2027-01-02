@@ -1,6 +1,11 @@
-/** The bytes of a thing that writes itself out: a transaction, a sealed handle or a contract's state. Loads no ledger. */
+/**
+ * The bytes of anything with a `serialize` method: a transaction, a sealed handle or a contract's state. Importing this
+ * does not load the ledger.
+ */
 
-/** What `value` writes itself out as, or null when it does not write itself out as bytes; each caller says its own refusal. */
+/**
+ * The bytes `value` serializes to, or null when it cannot be serialized to bytes. Each caller writes its own refusal.
+ */
 export const serializedOf = (value: unknown): Uint8Array | null => {
   if (typeof value !== 'object' || value === null || !('serialize' in value)) return null;
   if (typeof value.serialize !== 'function') return null;

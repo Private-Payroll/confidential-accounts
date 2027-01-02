@@ -1,4 +1,7 @@
-/** What a company's creation is read against: what this build compiled, and what was recorded when the company was made. */
+/**
+ * What a company's creation is checked against: the circuits this build compiled, and what was recorded when the
+ * company was made.
+ */
 import { operationsFromContractState, verifierKeysMatch } from 'midnight-identity/profile/contract-keys';
 import { bare } from 'vaults-core/core/crypto.js';
 import type { AccountOpeningRecord } from 'vaults-core/core/types.js';
@@ -25,7 +28,7 @@ export interface CreationExpected {
 
 export { bare as fold };
 
-/* A refusal read where a creation is recorded ends on nothing of a send. */
+/* Here a creation is only recorded, not sent, so its refusals say nothing about sending. */
 const NO_ENDING = '';
 
 /** The reads of a creation's deploy and later steps, each answering why it is refused or null. */
@@ -59,8 +62,10 @@ export const creationChecks = (deps: {
         after
       );
 
-  /** Reads a deploy and every later step against what was recorded when the company was made: the account they make, or why not,
-   * with no word of what came of it: nothing here was being sent. */
+  /**
+   * Checks a deploy and every later step against what was recorded when the company was made. Gives the account they
+   * make, or why they are refused; a refusal says nothing about sending, because nothing here was being sent.
+   */
   const readAll = async (
     opening: AccountOpeningRecord,
     deploy: string,
@@ -100,8 +105,8 @@ export const creationChecks = (deps: {
     }
   };
 
-  /* The creation's first later step whose circuits the account does not all carry with this build's keys, by the rule
-   * the wallet reads too; an account carrying any circuit or key this build did not compile owes the first. */
+  /* The first later step of a creation whose circuits are not all on the account with this build's keys, by the
+   * wallet's own rule. An account carrying a circuit or key this build did not compile owes the first later step. */
   const owedStepIn = async (state: unknown): Promise<number | null> => {
     const circuits = accountCircuitsIn(state);
     const keys = await deps.expected.allKeys(circuits);

@@ -173,8 +173,10 @@ const NO_LONGER_AGREED =
   "the company's choice of service was agreed by signers who are no longer seated, and the signers " +
   'seated now have not filed it as many times as it needs, so it is not read as ours. A seated signer files the choice again';
 
-/** The versions this seat counts, or why the choice cannot be read whole. A version the anchored records name and this
- * device refuses leaves it unread, so a service cannot take a filing out of the count. */
+/**
+ * The versions this seat counts, or why the choice cannot be read in full. If the anchored records name a version and
+ * this device refuses it, the choice is unread, so a service cannot hide a filing from the count.
+ */
 export function serviceVersionsFrom(
   served: readonly SealedCompanyRecord[],
   d: ServiceReadDoors

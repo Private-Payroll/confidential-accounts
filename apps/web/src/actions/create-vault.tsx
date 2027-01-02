@@ -61,7 +61,7 @@ function useStoppedSays(): (owed: Extract<VaultCreated, { of: typeof STARTING.ow
   };
 }
 
-/* Every stage of creating a vault has its usual time, or null, in the usual times. */
+/* Fails to compile when a stage of creating a vault has no entry, a time or null, among the usual times. */
 VAULT_USUAL_SECONDS satisfies Record<Creating, number | null>;
 
 /** What the person is being asked to confirm, if anything: creating a vault, or carrying on setting up the one named. */
@@ -81,7 +81,10 @@ function useSaidSays(): Record<SaidCode, string> {
   };
 }
 
-/** The four things the read of who holds the company can say after a vault is created, other than that its super admins hold it. */
+/**
+ * The words shown after a vault is created when the company is not held as it should be. Null when its super admins
+ * hold it.
+ */
 const HELD_NOTICE: Record<
   Handover['of'],
   Extract<Handover['of'], 'change-owed' | 'held-by-other-keys' | 'unreadable' | 'unreachable'> | null
@@ -97,8 +100,8 @@ const HELD_NOTICE: Record<
 };
 
 /**
- * What the read of who holds the company says once a vault is created and it did not come to "held".
- * A change owed leads to the signers page and closes the panel this is drawn in.
+ * Shown when the company does not read as held after a vault is created. A change owed leads to the signers page and
+ * closes this panel.
  */
 function HeldNotice({ of }: { of: NonNullable<(typeof HELD_NOTICE)[Handover['of']]> }) {
   const t = useText();
@@ -126,8 +129,8 @@ function HeldNotice({ of }: { of: NonNullable<(typeof HELD_NOTICE)[Handover['of'
 }
 
 /**
- * What resolves a stopped set-up: finish setting it up, or for an earlier vault found unfinished, make the new one as well.
- * Offered nothing where pressing again would stop the same way (signers' keys that do not match).
+ * The buttons that resolve a stopped set-up: finish it, or make the new vault beside an unfinished one. None when
+ * pressing again would stop the same way.
  */
 function StopResolvedBy({
   result,
@@ -169,10 +172,6 @@ function StopResolvedBy({
   );
 }
 
-/**
- * Creates a vault in the person's wallet, or with `starting` carries on setting up that vault (with `retired`, adopting it again).
- * Shown by the setup wizard's vault step and in the panel the Vaults page and a vault's page open.
- */
 /** Whether a vault can be created in the company `view` shows, read again when the view changes and on `read`. */
 function useVaultReadiness(
   personId: string,
@@ -219,6 +218,7 @@ function useStageTimeNoted(stage: Creating | null, since: number): void {
   );
 }
 
+/** Creates a vault in the person's wallet, goes on setting up `starting`, or adopts `retired` again. */
 export function CreateVault({
   leadTo,
   onChanged,
@@ -245,7 +245,10 @@ export function CreateVault({
   const [held, setHeld] = useState<Handover['of'] | null>(null);
   /* Whether this person's vault keys were just given here, or why not. */
   const [gave, setGave] = useState<typeof ACTED.done | ActRefusal | null>(null);
-  /* The vault being carried on that has no name this device can read: its name and description are asked before it is. */
+  /*
+   * The vault being set up whose name this device found none for. The person is asked for its name and description
+   * first.
+   */
   const [nameOwed, setNameOwed] = useState<string | null>(null);
   /* The vault whose name has been read: the confirm to carry a vault on waits for it. */
   const [nameReadFor, setNameReadFor] = useState<string | null>(null);

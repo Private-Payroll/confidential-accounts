@@ -1,4 +1,7 @@
-/** Where the fee payer comes from: it can spend its DUST, so it is handed in or named by settings, never acquired by starting. */
+/**
+ * Where the fee payer comes from. It can spend its own DUST, so it must be handed in or named by settings; starting the
+ * server never creates one.
+ */
 import type { FeePayer } from 'vaults-core/midnight/ledger.js';
 
 import { refuseInACompanyTransaction } from '../db/postgres-store.js';
@@ -10,7 +13,10 @@ export interface HandedParties {
   readonly sponsor?: FeePayer | null;
 }
 
-/** The fee payer, refusing every call that reaches it while a company transaction is open, before the payer is asked. */
+/**
+ * The fee payer, wrapped so that any call made while a company transaction is open is refused before it reaches the
+ * payer.
+ */
 export function guardedFeeSponsor(payer: FeePayer): FeePayer {
   const guarded =
     <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>

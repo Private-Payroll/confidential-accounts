@@ -1,4 +1,7 @@
-/** A conversion through Lace's connector: each way it can stop, and that whatever is pressed after, it is paid once. */
+/**
+ * A conversion through Lace's connector: every way it can stop, and that it is paid once whatever the person presses
+ * afterwards.
+ */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +24,7 @@ import { laceError, LaceOnAChain, TOKEN } from '../testing/lace-on-a-chain.js';
 import { converterKeysAt } from './lace.js';
 import type { Conversion, PageWallet, Running, RunStep } from './wallet.js';
 
-/* The library's own `send`, which one test has fail in a way that it never should. */
+/* The library's own `send`. One test makes it fail in a way the library never should. */
 vi.mock('native-token-converter', async (original) => {
   const library = await original<typeof Library>();
   return { ...library, send: vi.fn(library.send) };

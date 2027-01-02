@@ -188,7 +188,6 @@ export function runRow(run: PayrollRun, registry: AssetRegistry = assets): RunRo
   return { id: run.id, period: run.period, payees, currencies, legs, unrecognised };
 }
 
-/** What a run's round for the leg `leg` pays, as a screen names it. */
 /** A retry on a leg, as a leg of its own for the same run: the same token and form, the retry's proposal, vault, people and total. */
 export const legOfRetry = (leg: RunLeg, retry: RunLegRetry): RunLeg => {
   const { retries: _retries, leaves: _leaves, unpaid: _unpaid, amounts: _amounts, closesAt: _closesAt, ...same } = leg;
@@ -205,6 +204,7 @@ export const legOfRetry = (leg: RunLeg, retry: RunLegRetry): RunLeg => {
   };
 };
 
+/** What the proposal for the leg `leg` pays, as a screen names it. */
 function paysOf(run: PayrollRun, leg: string, registry: AssetRegistry): RunPays {
   const { asset, paid } = legOf(leg);
   return { run: run.id, period: run.period, asset, symbol: registry.find(asset)?.symbol ?? null, paid };
@@ -235,7 +235,10 @@ export function proposalRow(
       : signers.find(
           (s) => typeof s.signingPublicKey === 'string' && s.signingPublicKey.toLowerCase() === standing.filer
         );
-  /* A filer no believed entry holds the key of: the entry the record names for the raiser, if this device refused it, says why. */
+  /*
+   * No believed signer holds the key that filed it. If this device refused the raiser's own roster entry, that entry
+   * says why.
+   */
   const notBelieved = filer !== undefined ? undefined : refused.find((r) => r.signerId === p.proposedBy);
   const leg =
     run === undefined
@@ -355,7 +358,7 @@ export function invitationRows(rows: readonly InviteRow[], now: number): Invitat
   });
 }
 
-/** The name of the ask a retire's record carries the vault it retired under, read by the code and never shown. */
+/** The field of a retire proposal that names its vault; never shown. */
 const RETIRE_ASKS = 'vault';
 
 /** The vault a carried-out retire in the company's records retired, in lower case; null for any other record. */
@@ -363,8 +366,6 @@ export const retiredBy = (p: ProposalRow): string | null => {
   const vault = p.asks?.[RETIRE_ASKS];
   return p.kind === 'retire-vault' && p.status === 'executed' && typeof vault === 'string' ? vault.toLowerCase() : null;
 };
-
-/* The companies whose pages are open, newest last: the newest is the one opening the saved keys opens too. */
 
 /** A vendor as the vendors read answers, as a row, from the same derivations a person's row is made with; `notPayable` is the why when this device will not pay them. */
 export function vendorRow(

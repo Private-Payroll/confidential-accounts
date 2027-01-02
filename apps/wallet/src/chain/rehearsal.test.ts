@@ -75,6 +75,6 @@ describe('the records of a pretend payment', () => {
     /* RED WHEN: a rehearsal lets a person do what the wallet would refuse. */
     await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
     await records.settle('aa', { name: 'sent', at: 1 });
-    expect([...(await records.atThePress(PAYMENT))]).toEqual(['aa']);
+    expect([...(await records.atThePress(PAYMENT)).keys()]).toEqual(['aa']);
   });
 });

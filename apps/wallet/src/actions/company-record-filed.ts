@@ -1,6 +1,6 @@
 /**
- * One sealed company record filed by this seat with its entry through the step's view, in the act's own words when it is
- * not: another signer filed that version meanwhile (`filed-meanwhile`), or it was refused (`not-filed`).
+ * Files one sealed company record, signed by this seat. Refused as `filed-meanwhile` when another signer filed that
+ * version first, and as `not-filed` for any other reason.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';

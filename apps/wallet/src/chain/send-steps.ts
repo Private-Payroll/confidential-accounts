@@ -37,7 +37,7 @@ import {
   type SendRefusal,
   SendRefused
 } from './send-record.js';
-import { endShownBy, whatBecameOf } from './what-became-of-a-send.js';
+import { endShownBy, heldByTheChain, whatBecameOf } from './what-became-of-a-send.js';
 
 /*
  * The send engine's steps in order: balance and ask, sign and prove, write down, submit and watch the chain.
@@ -237,6 +237,23 @@ function toldCancelled({ tell, leaveStages }: SendRun): null {
 const asRefusal = (cause: unknown, code: SendRefusal): SendRefused =>
   cause instanceof SendRefused ? cause : new SendRefused(code, { cause });
 
+/**
+ * Asks the chain about each earlier payment of this same money that only the node refused, since a dishonest node can pass
+ * on what it says it refused: at the press, and again just before this one leaves, for the confirm screen may stand for an hour.
+ */
+async function noneLandedAfterAll({ chain, pending }: SendDoors, before: AtThePress): Promise<void> {
+  for (const [key, send] of before) {
+    if (send === null) continue;
+    const held = await heldByTheChain(send, chain);
+    if (held === null) throw new SendRefused('not-asked');
+    if (held === 'none') continue;
+    const outcome: PendingOutcome = held === 'untold' ? { name: 'unconfirmed', at: Date.now() } : held;
+    await pending.settle(key, outcome);
+    if (outcome.name !== 'failed')
+      throw new SendRefused(outcome.name === 'sent' ? 'landed-after-all' : 'not-confirmed');
+  }
+}
+
 /** Balances the payment, reads back what it will do and asks the person; null when it was refused or cancelled. */
 export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan: SendPlan): Promise<Confirmed | null> {
   const { tell, enterStage, leaveStages } = run;
@@ -246,6 +263,7 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
   let before: AtThePress;
   try {
     before = await doors.pending.atThePress(payment);
+    await noneLandedAfterAll(doors, before);
   } catch (e) {
     return toldRefused(run, asRefusal(e, 'not-read'));
   }
@@ -302,7 +320,10 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     dustAfter: dustBefore - feeSpecks
   };
 
-  /* A record lives one day past its payment's hour, so a press this old could outlive the record of its double. */
+  /*
+   * A record is kept for one day past its payment's deadline. A press this old could outlive the record of an identical
+   * payment made since, so it is refused.
+   */
   if (Date.now() - run.pressedAt > HOUR_MS) {
     await released(held, recipe);
     return toldRefused(run, new SendRefused('started-long-ago'));
@@ -390,6 +411,7 @@ async function writtenDownFirst(
   const { recipientBech32: to, stars, feeSpecks } = facts;
   try {
     const [key = ''] = asked.identifiers;
+    await noneLandedAfterAll(doors, before);
     await doors.pending.write({ ...asked, recipientBech32: to, stars, feeSpecks }, before);
     /* A wallet that is ending sends nothing more, so the record of this payment is taken back. */
     if (inHand.leaves()) return true;
@@ -409,7 +431,10 @@ function settledOnRecord({ pending }: SendDoors, key: string, outcome: PendingOu
   });
 }
 
-/** Final says a block holds the payment, not that its own part held: the chain shows that a moment later, or null. */
+/**
+ * When the node calls a payment final, a block holds it, but its own part may still have failed. The chain shows that a
+ * moment later. Null when it does not show it in time.
+ */
 async function shownOnceFinal(chain: ChainReader, send: SendAsked): Promise<PendingOutcome | null> {
   const look = async () => endShownBy(await answerFor(send.identifiers, chain.status), send);
   const watch = watchedOnTheChain(look, ONCE_FINAL_LOOK_EVERY_MS);
@@ -503,8 +528,10 @@ export async function submittedAndWatched(
     if (refusal !== null) doors.refused?.(refusal, feeSpent);
     const rejection = submissionRejectionOf(e);
     const back = refusal !== null && e === rejection && (await releasedByTheWallet(facade, identifiers));
-    if (refusal?.when === 'at-the-door') {
-      settleAs({ name: 'failed', at: Date.now(), reason: notIncludedWords(rejection, back) }, describeFailure(e));
+    /* One told meanwhile as not known stays so on its record, whatever the node says this late. */
+    if (refusal?.when === 'at-the-door' && ended === null) {
+      const reason = notIncludedWords(rejection, back);
+      settleAs({ name: 'failed', at: Date.now(), reason, atTheDoor: true }, describeFailure(e));
       return;
     }
     if (ended === null)
@@ -536,6 +563,7 @@ function toldAs(
         identifiers,
         facts,
         message: outcome.reason,
+        ...(outcome.atTheDoor === true && { atTheDoor: true }),
         ...(details !== undefined && { details })
       };
     case 'never':
@@ -569,10 +597,10 @@ async function releasedByTheWallet(facade: WalletFacade, identifiers: readonly s
 function notIncludedWords(rejection: unknown, back: boolean): string {
   const neverReached = causesOf(rejection).some((cause) => Predicate.isTagged(cause, 'ConnectionError'));
   const what = neverReached
-    ? 'This wallet could not reach the network, so the payment was never sent and nothing moved.'
-    : 'The network did not accept this payment, so nothing moved.';
+    ? 'This wallet could not reach the network to send this payment.'
+    : 'The network did not accept this payment.';
   return back
-    ? `${what} The money is back in this wallet.`
+    ? `${what} The money is back in this wallet for now.`
     : `${what} The money for it stays held in this wallet until the network's final answer is known, so your ` +
         'balance may leave it out for now.';
 }

@@ -1,4 +1,4 @@
-/** The conversions that came from another device or from a file, told apart by whether this wallet kept them. */
+/** Splits conversions that came from another device or a file into those this wallet kept and those it did not. */
 import { type FoundRow, triesOf } from 'midnight-identity/store';
 
 import { useDrawn } from './drawn.js';
@@ -7,7 +7,10 @@ import { useDrawn } from './drawn.js';
 export const triesIn = (rows: readonly FoundRow[]): readonly string[] =>
   rows.flatMap((row) => (row.whole ? triesOf(row.value) : []));
 
-/** How many of those that came are kept here, and how many are not: there is room for one of each token and way. */
+/**
+ * Counts how many of the conversions that came are kept here and how many are not. The wallet keeps only one for each
+ * token and direction.
+ */
 export function useConversionsThatCame(
   walletId: string,
   came: readonly unknown[]

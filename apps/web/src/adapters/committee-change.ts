@@ -32,8 +32,10 @@ const enoughFor = (counts: readonly { readonly have: unknown; readonly required:
 
 const refused = (why: ActRefusal): Acted => ({ of: ACTED.refused, why });
 
-/** WHY NOTHING IS DONE FOR THIS PERSON FROM THIS PAGE, or null when they are signed in on a page set up with an
- * account to sign with. Nothing of any company is read. */
+/**
+ * Why this person can do nothing from this page, or null when they can: they are signed in, and the page has a wallet
+ * to ask. Reads nothing of any company.
+ */
 async function signedInHere(personId: string): Promise<ActRefusal | null> {
   if (ACCOUNT_ORIGIN === '') return ACT_REFUSAL.notSetUp;
   if (!(await keyringFor(personId))) return ACT_REFUSAL.notSignedIn;
@@ -53,11 +55,13 @@ export async function signChange(personId: string, opening: PageView): Promise<A
     if (notHere !== null) return refused(notHere);
     /* The page's saved keys are opened so this person's wallet can be asked for its key for the company. */
     if (!canOpenCompanies()) await openKeysWithWallet(ACCOUNT_ORIGIN);
-    /* The change as the service keeps it, read through the opening's view: read once, and again after each write that can move it. */
+    /*
+     * The change as the service keeps it, read through the page's view and again after every write that may change it.
+     */
     const view = async () =>
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the one place this route's answer is read as its type
       (await opening.committeeChange()) as CommitteeChangeView;
-    /* The shared step's own check, asked first so a refusal comes back as one; "nothing to sign" is told by its code. */
+    /* This person's committee key, released by their wallet. The check below uses it. */
     const released = await companyKeysForVaults(companyId, ACCOUNT_ORIGIN);
     /* The only committee a change may install: the one holding the account on the chain, read afresh by this person's own
      * wallet at each ask, which also checks nothing it read has moved. */
@@ -72,7 +76,7 @@ export async function signChange(personId: string, opening: PageView): Promise<A
       };
     };
     const [now, mine, target] = [await view(), released.committeeKey, await targetNow()];
-    /* Named before anything is kept: what a write or the wallet makes stale is not read again for it. */
+    /* The company is named before anything is written, because a write or the wallet may make the view stale. */
     const named = await namedIn(opening);
     const send = async (): Promise<Acted> => {
       if (named === null) return refused(ACT_REFUSAL.didNotFinish);

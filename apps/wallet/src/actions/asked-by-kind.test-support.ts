@@ -1,4 +1,7 @@
-/* The rule each read that names its records is held to as the company grows, over what it asked by kind: what the company holds when a run ends, and the reads meant to ask more. */
+/*
+ * How many records each read that names them may ask for as the company grows, by kind: what the company holds when a
+ * run ends, and the reads that are meant to ask for more.
+ */
 import { keyOf } from 'vaults-core/core/company-key.js';
 import { openRecord } from 'vaults-core/core/sealed-records.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
@@ -82,7 +85,10 @@ const EACH_VAULT =
   "the upkeep files each vault's own records again, so it reads each one, its newest version and its proof: one of each kind for each vault";
 
 type Dim = keyof CompanyHeld;
-/* A read meant to ask more records as the company grows, by route and kind: what it asks one more record for each one more of. */
+/*
+ * A read that is meant to ask for more records as the company grows, by route and kind, with what it may grow by: one
+ * more record for each one more of those.
+ */
 interface Grows {
   readonly for: Readonly<Record<string, readonly Dim[]>>;
   readonly why: string;
@@ -183,7 +189,10 @@ export interface ReadOfAnAction {
   readonly step: number;
   readonly route: string;
 }
-/* The one read of each action named here that may ask one more proposal for each one more the company holds: the step view's check that what the step read is still held. */
+/*
+ * For each action named here, the one read that may ask for one more proposal for each one more the company has: the
+ * check that what the step read has not changed.
+ */
 export const ASKED_WITH_EVERY_PROPOSAL: { readonly why: string; readonly reads: readonly ReadOfAnAction[] } =
   Object.freeze({
     why: 'the step view checks, in one call, that every record its step read is still held, and its step read the list of every proposal',
@@ -215,7 +224,10 @@ export const ASKED_WITH_EVERY_PROPOSAL: { readonly why: string; readonly reads: 
     }).flatMap(([action, steps]) => steps.map((step) => ({ action, step, route: readRoute('manifest/newest') })))
   });
 
-/* The row of `ASKED_GROWS_WITH` a read named as `askedByKind` names it falls under, and its step and route. */
+/*
+ * Splits a read's name, as `askedByKind` writes it, into its step, route and kind, and the row of `ASKED_GROWS_WITH` it
+ * falls under.
+ */
 const readOf = (
   at: string
 ): { readonly row: string; readonly step: number; readonly route: string; readonly kind: string } => {
@@ -238,7 +250,7 @@ const grantsOf = (action: string, at: string): { readonly grant: string; readonl
 
 /* The grants the counts of this file could use, as what they name grew between an action's two runs, and those they used. */
 const grants = { testable: new Set<string>(), used: new Set<string>() };
-/** Each grant a count of this file ran an action whose company grew by what it names, and no read of it used. */
+/** The grants no read used, though this file counted their action on a company that grew by what the grant names. */
 export const grantsLeftUnused = (): string[] => [...grants.testable].filter((g) => !grants.used.has(g)).sort();
 /* Notes each grant of `action` that its two runs can test: the company grew by what it names between them. */
 const noteTestable = (action: string, held: readonly [CompanyHeld, CompanyHeld]): void => {

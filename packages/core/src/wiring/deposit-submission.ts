@@ -26,8 +26,8 @@ interface DepositInto {
 }
 
 /**
- * Why one intent of a private deposit is not only calls to this vault's `deposit` and the calls those claim, or how many
- * calls to the vault it makes.
+ * Why one intent of a private deposit holds something other than calls to this vault's `deposit` and the calls those
+ * claim; otherwise, how many calls to the vault it makes.
  */
 const depositCallsIn = (intent: SubmittedIntent, into: DepositInto): number | string => {
   if (publicOffersOf(intent).some((o) => !movesNoPublicCoin(o))) {
@@ -47,7 +47,10 @@ const depositCallsIn = (intent: SubmittedIntent, into: DepositInto): number | st
   return read.filter((call) => call.address === bare(into.vault)).length;
 };
 
-/** Null only for calls to this vault's `deposit`, with coins the depositor's own wallet added and nothing stated. */
+/**
+ * Why a private deposit is refused, or null when it only calls this vault's `deposit`, with coins the depositor's own
+ * wallet added and no token or amount shown.
+ */
 export function refusalForDeposit(tx: SubmittedTransaction, into: DepositInto): string | null {
   const nothing = 'this deposit calls nothing, so there is nothing to pay for. Nothing was sent.';
   let calls = 0;
@@ -59,7 +62,10 @@ export function refusalForDeposit(tx: SubmittedTransaction, into: DepositInto): 
   return calls === 0 ? nothing : refusalForADepositThatStatesItsMoney(tx);
 }
 
-/** A finished private deposit states no token and no amount: no offer's deltas state money, and every part balances. */
+/**
+ * Refuses a finished private deposit that shows its token or amount: every offer's deltas must be zero and every part
+ * must balance.
+ */
 function refusalForADepositThatStatesItsMoney(tx: SubmittedTransaction): string | null {
   const offers = privateOffersOf(tx);
   const stated = offers.some((o) => [...o.deltas.values()].some((amount) => amount !== 0n));

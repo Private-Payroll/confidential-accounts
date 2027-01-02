@@ -4,11 +4,11 @@
 export const VAULT = {
   /* The company's account adopted it, and its first secret is set. */
   held: 'held-by-committee',
-  /* Not yet adopted, or adopted with no first secret: carrying its set-up on finishes it. */
+  /* Not yet adopted, or adopted without its first secret. Going on with its set-up finishes it. */
   startOwed: 'start-owed',
   /* The chain shows the vault as the company's, and the service sent no record of it. */
   noRecord: 'no-record',
-  /* The chain shows keys other than the company's held the vault first. */
+  /* The chain shows that the vault was first held by keys other than the company's. */
   notTheCompanys: 'not-the-companys',
   unknown: 'unknown'
 } as const;

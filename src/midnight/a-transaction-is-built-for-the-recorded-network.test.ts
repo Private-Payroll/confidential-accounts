@@ -1,5 +1,7 @@
-/** What midnight-js stamps on every transaction the service builds, each from its one place, and the provider set a
- * door builds: the compiled contract a vault's call reaches, and the artefacts read only through the pinned manifest. */
+/**
+ * Every transaction the service builds is for the network its record names and lives for one fixed time. In a script's
+ * providers a vault's calls reach its account's compiled contract, and files are read only through the pinned manifest.
+ */
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

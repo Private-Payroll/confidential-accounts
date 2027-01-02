@@ -94,7 +94,7 @@ export const Line = ({ name, children }: { name: string; children: ReactNode }) 
   </div>
 );
 
-/** The heading of what has taken the form's place, which takes the focus unless a window over the page holds it. */
+/** The heading of a screen that replaces the form. It takes the focus, unless a window over the page has it. */
 export function Heading({ children }: { children: ReactNode }) {
   const own = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

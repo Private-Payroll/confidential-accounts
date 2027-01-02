@@ -70,7 +70,7 @@ function WhetherItComesBack({ ways }: { readonly ways: ReturnType<typeof useWays
   );
 }
 
-/** Pieces brought the wallet here and are where the person left them, as far as anyone here can know. */
+/** Pieces brought the wallet here and, as far as anyone here can know, are still where the person left them. */
 function PiecesThatBroughtIt({ walletId, at }: { readonly walletId: string; readonly at: number }): ReactNode {
   const say = useText();
   const [why, setWhy] = useState<string | null>(null);

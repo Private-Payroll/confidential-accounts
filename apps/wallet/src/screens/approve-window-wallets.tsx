@@ -82,7 +82,9 @@ export function WhichWalletOpens({
   /** What the action itself says over the accounts, or null for the common words. */
   readonly paysFrom: Words | null;
   readonly busy: string | null;
-  /** Whether it is still being looked at that this page is the wallet being served: no wallet is made before that. */
+  /**
+   * Whether the wallet is still checking that this page is its current version. No wallet is made until that is known.
+   */
   readonly looking: boolean;
 }): ReactNode {
   const t = useText();

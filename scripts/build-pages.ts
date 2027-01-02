@@ -1,4 +1,7 @@
-/** Builds the wallet, the payroll page and, where it is served, the converter's page for whoever only uses them, and says what it is doing all the while. */
+/**
+ * Builds the wallet, the payroll page and, where its address is set, the converter's page. It is for people who only
+ * use them, and keeps saying what it is doing.
+ */
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -9,7 +12,7 @@ const ROOT = join(import.meta.dirname, '..');
 const SAY_EVERY_MS = 5_000;
 const say = (line: string): void => console.log(`  ${line}`);
 
-/** Runs one build with its own lines on the screen, and a line each few seconds while it has none. */
+/** Runs one build, showing its own output. A line every few seconds says that it is still running. */
 function built(what: string, [bin, ...args]: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
   const since = Date.now();
   const seconds = (): number => Math.round((Date.now() - since) / 1000);

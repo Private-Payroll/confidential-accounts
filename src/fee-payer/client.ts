@@ -42,7 +42,10 @@ export function feePayerAddress(raw: string): URL | string {
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** The fee payer, over the wire: one operation at a time, told the company it pays for before each balance. */
+/**
+ * The fee payer, over the network. It takes one request at a time and is told which company it pays for before each
+ * one.
+ */
 export class RemoteFeeSponsor implements FeePayer {
   readonly oneAtATime = true;
   readonly answersWithinMs = OUR_PAYER_ANSWERS_WITHIN_MS;
@@ -94,7 +97,8 @@ export class RemoteFeeSponsor implements FeePayer {
     try {
       res = await this.asked({ company: this.company, tx, ttl: ttl.toISOString() });
     } catch (e) {
-      // A request or answer that did not arrive sent nothing: this call never sends one; a booking left is released at its deadline.
+      // Nothing was sent if the request or its answer was lost, because this call never sends a transaction. If a
+      // booking was made, it is released at its deadline.
       throw new FeeNotPaid('the fee payer could not be reached, so it added no fee. Nothing was sent.', e);
     }
     const body = await RemoteFeeSponsor.said(res);

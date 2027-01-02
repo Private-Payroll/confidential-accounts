@@ -129,7 +129,7 @@ describe('the same payment confirmed in two tabs', () => {
       feeSpent: ['7'],
       fromBlock: '1'
     };
-    await records.write(draft, new Set());
+    await records.write(draft, new Map());
     await records.settle('first', { name: 'sent', at: Date.now() });
     await understoodSend(secret, 'first');
     const later = Date.now() + 2 * HOUR_MS;
@@ -166,7 +166,7 @@ describe('the same payment confirmed in two tabs', () => {
     const recipientBech32 = unshieldedKeystoreFor(ours, 2).getBech32Address().asString();
     const ttlAt = Date.now() + HOUR_MS;
     const draft = { identifiers: ['other'], kind: 'unshielded' as const, recipientBech32, stars: PLAN.stars };
-    await records.write({ ...draft, feeSpecks: 1n, ttlAt, parts: [1], feeSpent: ['7'], fromBlock: '1' }, new Set());
+    await records.write({ ...draft, feeSpecks: 1n, ttlAt, parts: [1], feeSpent: ['7'], fromBlock: '1' }, new Map());
     await records.settle('other', { name: 'sent', at: Date.now() });
     meanwhile();
     await one.reaches('confirm');

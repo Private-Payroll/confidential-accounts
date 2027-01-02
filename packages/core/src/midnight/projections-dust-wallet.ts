@@ -68,7 +68,10 @@ export interface WatchedDust {
 
 type PassResult = Extract<V2Sync.DustProjectionsUpdate, { readonly _tag: 'StateUpdate' }>;
 
-/** Where a pass from `state` looks for spends from: a coin the wallet holds was unspent at the last block it read. */
+/**
+ * The block a pass looks for spends from. A coin the wallet holds was still unspent at the last block it read, so
+ * earlier blocks need no search, apart from a margin of `READ_AGAIN_BLOCKS`.
+ */
 const passLooksFrom = (state: CoreWallet, open: bigint | null): bigint => {
   const read = state.progress.highestIndex;
   const from = (open !== null && open < read ? open : read) - BigInt(READ_AGAIN_BLOCKS);
@@ -147,7 +150,10 @@ export async function spendsSinceTheLastRead(
   };
 }
 
-/** A coin's nullifier in full, in hex digits: the indexer is given no shorter beginning of one that a transaction names. */
+/**
+ * The length of a whole nullifier in hex digits. The indexer is asked with the whole one, never with a shortened
+ * beginning.
+ */
 const WHOLE_NULLIFIER = 64;
 
 /**

@@ -1,4 +1,7 @@
-/** The most that can leave this wallet if it signs what it balanced: counted from what it puts in, never from a promise. */
+/**
+ * Works out the most this wallet can lose by signing a balanced transaction. It counts what the wallet puts in, and
+ * never what the transaction promises to pay back.
+ */
 import {
   addressFromKey,
   type Proofish,
@@ -30,11 +33,11 @@ export interface Money {
 
 /** What signing can cost, and what the transaction promises in return. */
 export interface WhatLeaves {
-  /** Summed over the parts of the transaction, since one can land and another fail. */
+  /** Counted for each part of the transaction and added up, because one part can land while another fails. */
   readonly leaves: readonly Money[];
   /** The DUST this wallet spends, in SPECKs. */
   readonly fee: bigint;
-  /** What was already made out to this wallet. It is never taken off what leaves. */
+  /** What the transaction already paid to this wallet before balancing. It is never subtracted from what leaves. */
   readonly promised: readonly Money[];
 }
 
@@ -63,8 +66,10 @@ function read<T extends ProvenTransaction | Added>(from: (raw: Uint8Array) => T,
 /** A proven transaction, from the bytes it was handed over in. @throws BalanceRefused when they cannot be read */
 export const proven = (raw: Uint8Array): ProvenTransaction => read(provenIn, raw);
 
-/** The private coins of an offer that this wallet can open and spend. The state is new each time, since a wallet's live one
- * also counts a coin that it expects and cannot open. */
+/**
+ * The private coins in an offer that this wallet can open and spend. Each call uses a new, empty state, because the
+ * wallet's live state also counts coins it expects but cannot open.
+ */
 export const ownCoinsMade = <P extends Proofish>({ zswap }: Pick<OwnMoney, 'zswap'>, offer: ZswapOffer<P>) =>
   new ZswapLocalState().applyWithChanges(zswap, offer).changes.flatMap(({ receivedCoins }) => receivedCoins);
 
@@ -91,7 +96,7 @@ export const publicParts = (tx: ProvenTransaction | Added): ReadonlyMap<string, 
     ])
   );
 
-/** A coin that is spent names its owner by key, while one that is made names it by address. */
+/** A spent coin names its owner by key, and a new coin names its owner by address. */
 const isOwn = ({ address }: OwnMoney, { owner }: UtxoSpend): boolean => addressFromKey(owner) === address;
 
 /**
@@ -109,7 +114,7 @@ export function refuseWhatIsAlreadyOurs(tx: ProvenTransaction, own: OwnMoney): v
 
 const CHANGED = 'something in it was changed while it was balanced';
 
-/** What `after` holds beyond `before`, by count. */
+/** What `after` has that `before` does not, with repeats counted. Refuses if something in `before` is gone. */
 function addedTo<T>(before: readonly T[], after: readonly T[], nameOf: (one: T) => string): readonly T[] {
   const rest = [...after];
   for (const one of before) {
@@ -131,11 +136,16 @@ function summed(kind: Money['kind'], amounts: Iterable<readonly [token: string, 
   return [...sums].flatMap(([token, amount]) => (amount > 0n ? [{ kind, token, amount }] : []));
 }
 
-/** What one part costs in public: the coins the wallet added, less only the change it added to itself in that part. */
+/**
+ * What one part costs in public: the coins the wallet put in, minus only the change paid back to it in that same part.
+ */
 function publicCost(own: OwnMoney, before: PublicPart, after: PublicPart): readonly Money[] {
   const spent = addedTo(before.inputs, after.inputs, spentAs);
   if (!spent.every((input) => isOwn(own, input))) throw refused('a public coin of somebody else was added to it');
-  /* This needs no copy from before: a coin of ours that was not counted was there already. */
+  /*
+   * This uses only the balanced transaction: one of our coins that was not counted as added must have been there
+   * before.
+   */
   if (after.inputs.filter((input) => isOwn(own, input)).length !== spent.length)
     throw refused('it spends public money of this wallet that this wallet did not add');
   const change = addedTo(before.outputs, after.outputs, madeAs).filter(({ owner }) => owner === own.address);
@@ -145,7 +155,10 @@ function publicCost(own: OwnMoney, before: PublicPart, after: PublicPart): reado
   ]);
 }
 
-/** What one private offer the wallet added costs. Its net amount alone would miss change made out to somebody else. */
+/**
+ * What one private offer added by the wallet costs. Every output must be one this wallet can open: change paid to
+ * somebody else would leave the net amount the same.
+ */
 function privateCost<P extends Proofish>(own: OwnMoney, offer: ZswapOffer<P>): readonly Money[] {
   if (offer.transients.length > 0) throw refused('this wallet could not read a private coin added to it');
   if (ownCoinsMade(own, offer).length !== offer.outputs.length)
@@ -153,7 +166,7 @@ function privateCost<P extends Proofish>(own: OwnMoney, offer: ZswapOffer<P>): r
   return summed('private', offer.deltas);
 }
 
-/** The bytes of a transaction without its public coins: all of it that balancing leaves as it was. */
+/** The transaction's bytes without its public coins. Balancing may change nothing in them. */
 function withoutPublicCoins(raw: Uint8Array): string {
   const tx = proven(raw);
   const intents = new Map(tx.intents);

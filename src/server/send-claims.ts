@@ -1,4 +1,7 @@
-/** A piece of work held by a claim in the company's rows, so two requests, on any instance, never do it at once. */
+/**
+ * A claim kept in the company's rows on one piece of work, so that two requests never do it at once, even on different
+ * copies of this service.
+ */
 import { A_CLAIM_LAPSES_AFTER_MS } from 'vaults-core/core/claim-time.js';
 
 import type { CompanyWritesAt } from '../db/company-at.js';

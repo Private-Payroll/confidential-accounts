@@ -1,4 +1,4 @@
-/** The one shape both wallets have for the page: what each holds, what it is asked to convert, and how that ended. */
+/** What the page needs from either wallet: what it holds, how it is asked to convert, and how a conversion ended. */
 import { CONVERSION_STATES, type ConversionStop } from 'midnight-identity/profile/act-intents-converter';
 
 export type WalletName = 'ours' | 'lace';
@@ -13,7 +13,7 @@ export interface HeldToken {
   readonly amount: bigint;
 }
 
-/** One side of a wallet. A side that could not be read is said, and is never the same as an empty one. */
+/** One side of a wallet. A side that could not be read says so, and is never treated as empty. */
 export type SideHeld = { readonly of: 'read'; readonly tokens: readonly HeldToken[] } | { readonly of: 'not-read' };
 
 export interface Holdings {
@@ -49,7 +49,7 @@ export type ConnectStop = (typeof CONNECT_STOPS)[number];
 export type Connected =
   { readonly of: 'connected'; readonly holdings: Holdings } | { readonly of: 'stopped'; readonly why: ConnectStop };
 
-/** One conversion the page keeps, under the number that makes it one payment however often it is asked about. */
+/** One conversion the page keeps. Its id makes it one payment, however often it is asked about. */
 export interface Conversion {
   readonly id: string;
   readonly wallet: WalletName;
@@ -62,7 +62,7 @@ export interface Conversion {
   readonly startedAt: number;
 }
 
-/** Where a conversion that runs now has got to. `asking`: the wallet is open and nobody has said yes. */
+/** How far a running conversion has got. `asking` means that the wallet is open and the person has not said yes. */
 export type RunStep = 'asking' | 'reading' | 'proving' | 'paying' | 'waiting' | 'looking';
 
 /** How a conversion may stand. Only `landed`, `refused`, `never-landed` and `not-sent` are certain; `not-known` is never "not sent". */
@@ -94,8 +94,8 @@ export const PAGE_STOPS = [
 export type PageStop = (typeof PAGE_STOPS)[number];
 
 /**
- * What may be offered next. `new`: a new payment. `same`: this very payment again, which can be paid only once. `look`: ask
- * what became of it, which sends nothing. `clear`: the person says it did not arrive, and the page stops keeping it open.
+ * What may be offered next: `new` starts another payment; `same` sends this one again, payable only once; `look` asks
+ * what became of it and sends nothing; `clear`, when it did not arrive, stops keeping it as unfinished.
  */
 export type Next = 'new' | 'same' | 'look' | 'clear';
 
@@ -129,7 +129,7 @@ export interface PageWallet {
   readonly again: ((conversion: Conversion, running: Running) => Promise<ConversionEnd>) | null;
   /** Asks what became of it, and sends nothing. */
   look(conversion: Conversion, running: Running): Promise<ConversionEnd>;
-  /** Lets go of one the person says did not arrive. False where it may not be let go yet. */
+  /** Stops keeping a payment the person says did not arrive. Answers false where it cannot be let go of yet. */
   clear(conversion: Conversion): Promise<boolean>;
 }
 

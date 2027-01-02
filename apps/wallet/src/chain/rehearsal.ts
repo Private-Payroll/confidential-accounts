@@ -63,7 +63,7 @@ const REHEARSAL_FORKS = { v9: ProtocolVersion.MinSupportedVersion };
 
 /*
  * The simulator writes each pretend transaction to its history and reads it back as it syncs, so a rehearsal keeps the
- * SDK's in-memory store, dropped with it; no real payment reaches it, and the live wallets store nothing.
+ * SDK's in-memory store, dropped with it. No real payment reaches it; a live wallet's history is saved with the wallet.
  */
 
 /*
@@ -473,8 +473,7 @@ export function throwawaySendRecords(): SendRecords {
     atThePress: (payment) => Promise.resolve().then(() => look(payment)),
     write: async (draft, before) => {
       await Promise.resolve();
-      look(draft, before);
-      const record = recordOf(draft, 0);
+      const record = recordOf(draft, 0, [...look(draft, before).keys()]);
       held.set(record.key, record);
     },
     takeBack: (key) => {

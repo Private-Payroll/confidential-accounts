@@ -15,7 +15,7 @@ export function useWallets({ ours, lace }: Wallets, wanted: boolean) {
   const [loaded, setLoaded] = useState<PageWallet | null>(null);
   const presence = lace.presence();
   const { load } = lace;
-  /* One Lace for the page: another one would not be the one the person connected. */
+  /* The page makes one Lace only. A second one would not be the one the person connected. */
   const loading = useRef<Promise<PageWallet | null>>(undefined);
   useEffect(() => {
     if (wanted && presence === 'here') void (loading.current ??= load()).then(setLoaded);

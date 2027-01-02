@@ -1,4 +1,6 @@
-/** Proof providers that hand a remote prover only what carries no secret, or only a vault's payments. */
+/**
+ * Proof providers that send a remote prover only transactions that carry no secret, or only payments out of one vault.
+ */
 import type { ProofProvider, PublicDataProvider, UnprovenTx } from '@midnightntwrk/midnight-js-types';
 
 import { RefusedBecause } from '../core/refused-because.js';
@@ -45,7 +47,7 @@ interface ContractCalled {
   readonly circuit: string;
 }
 
-/** What a transaction not yet proved holds, by what each part would show whoever proves it. */
+/** The parts of an unproved transaction, each with what the one who proves it would see. */
 interface PartsToProve {
   readonly intents: number;
   readonly calls: readonly ContractCalled[];
@@ -100,8 +102,8 @@ const askedOnlyWhen = (
 });
 
 /**
- * `remote`, asked only for calls whose contract, read at its address, is the account or a vault whose row for the
- * circuit keeps nothing, with no fee and no person's coin beside them; a contract that cannot be read is refused.
+ * `remote`, asked only when every call is to the account or a vault, as read from the chain, and the circuit's row says
+ * it carries no secret. Refused for a contract that cannot be read, a fee, or a person's own coin.
  * @throws SecretProvedOnlyOnTheDevice from `proveTx`, naming each part that may carry a secret.
  */
 export const remoteProverOfNoSecret = (remote: ProofProvider, entryPointsAt: EntryPointsAt): ProofProvider =>
@@ -148,8 +150,8 @@ const callsBesideOnePayment = (
 };
 
 /**
- * `remote`, asked only for one payment out of `vault`: its one paying call, the steps of `account` that call makes, and
- * spent coins the vault itself owns. The coins it makes are not judged: they show whom it pays and hold no key.
+ * `remote`, asked only for one payment out of `vault`: its one paying call, that call's steps of `account`, and the
+ * vault's own coins. Coins it creates are not checked, as they show who is paid and hold no key.
  * @throws SecretProvedOnlyOnTheDevice from `proveTx`, naming each part that is not the payment's.
  */
 export const remoteProverOfPayments = (

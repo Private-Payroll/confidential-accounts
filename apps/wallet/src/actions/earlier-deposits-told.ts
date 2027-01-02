@@ -16,7 +16,7 @@ import type { DepositAsked, DepositsKept } from './deposit-in-the-wallet.js';
 import { ActionStopped } from './run.js';
 import { vaultNameToConfirm } from './vault-named.js';
 
-/** The private deposit kept on its way into the vault, as the action asking reaches it. */
+/** The private deposit into this vault that may not have ended, as the action that asks can look at it. */
 export interface EarlierPrivately {
   /** How it ended, read only; null when there is none to tell. */
   readonly look: () => Promise<EarlierDeposit | null>;
@@ -74,10 +74,9 @@ const saidNo = (ctx: Pick<StepContext, 'signal'>, e: unknown): boolean =>
   e instanceof ActionStopped && e.why === 'stopped' && !ctx.signal.aborted;
 
 /**
- * Asks the person once, before anything is built or any payer asked: a vault their records call otherwise than the page,
- * and how each earlier deposit ended. One is over, and money that arrived recorded, once they answered, yes or no.
- *
- * @returns the transactions in this vault's list of public deposits as they were asked
+ * Asks once if this is the vault they mean, saying how earlier deposits ended; an ended one is not told again. A no
+ * records private money that arrived; after a yes the private deposit's step does.
+ * @returns the public deposits into this vault that the person was asked about
  */
 export async function askedBeforeADeposit(
   ctx: Pick<StepContext, 'confirm' | 'intent' | 'signal'>,

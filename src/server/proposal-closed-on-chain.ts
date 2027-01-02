@@ -1,10 +1,15 @@
-/** How the chain closed a company's proposal, read by this service from the account's own history with the account's
- * own functions (`roundsOnChainIn`, the reader a signer's device uses), so its record follows the chain. */
+/**
+ * How the chain closed a company's proposal. This service reads it from the account's own history with the same
+ * function a signer's device uses (`roundsOnChainIn`), so its record follows the chain.
+ */
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
 import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
 
-/** The calls that close a proposal and carry nothing out: a withdrawal, and closing one nothing can carry any longer. */
+/**
+ * The calls that close a proposal without carrying it out: a withdrawal, and closing a proposal that can no longer be
+ * carried out.
+ */
 const CARRIES_NOTHING: ReadonlySet<string> = new Set(['cancel', 'closeDeadProposal']);
 
 /** How a proposal stands on the chain, as far as closing its record goes; `withdrawn` closed with nothing carried out. */
@@ -15,7 +20,10 @@ export type ClosedOnChainDeps = Parameters<typeof roundsOnChainIn>[0] & {
   readonly history: (account: string) => Promise<readonly ContractHistoryEntry[]>;
 };
 
-/** How a proposal read off the chain closed: unknown when it was not read, or the calls that closed it cannot be told apart. */
+/**
+ * How a proposal read from the chain was closed. It is `unknown` when it was not read, or when the calls that may have
+ * closed it disagree.
+ */
 export function closingOf(read: RoundOnChain | undefined): ClosedOnChain {
   if (read === undefined) return 'unknown';
   if (read.held === 'never') return 'never';

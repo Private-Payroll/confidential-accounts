@@ -6,7 +6,10 @@ import type { MaintenanceAuthorityChoice, TaggedKey } from './partial-contract.j
 /* It reads the contract's public state and never the SDK's maintenance entry points: those assert a stored signing key,
  * which a contract held by a committee does not have. */
 
-/** The shape of an authority value, which is all the chain carries: a single key and a committee of one read the same. A threshold of zero is `anyone`, since an update then needs no signature. */
+/**
+ * The shape of an authority. The chain carries only its keys and threshold, so a single key and a committee of one look
+ * the same. A threshold of zero is `anyone`, because an update then needs no signature.
+ */
 export type AuthorityShape = 'anyone' | 'no-one' | 'one-key' | 'committee';
 
 /** A signing or verifying key as the runtime structures it. */
@@ -131,7 +134,7 @@ export function intendedAuthorityValue(
   }
 }
 
-/** Three answers, not two: an address with no state may be an indexer that is behind, so it reads as unknown, never as disagreement. */
+/** An address with no state may only mean the indexer is behind, so it counts as `unknown`, never as `disagree`. */
 export type AuthorityVerdict = 'agree' | 'disagree' | 'unknown';
 
 export interface AuthorityComparison {

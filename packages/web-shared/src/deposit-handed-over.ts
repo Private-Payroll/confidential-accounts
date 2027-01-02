@@ -3,6 +3,7 @@ import {
   type ChainCall,
   handedOver,
   type HandOver,
+  ONLY_BY_ITS_IDENTIFIERS,
   proofWasRefused,
   RECORDED_ALREADY,
   saysNothingWasSent
@@ -30,6 +31,7 @@ export async function depositHandedOver(over: HandOver, tx: string, call: ChainC
       tx,
       call,
       before: RECORDED_ALREADY,
+      shown: ONLY_BY_ITS_IDENTIFIERS,
       kept: {
         heldBefore: false,
         feeAdded: async () => {

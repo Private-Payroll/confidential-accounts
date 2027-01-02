@@ -20,8 +20,10 @@ const HOLDS: Record<Exclude<Handover['of'], typeof HANDOVER.changeOwed>, (t: Ret
   [HANDOVER.anotherPerson]: (t) => t('act.refused.anotherPerson')
 };
 
-/** Who holds the company: the super admins, and whether a vault is still held by those from before, with the signatures
- * that change has and needs and the press that signs it in the person's own account. */
+/**
+ * Who holds the company: its super admins, and whether any vault is still held by the earlier ones. When a change is
+ * owed, it shows the signatures the change has and needs, and the button that signs it.
+ */
 export function CommitteeChange({ onChanged }: { onChanged?: () => void }) {
   const t = useText();
   const { person, company } = useSession();

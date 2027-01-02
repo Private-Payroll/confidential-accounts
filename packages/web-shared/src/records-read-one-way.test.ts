@@ -344,8 +344,8 @@ const VIEW_DOORS = new Set([
 ]);
 
 /**
- * The second ways another change owns and finishes, each with that change and why it stands for now: the only ones the
- * check lets through. One no longer found fails, so the list never names a way that is gone.
+ * Second ways that are let through for now, each with who will remove it and why it stands. An entry whose way is gone
+ * fails the check, so the list never goes stale.
  */
 const OWNED_ELSEWHERE: readonly {
   readonly file: string;

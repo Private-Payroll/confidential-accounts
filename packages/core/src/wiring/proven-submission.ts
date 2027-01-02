@@ -1,4 +1,4 @@
-/** What a transaction proved on a signer's device may do before the service pays to send it. */
+/** What a transaction proved on a signer's device may do before the service pays its fee. */
 import type { Binding, PreBinding, Proof, SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
 
 import { bare, type SubmittedTransaction } from '../midnight/account-deploy.js';
@@ -8,7 +8,7 @@ const CALLS_NOTHING =
   "this transaction calls nothing, so there is nothing of this company's to send. " +
   "Nothing was sent. Approve again from the company's page.";
 
-// The company's wallet balances and signs whatever it is handed, so a coin moved here would be the company's to pay.
+// The fee payer adds DUST and nothing else, so a transaction that also moves coins is refused.
 const MOVES_COINS =
   "this transaction moves coins as well as calling this company's contract, and a " +
   "transaction proved on a device may only call it: the company's wallet would pay for " +
@@ -37,8 +37,8 @@ export function refusalForProven(tx: SubmittedTransaction, contractAddress: stri
 }
 
 /**
- * The refusal for a transaction the service is about to record as one call, or `null` when it is exactly one call to
- * `circuit`: a record must never say one call while the chain is handed another, or two.
+ * Why a transaction is not exactly one call to `circuit`, or null when it is. Without this check, the fee could be paid
+ * for one call while the chain is given another, or two.
  */
 export function refusalUnlessOnlyACallTo(tx: SubmittedTransaction, circuit: string): string | null {
   const calls = callsIn([...(tx.intents?.values() ?? [])].flatMap((intent) => intent.actions));

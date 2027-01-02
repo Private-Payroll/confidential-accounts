@@ -20,7 +20,9 @@ import type { Employee, PayrollRun, RosterEmployee, RunLeg, RunList, RunPayout, 
 
 export { canonicalPeriod } from './calendar-days.js';
 
-/** A leg, `<token>:<form>`: one token paid in one form, each leg its own approval round over its own tree. */
+/**
+ * A leg, written `<token>:<form>`: one token paid in one form. Each leg has its own tree and is approved on its own.
+ */
 export const runLegOf = (asset: AssetId, form: LedgerForm): RunLeg => `${asset}:${form}`;
 
 /** Whether a value names a leg, as against naming only a token. */
@@ -71,8 +73,8 @@ export const legEmployees = (run: PayrollRun, leg: RunLeg): Employee[] =>
 export const legOfRound = (r: { asset: AssetId; form?: LedgerForm }): RunLeg => runLegOf(r.asset, r.form ?? 'shielded');
 
 /**
- * Resolves a choice among the legs given, or refuses naming them. `null` where
- * a choice was made and none of the legs is it.
+ * Finds the leg a choice means among the legs given, or refuses and names them. Returns `null` when a choice was made
+ * and it is none of the legs.
  */
 export const chooseLeg = (
   legs: readonly RunLeg[],
@@ -112,14 +114,14 @@ export const payRecordsOf = (run: PayrollRun, people: Employee[]): PayRecord[] =
   }));
 
 /**
- * The id a leg's payee secrets are derived from: two legs sharing the run's id would give position 0 of each the same
- * blinding, handing one payee the other's. Kept with the leg, so a change to this rule cannot strand an approved run.
+ * The id a leg's payee secrets are made from. If legs shared the run's id, the first person on each would get the same
+ * blinding, and a payee could work out another's. Stored with the leg, so a new rule strands no run.
  */
 export const runIdForLeg = (run: PayrollRun, leg: RunLeg): string => `${run.id}:${leg}`;
 
 /**
- * The leg a payment view is about, chosen among the legs raised; `null` when none is. With two raised it must be named,
- * as an answer about one would call a payroll complete while the other's payees are still owed.
+ * The leg a payment view is about, chosen among the legs raised; `null` when none is. When two are raised the caller
+ * must name one, because an answer about one would call the payroll complete while the other's payees are still owed.
  */
 export const raisedLegOf = (
   run: PayrollRun,
@@ -160,15 +162,15 @@ export const retryProposalIdsOf = (payout: Record<RunLeg, RunPayout> | undefined
   );
 
 /**
- * The proposals a run was raised as, each leg's and every retry's, sorted; made only from what is sealed inside the run,
- * so the list outside its seal finds the run by a proposal and is never a second account of its legs.
+ * The proposals a run was raised as, for each leg and every retry, sorted. The list is made only from what is sealed
+ * inside the run. The copy outside the seal is there to find the run by, never as a second account of its legs.
  */
 export const proposalListOf = (secrets: Pick<RunSecrets, 'proposalIds' | 'payout'>): string[] =>
   [...Object.values(secrets.proposalIds ?? {}), ...retryProposalIdsOf(secrets.payout)].sort();
 
 /**
- * A run sealed as it is kept: its numbers under the company's viewing key; outside the seal, what finds it and the
- * payslips, each sealed to its payee.
+ * A run sealed as it is kept. Its numbers are sealed under the company's viewing key; outside the seal are only the
+ * fields that find it and the payslips, each sealed to its payee.
  */
 export const sealedRunOf = (
   run: PayrollRun,
@@ -227,8 +229,8 @@ export const PROPOSALS_OUTSIDE_ARE_NOT_INSIDE =
   'inside them, so which proposal raised which of its payments cannot be said. Do not act on it';
 
 /**
- * A stored run opened with the viewing key. Refused when the proposals outside its seal are not those made from inside,
- * so what the service checked a raise against is what every device reads, or when it names a list the company lacks.
+ * A stored run opened with the viewing key. Refused when the proposals listed outside its seal, which the service
+ * checked the raise against, differ from those inside, or when it names a list the company does not keep.
  */
 export const openSealedRun = (r: SealedRun, viewingKey: RecordsKey): PayrollRun => {
   const {
@@ -278,7 +280,8 @@ export const factsOfThePaid = (
       );
     }
     const payee = payrollPayee(person.name, person.address);
-    // The address paid is the one on the payslip, or nothing is paid; asked once the address is one a payroll may pay.
+    // The address paid must be the one on the payslip, or nothing is paid. This is checked only once the address is one
+    // a payroll may pay.
     const keys = payeeKeysRefusal(person.address);
     if (keys !== null) throw new Error(`${person.name} is not paid: ${keys}. Nothing was raised and no fee was spent.`);
     if (e.paidTo !== undefined && e.paidTo.toLowerCase() !== person.address.bech32.toLowerCase()) {
@@ -289,7 +292,8 @@ export const factsOfThePaid = (
           'raised before, withdraw it first.'
       );
     }
-    // The leg was settled by their address at the draw; one of the other kind now would put them on the other leg.
+    // The leg was chosen from the kind of their address when the run was drawn. An address of the other kind would now
+    // belong on the other leg.
     if (payee.kind !== formOfEmployee(e)) {
       throw new NothingWasSent(
         `${person.name} is on this run to be paid ${formOfEmployee(e) === 'shielded' ? 'privately' : 'publicly'}, ` +

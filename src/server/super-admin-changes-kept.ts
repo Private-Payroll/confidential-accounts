@@ -1,6 +1,6 @@
 /**
- * A change of the super admins, kept by the service so every super admin finds it: kept once a key on the committee
- * holding the account signed it, and joined by each key it adds; every check reads who holds the account from the chain.
+ * A change of the super admins, kept by the service so every super admin finds it, once a key on the committee holding
+ * the account has signed it; each key it adds then signs too. Who holds the account is read from the chain.
  */
 import { createHash } from 'node:crypto';
 

@@ -35,15 +35,15 @@ export type { TransitionStop } from './record-tree-stops.js';
 
 /* ------------------------------------------------------------------ the header */
 
-/** One change a batch makes: the leaf it replaces (null for a record's first), and the new leaf. */
+/** One change a batch makes: the leaf it replaces (null when this is the record's first), and the new leaf. */
 export interface TreeChange {
   readonly prior: TreeLeaf | null;
   readonly leaf: TreeLeaf;
 }
 
 /**
- * Where a recovery resumes: the header its approvers' own devices checked, by its seq, the head it left and its root. The
- * batches after it are given up.
+ * Where a recovery resumes: a header that its approvers' own devices checked, named by its seq, the head it left and
+ * its root. The batches after it are given up.
  */
 export interface ResumesFrom {
   readonly seq: number;
@@ -58,9 +58,12 @@ export interface TreeHeader {
   readonly kind: 'anchor' | 'recovery';
   /** The tag of the seat that anchored it, as the account writes it (`anchorTagOf`): the head binds it. */
   readonly tag: Hex;
-  /** A recovery's: the header it resumes from, which its approval binds by its head. */
+  /** Only for a recovery: the header it resumes from. Approving the recovery fixes that header, by its head. */
   readonly resumesFrom?: ResumesFrom;
-  /** A recovery's: the salt its proposal was raised with, so its identity on chain is made again from the header. */
+  /**
+   * Only for a recovery: the salt its proposal was raised with, so that the proposal's identity on the chain can be
+   * worked out again from the header.
+   */
   readonly salt?: Hex;
   /** 0 for the company's first batch, one more for each after it. */
   readonly seq: number;
@@ -70,7 +73,10 @@ export interface TreeHeader {
   readonly root: Hex;
   /** The newest directory version anchored through this batch; 0 when none is. */
   readonly dirVersion: number;
-  /** In filing order; two versions of one record are two changes, the second's prior the first's leaf. */
+  /**
+   * In filing order. Two versions of one record are two changes, and the second change's `prior` is the first one's
+   * leaf.
+   */
   readonly changes: readonly TreeChange[];
   /** The nodes beside the changed positions, which take `previousRoot` to `root`. */
   readonly proof: TreeProof;
@@ -131,8 +137,8 @@ export const treeHeaderSigned = (h: TreeHeader): boolean => {
 };
 
 /**
- * The stores whose every version is kept and read back in order. A version between two of a record's leaves was never
- * entered: a later one was anchored past it, and it is shown as such and never believed (`versionsOf`).
+ * The stores whose every version is kept and read back in order. A version missing between two of a record's leaves was
+ * never entered, because a later version was anchored past it; `versionsOf` shows it as such, and it is never believed.
  */
 export const EVERY_VERSION_KEPT: ReadonlySet<string> = new Set(['company', 'vault', 'directory']);
 
@@ -147,8 +153,8 @@ const resumesFromRefusal = (r: unknown): string | null => {
 };
 
 /**
- * Whether the head's digest can be taken over `value`: what a header must be for the chain to be known to hold it. One the
- * chain holds and that is otherwise out of shape is the seat's (`transitionRefusal`).
+ * Whether the head's digest can be taken over `value`: only then can it be known as the one the chain holds. If it is
+ * that and otherwise malformed, the seat that anchored it is at fault, not the service (`transitionRefusal`).
  */
 export const treeHeaderReadable = (value: unknown): value is TreeHeader => {
   const h = value;
@@ -156,7 +162,7 @@ export const treeHeaderReadable = (value: unknown): value is TreeHeader => {
   if (typeof h.tag !== 'string' || !HEX64.test(h.tag)) return false;
   if (h.kind === 'recovery' && resumesFromRefusal(h.resumesFrom) !== null) return false;
   if (batchHoldersShapeRefusal(h.held) !== null) return false;
-  /* A digest that cannot be taken over it throws, whatever else it holds. */
+  /* Taking the digest throws on anything malformed, so nothing else needs checking first. */
   const taken = (x: unknown): x is TreeHeader => hasFields(x);
   try {
     if (taken(value)) treeBatchOf(value);
@@ -167,8 +173,7 @@ export const treeHeaderReadable = (value: unknown): value is TreeHeader => {
 };
 
 /**
- * Why `value` is not a header of `company` that can be read at all, or null. One that cannot be read cannot be folded, so
- * it is never one the chain is known to hold.
+ * Why `value` cannot be read as a header of `company`, or null when it can.
  */
 export const treeHeaderShapeRefusal = (company: string, value: unknown): string | null => {
   const h = value;
@@ -215,8 +220,8 @@ export const treeHeaderShapeRefusal = (company: string, value: unknown): string 
 /* ------------------------------------------------------------------ the check */
 
 /**
- * What a device keeps of a header it checked, all the next is checked against: its seq, the head it left, its root and the
- * directory version through it, never its changes.
+ * What a device keeps of a header it checked, which is all it needs to check the next one: its seq, the head it left,
+ * its root and the newest directory version anchored through it. Its changes are not kept.
  */
 export interface CheckedHead {
   readonly seq: number;
@@ -231,15 +236,18 @@ export const GENESIS: CheckedHead = Object.freeze({ seq: -1, head: EMPTY_HEAD, r
 const VOUCHED_DOMAIN = 'confidential-accounts/record-tree/vouched-fresh/v1';
 
 /**
- * What a payroll run's raiser seals beside its salt: the head its device checked last and a random value, which the fresh
- * half of the salt is made from, so a run paid with the account's approvals vouches for that head.
+ * What the raiser of a payroll run seals beside its salt: the last head their device checked, and a random value. The
+ * fresh half of the salt is made from both, so a run paid with the account's approvals vouches for that head.
  */
 export interface Vouched {
   readonly head: Hex;
   readonly r: Hex;
 }
 
-/** Why a sealed pair is not one a run can be made from, or null: each half thirty-two bytes, and the head one an anchor left. */
+/**
+ * Why a sealed pair cannot be used to make a run, or null when it can. Each half must be thirty-two bytes, and the head
+ * must be one an anchor left.
+ */
 export const vouchedRefusal = (v: unknown): string | null => {
   if (!hasFields(v) || typeof v.head !== 'string' || typeof v.r !== 'string') {
     return "it names no head of the company's records and no random value";
@@ -254,7 +262,7 @@ export const vouchedRefusal = (v: unknown): string | null => {
 export const vouchedFreshOf = (head: Hex, r: Hex): Hex =>
   toHex(sha256(new Uint8Array([...utf8(VOUCHED_DOMAIN), ...fromHex(head.toLowerCase()), ...fromHex(r.toLowerCase())])));
 
-/** What a header checked leaves, once the head it makes is known. */
+/** What a device keeps once it has checked a header and knows the head it makes. */
 export const checkedAfter = (h: TreeHeader, head: Hex): CheckedHead => ({
   seq: h.seq,
   head: head.toLowerCase(),
@@ -266,15 +274,18 @@ export interface TransitionInput {
   readonly company: string;
   /** The header before, as this device checked it. */
   readonly before: CheckedHead;
-  /** The header that follows it, as the service gave it, already folded to a head the chain holds; undefined when not given. */
+  /**
+   * The header that follows it, as the service gave it. The caller has already checked that it folds to a head the
+   * chain holds. Undefined when it was not given.
+   */
   readonly header: unknown;
   /** An entry by its id, as the service gave it; undefined when it did not. */
   readonly entry: (id: Hex) => unknown;
   /** An older leaf by its hash, as the service gave it; undefined when it did not. */
   readonly priorChain: (hash: Hex) => TreeLeaf | undefined;
   /**
-   * The seat holding `publicKey` as anchored at `dirVersion` that may file `entry`, or anchor; null when none does, undefined
-   * when that directory was not given whole, `UNOPENED` for a key whose entry this device cannot open for want of a key.
+   * The seat holding `publicKey` in the directory at `dirVersion` that may file `entry`, or anchor when none is given.
+   * Null for none; undefined without the whole directory; `UNOPENED` when the key for that seat's entry is not held.
    */
   readonly seatOf: (
     publicKey: Hex,
@@ -282,11 +293,17 @@ export interface TransitionInput {
     dirVersion: number,
     header: TreeHeader
   ) => string | null | undefined | typeof UNOPENED;
-  /** The seat whose tag `tag` is, from the openings its members filed; undefined where none believed is. Absent, no tag is judged. */
+  /**
+   * The seat that `tag` belongs to, from the openings its members filed; undefined when no believed seat has it. When
+   * this function is left out, tags are not judged.
+   */
   readonly tagSeat?: (tag: Hex) => string | undefined;
 }
 
-/** Why a batch's proof does not take the leaves it replaces to the root it follows, and its new leaves to the root it names; null when it does. */
+/**
+ * Why a batch's proof is wrong, or null. It must take the leaves the batch replaces to the root it follows, and the new
+ * leaves to the root it names.
+ */
 const rootsRefusal = (h: TreeHeader, first: ReadonlyMap<Hex, Hex>, now: ReadonlyMap<Hex, TreeLeaf>): string | null => {
   if (h.changes.length === 0) {
     return h.root === h.previousRoot ? null : 'it holds no changes and names another root than the one it follows';
@@ -342,7 +359,10 @@ const stepsOf = (
   return { first, now, steps };
 };
 
-/** Why this header is not an honest next step from the one before it, already folded to a head the chain holds, or null. */
+/**
+ * Why this header is not an honest next step from the one before it, or null. The caller has already checked that it
+ * folds to a head the chain holds.
+ */
 export const transitionRefusal = (input: TransitionInput): TransitionStop | null => {
   const seq = input.before.seq + 1;
   const notGiven = (what: string): TransitionStop => ({ stop: 'not-given', seq, what });
@@ -351,17 +371,27 @@ export const transitionRefusal = (input: TransitionInput): TransitionStop | null
   /* A header whose digest cannot be taken cannot be the one the chain holds: it was not given. */
   if (!treeHeaderReadable(h)) return notGiven('its header as given');
   const by = typeof h.anchoredBy?.publicKey === 'string' ? h.anchoredBy.publicKey : '';
-  /* The head binds the header's message, not its signature: the message is judged first, and the signature decides only
-   * whether a failing header names who signed it, or an honest one was given whole. */
+  /*
+   * The head binds the header's message, not its signature, so the message is judged first. The signature then decides
+   * only two things: whether a false header can be blamed on its signer, and whether an honest one was given whole.
+   */
   const signed = treeHeaderSigned(h);
   const dishonest = (why: string): TransitionStop => ({ stop: 'dishonest', seq, anchoredBy: signed ? by : null, why });
-  /* Folded to the head on chain, a header out of shape is the seat's: the head binds every field of it. */
+  /*
+   * This header folds to the head on the chain, and the head binds every field of it. So if its shape is wrong, the
+   * seat that anchored it is at fault.
+   */
   const shape = treeHeaderShapeRefusal(input.company, h);
   if (shape !== null) return dishonest(`its header is not one a seat may anchor (${shape})`);
-  /* First what the header itself proves or disproves, needing nothing the service holds: a false message is said to be
-   * false even when the service also withholds what it would need. */
+  /*
+   * First come the checks that need only the header. A false message is then reported as false even when the service
+   * also withholds what the later checks need.
+   */
   if (h.seq !== seq) return dishonest(`it says it is batch ${h.seq + 1}, and it follows batch ${seq}`);
-  /* A recovery follows the header it resumes from, whatever head the chain held when it was carried out; the head binds both. */
+  /*
+   * A recovery follows the header it resumes from, whatever head the chain held when it was carried out. The new head
+   * binds both.
+   */
   if (h.kind === 'recovery') {
     if (h.resumesFrom!.head !== input.before.head || h.resumesFrom!.root !== input.before.root) {
       return dishonest('it does not resume from the header before it');
@@ -387,12 +417,18 @@ export const transitionRefusal = (input: TransitionInput): TransitionStop | null
   if (anchoring === UNOPENED) return unreadable;
   if (anchoring === null)
     return dishonest('it was anchored by a key no seat that may anchor held, in the directory as anchored with it');
-  /* The head binds the tag of the seat whose call moved it: a header naming one seat's key and another seat's tag is false. */
+  /*
+   * The head binds the tag of the seat whose call moved it. A header that names one seat's key and another seat's tag
+   * is false.
+   */
   const tagged = input.tagSeat?.(h.tag);
   if (tagged !== undefined && tagged !== anchoring) {
     return dishonest('it names the key of one seat and was anchored by the call of another, whose tag it names');
   }
-  /* The leaves this header itself names, by hash: an older version it holds is on a later version's chain too. */
+  /*
+   * The leaves this header names, by hash. An older version among them can also be an ancestor of a later version in
+   * the same batch.
+   */
   const own = new Map<Hex, TreeLeaf>();
   for (const { l, was } of steps) {
     const e = input.entry(l.entryId);
@@ -414,7 +450,7 @@ export const transitionRefusal = (input: TransitionInput): TransitionStop | null
     if (filer === undefined) return notGiven(`the company's directory at version ${h.dirVersion}`);
     if (filer === UNOPENED) return unreadable;
     if (filer === null) return dishonest('it holds a filing signed by a key no seat that may file it held');
-    /* Bytes an older version of the record already names, at a newer version: a record rolled back. */
+    /* A newer version that carries the same bytes as an older one is a record rolled back. */
     for (let p: TreeLeaf | null = was; p !== null;) {
       if (p.digest === l.digest) return dishonest('it holds a record rolled back to the bytes of an older version');
       if (p.prior === ZERO) break;
@@ -425,7 +461,10 @@ export const transitionRefusal = (input: TransitionInput): TransitionStop | null
     }
     own.set(leafHashOf(l), l);
   }
-  /* Honest as signed, and the signature beside it fails: the service may have swapped it. */
+  /*
+   * The message is honest but the signature beside it does not verify. The service may have swapped the signature, so
+   * the header counts as not given.
+   */
   if (!signed) return notGiven('its header as its anchoring seat signed it');
   return null;
 };
@@ -448,14 +487,16 @@ export interface NextHeaderInput {
   readonly at: string;
   /** The tag of the anchoring seat, as the account works it out from the seat its call proves (`anchorTagOf`). */
   readonly tag: Hex;
-  /** For a recovery: the head the chain holds now and its proposal's salt; `before` is the header it resumes from, and it may anchor no entries. */
+  /**
+   * Only for a recovery: the head the chain holds now and the salt of the recovery's proposal. `before` is then the
+   * header it resumes from, and the batch may anchor no entries.
+   */
   readonly recovery?: { readonly previous: Hex; readonly salt: Hex };
 }
 
 /**
- * The next header as an anchoring device makes it, with the entries it left out: a version no newer than its record's leaf,
- * or naming an older version's bytes. Null when nothing is left to anchor.
- *
+ * The next header as an anchoring device makes it, and the entries left out for being no newer than their record's leaf
+ * or an older version's bytes. Null when nothing is left.
  * @throws When the leaves given do not make the root it follows, or an older leaf was not given.
  */
 export const nextTreeHeader = (
@@ -476,7 +517,10 @@ export const nextTreeHeader = (
     throw new Error('the leaves the service gave do not make the root this device checked last');
   }
   const seq = input.before.seq + 1;
-  /* Which entries go in: each newer than its record's leaf, naming no older version's bytes, counting those kept before it. */
+  /*
+   * An entry goes in only when it is newer than its record's leaf and does not carry the bytes of any older version.
+   * Entries already kept from this list count too.
+   */
   const latest = new Map<Hex, { readonly version: number; readonly digests: readonly Hex[] }>();
   const chainOf = (l: TreeLeaf | null): Hex[] => {
     const out: Hex[] = [];
@@ -504,7 +548,10 @@ export const nextTreeHeader = (
       leftOut.push(e);
       continue;
     }
-    /* A version past one never entered is anchored past it: the one between, entered later, is below the leaf and never anchored. */
+    /*
+     * If a version in between was never entered, this one is anchored past it. Should the missing one be entered later,
+     * it is older than the leaf and can never be anchored.
+     */
     kept.push(e);
     latest.set(key, { version: e.version, digests: [e.digest, ...was.digests] });
   }

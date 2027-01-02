@@ -83,7 +83,9 @@ vi.mock('./removals-on-the-chain.js', () => ({
 vi.mock('./vault-secret-run-record.js', async (orig) => ({
   ...(await orig<object>()),
   heldSecretsOf: async () => [],
-  /* As the real one: asked before a secret is made, this signer's own open change stops it too. */
+  /*
+   * As the real one does: it is asked before a secret is made, so a change this signer already has open stops it too.
+   */
   noOtherRunStanding: async (_d: unknown, vault: Hex) => {
     const { AnotherSecretOpen } = await import('./vault-start-stops.js');
     if (chain.otherOpen || (chain.pending !== null && chain.inWindow && chain.approvals < chain.needed))

@@ -24,14 +24,16 @@ export { HELD_ADDRESS_SLOTS, heldAddressDigest, listHolds } from './held-address
  * opening, so it is a migration and never a patch. */
 const UNLOCK_SALT = new TextEncoder().encode('midnight-identity/unlock/v3');
 
-/** One parent, one job. There is no second index and nothing chooses one. */
+/** The only index this key is derived at. */
 const UNLOCK_PARENT_INDEX = 0;
 
 /** Base64url of 32 bytes, so a released key is 43 characters. */
 const KEY_BYTES = 32;
 
-/* A brand only this module writes: released keys, money keys and authority keys are all 32 bytes, so without it a
- * spending key passed where a released key belongs would type-check. */
+/*
+ * Released keys, money keys and authority keys are all 32 bytes. This brand makes passing one for another a type error,
+ * and only this module can add it.
+ */
 declare const releasedBrand: unique symbol;
 
 /** 32 bytes that open ONE company's records. Never a label, never an address, never on a chain. */
@@ -121,7 +123,7 @@ export function unlockKeyFor(identity: Identity, ask: UnlockRequest): ReleasedKe
  * logged or shown. */
 export interface UnlockRelease {
   readonly schema: typeof RELEASE_SCHEMA;
-  /** OBSERVED. A convenience for the requester, never an authority. */
+  /** The page's origin as this wallet saw it: a convenience for the requester, never an authority. */
   readonly origin: string;
   /** The label of the company this key opens. Echoed back, and never read as authority. */
   readonly company: CompanyLabel;
@@ -288,7 +290,7 @@ export function readRelease(
  * site opening, so it is a migration and never a patch. */
 const KEYRING_SALT = new TextEncoder().encode('midnight-identity/keyring/v1');
 
-/** One parent, one job. */
+/** The only index this key is derived at. */
 const KEYRING_PARENT_INDEX = 0;
 
 /** The site's identifier for a person, checked again here for an ask built by hand. */
@@ -358,8 +360,10 @@ export function readKeyringHandedIn(value: unknown): KeyringHandedIn | null {
 
 const isKeyringKey = (bytes: Uint8Array): bytes is KeyringKey => bytes.length === KEY_BYTES;
 
-/** The key saved keys were sealed under before the seal key: from the seed and the site's identifier for the person,
- * never the origin or the signed-in address. Only the wallet calls it, to check an ask and open an older copy. */
+/**
+ * The key saved keys were sealed under by earlier versions, made from the seed and the site's id for the person. Used
+ * only by the wallet, to check an ask and to open an older copy.
+ */
 export function keyringKeyFor<A extends Pick<KeyringRequest, 'requester' | 'person'>>(
   identity: Identity,
   ask: A
@@ -372,11 +376,13 @@ export function keyringKeyFor<A extends Pick<KeyringRequest, 'requester' | 'pers
   return key;
 }
 
-/** What a wallet answers a keyring ask with. No key the saved keys open with crosses; `companyKey` is a secret, posted
- * to the observed origin only and never stored, logged or shown. */
+/**
+ * What a wallet answers a keyring ask with. It never carries a key that opens the saved keys. `companyKey`, and the
+ * keys inside `read`, are secrets: they go to the observed origin only and are never stored, logged or shown.
+ */
 export interface KeyringRelease {
   readonly schema: typeof KEYRING_RELEASE_SCHEMA;
-  /** OBSERVED. A convenience for the requester, never an authority. */
+  /** The page's origin as this wallet saw it: a convenience for the requester, never an authority. */
   readonly origin: string;
   /** Echoed back, never read as authority. */
   readonly person: string;
@@ -399,8 +405,8 @@ export interface KeyringRelease {
   /** The service's version of the saved keys `sealed` is written over. */
   readonly ifVersion?: number;
   /**
-   * When the ask handed the person's saved keys in: what this wallet read from them for the page, and nothing secret
-   * (`KeysRead`). Always with a founding.
+   * What this wallet read for the page from the saved keys handed in. It carries keys that open the company's records
+   * (`KeysRead`), so treat it as secret. Always present with a founding.
    */
   readonly read?: KeysRead;
 }
@@ -413,8 +419,10 @@ export interface SeatShown {
   readonly scope: string;
 }
 
-/** What the wallet read from the saved keys for the page, none of it secret: each seat's public halves, the viewing
- * keys it believed, the parts holding no secret, a holder name, a resealed copy, what did not read, and read-only. */
+/**
+ * What the wallet read from the saved keys for the page. `viewing`, `copies` and `payKeys` hold keys that open the
+ * company's records and are secret. No seat's signing or wrapping secret is in it.
+ */
 export interface KeysRead {
   readonly seats: Readonly<Record<string, SeatShown>>;
   readonly viewing: Readonly<Record<string, string>>;
@@ -490,7 +498,10 @@ const unreadNamesFrom = (value: unknown): readonly UnreadName[] | null => {
   return Object.freeze(names);
 };
 
-/** What the wallet read from the saved keys, read whole, or null for anything else: a secret in it has no field to be in. */
+/**
+ * What the wallet read from the saved keys, checked whole, or null for anything else. A seat's own secret has no field
+ * here, so an answer carrying one is refused.
+ */
 export function readKeysRead(value: unknown): KeysRead | null {
   if (!isFields(value)) return null;
   if (Object.keys(value).some((k) => !KEYS_READ_FIELDS.includes(k))) return null;

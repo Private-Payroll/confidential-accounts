@@ -1,6 +1,6 @@
 /**
- * The wallet that pays fees, handed to the server by whoever already holds it: a server never acquires one by starting.
- * It holds a live object its caller built, once; no setting or file names one here.
+ * The wallet that pays fees, handed to the server by the code that built it. Starting a server never gives it one. It
+ * is handed in once, as a live object; no setting or file names one here.
  */
 import type { FeePayer } from 'vaults-core/midnight/ledger.js';
 

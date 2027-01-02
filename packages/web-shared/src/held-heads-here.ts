@@ -1,6 +1,6 @@
 /**
- * What the anchored history says at each batch, read on this device: the head each batch left, the seats each
- * header's holders name, and the company's directory as anchored.
+ * What the anchored history says at each batch, read on this device: the head after each batch, the seats each header
+ * names as holding the account, and the company's directory as it was anchored.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { type BatchHolders, EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
@@ -46,7 +46,10 @@ export const olderOf = (given: readonly unknown[]): ((hash: Hex) => TreeLeaf | u
   return (hash) => by.get(hash);
 };
 
-/** Who held the account as each batch was anchored: the seats a header's holders name, read once for each holders list. */
+/**
+ * Who held the account when each batch was anchored: the seats named by each header's list of holders, each list read
+ * once.
+ */
 export const seatsHere = (doors: Pick<HeldDoors, 'builder'>) => {
   const seatsByHeld = new Map<string, readonly string[] | null>();
   const readSeats = async (helds: readonly BatchHolders[]): Promise<void> => {
@@ -121,8 +124,8 @@ export const headerAtHead = async (
 };
 
 /**
- * Follows the headers from batch `b` to the first head the history shows, setting each batch's head on the way.
- * Gives the run tied to that head; null when a head on the way was not made, 'more' when the headers read end first.
+ * Follows the headers from batch `b` to the first head the chain's history shows. Returns the head of each batch on the
+ * way; null when one is missing; 'more' when more headers must be read first; 'none' when no head is found.
  */
 const chainFrom = (
   b: number,
@@ -161,8 +164,8 @@ const chainFrom = (
 };
 
 /**
- * The kept runs of heads this device still believes: those tied to a head the history shows now, one it checked,
- * or one a believed run holds. The batches of any other run are read again.
+ * The kept runs of heads this device still believes: each ends at a head the history shows now, a head this device
+ * checked, or a head in another believed run. The batches of any other run are read again.
  */
 const keptRunsStillTied = (
   kept: readonly HeadsBeforeStart[],

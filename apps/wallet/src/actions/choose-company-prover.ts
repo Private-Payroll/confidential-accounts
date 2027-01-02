@@ -144,6 +144,7 @@ async function inForceHere(ctx: StepContext, r: CompanyReach, choice: CompanyPro
       ctx.tell({ state: PROVER_STATE.inForce });
       return 'done';
     }
+    if (now.notUsed?.why === 'before-a-removal') throw new StepRefused(why('before-a-removal'));
     if (now.notUsed !== null && now.notUsed.why !== 'over-another-choice') throw new StepRefused(why('too-late'));
   } else if (now.waiting?.digest === mine) {
     ctx.tell({ state: PROVER_STATE.notRecorded });

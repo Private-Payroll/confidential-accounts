@@ -10,7 +10,10 @@ import type { DustPass } from 'vaults-core/midnight/projections-dust-wallet.js';
 import { answerFor, type ChainAnswer, type ChainBlock, type ChainReader, ownPartOf } from './seen-on-the-chain.js';
 import type { PendingOutcome, SendAsked } from './send-record.js';
 
-/** Past its deadline, how much longer by the chain's own time the DUST is read for before a payment is told as not known. */
+/**
+ * How long past the payment's deadline, by the chain's own time, the DUST is still read before the payment is told as
+ * not known.
+ */
 const DUST_IS_READ_FOR_MS = 7 * 60_000;
 
 /** The wallet that paid, as far as it is read here. */
@@ -148,6 +151,16 @@ export function whatBecameOf(send: SendAsked, chain: ChainReader, isEnded = fals
     if (fee === 'here') return { name: 'never', at: Date.now() };
     return time - past.time >= DUST_IS_READ_FOR_MS ? { name: 'unconfirmed', at: Date.now() } : null;
   };
+}
+
+/** What the chain holds of a payment the node refused: `none`, how it ended, `untold` where its money's part is not told. */
+type HeldByTheChain = 'none' | 'untold' | PendingOutcome;
+
+/** Asks the chain once about a payment the node refused; null when it did not answer, which never means that it holds none. */
+export async function heldByTheChain(send: SendAsked, chain: ChainReader): Promise<HeldByTheChain | null> {
+  const answer = await answerFor(send.identifiers, chain.status);
+  if (answer === null) return null;
+  return answer.found ? (endShownBy(answer, send) ?? 'untold') : 'none';
 }
 
 /**

@@ -51,8 +51,8 @@ export const pastAStop = (stop: TransitionStop): string =>
   `the company's records cannot be read past a batch this device cannot open: ${transitionStopSaid(stop)}`;
 
 /**
- * Why this device does not believe a filing the anchor does not hold yet, by the directory it believes now, or null;
- * the next anchor judges it the same way.
+ * Why this device does not believe a filing the anchor does not hold yet, judged by the directory as it is now; null
+ * when it does. The next anchor judges the filing the same way.
  */
 export const filingRefusalNow = (
   here: DirectoryBelieved,
@@ -79,8 +79,8 @@ export const RAISE_NOT_CHECKED =
   'on this device from its first header, or read them on a device that has';
 
 /**
- * Why a version a leaving or retired seat filed is not believed however it was anchored: past its boundary at its
- * removal's raise, or a retired seat's whose boundary this read did not work out; null otherwise.
+ * Why a version filed by a leaving or retired seat is not believed, however it was anchored: it is past that seat's
+ * boundary, set when its removal was raised, or this read did not work out a retired seat's boundary. Else null.
  */
 export const pastItsBoundaryHere = (
   here: DirectoryHere,
@@ -139,8 +139,8 @@ export const anchorRefusal = (code: keyof typeof ANCHOR_REFUSAL): FilingRefusal 
 export const stoppedRefusal = (stop: TransitionStop): FilingRefusal => ({ code: 'past-a-stop', says: pastAStop(stop) });
 
 /**
- * The company's key epoch in force when a batch was anchored: the newest key change anchored in an earlier batch, or
- * for a record no batch anchored yet (`batch` null), the newest anchored at all.
+ * The company key epoch in force when a batch was anchored: that of the newest key change anchored in an earlier batch.
+ * For a record not anchored yet (`batch` null), that of the newest key change anchored at all.
  */
 const epochInForceAtBatch = (here: Pick<DirectoryHere, 'dir' | 'records'>, batch: number | null): number => {
   let epoch = 0;
@@ -179,8 +179,8 @@ const sealedUnderAnOlderKey = (
 };
 
 /**
- * Why `version` is not the newest: `otherwise` while a version above it is believed, the words for one this device cannot
- * judge at its seat's raise, or null once every version above was filed past its seat's boundary.
+ * Why `version` is not the newest: `otherwise` while a version above it is believed; other words when this device
+ * cannot judge one filed by a leaving seat; null when every version above was filed past its seat's boundary.
  */
 const aboveRefusal = (
   here: DirectoryHere,

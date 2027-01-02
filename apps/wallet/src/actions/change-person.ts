@@ -36,10 +36,15 @@ import {
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/* Changes an employee's or a vendor's record in the wallet, filed signed by its own seat. A change that would make a
-   month already raised pay differently is refused, and one act changes status or details, never both. */
+/*
+ * Changes an employee's or a vendor's record, signed by this wallet's own seat. Refused when a month already raised
+ * would then pay differently; one act changes a person's status or their details, never both.
+ */
 
-/** What the change action reads the company with: the wallet's own chain, builder and clock, and the account's run identity. */
+/**
+ * What the action reads the company with: the wallet's own chain, builder and clock, and the circuits that name a run's
+ * proposal.
+ */
 export interface ChangePersonReach {
   readonly chain: () => CompanyChain;
   readonly builder: () => VaultBuilderClient;
@@ -78,8 +83,8 @@ type Asked =
   | { readonly kind: 'vendor'; readonly change: VendorChange };
 
 /**
- * What the page asks changed, read from its fields, or the words of why it is refused: a field of the other kind, a
- * date both given and cleared, a person's status asked with their details, an amount of nothing, or no change at all.
+ * What the page asks to change, read from its fields, or the words that refuse it: a field of the other kind, a date
+ * both given and cleared, status asked together with details, a zero amount, or no change.
  */
 export function changeAskedOf(intent: ActIntent, registry: AssetRegistry = theAssets): Asked | Words {
   const f = intent.fields;
@@ -285,8 +290,8 @@ export function changePersonAction(reach: ChangePersonReach): ActionDefinition {
 }
 
 /**
- * Each stop date the change sets or takes off, with the value the record holds now: an end date, a leaving date, and
- * the leaving date a leaver is made on. A date the change leaves alone is not listed.
+ * Each date on which pay stops that the change sets or clears, with the value the record holds now. A date the change
+ * leaves alone is not listed.
  */
 function stopsAsked(
   asked: Asked,
@@ -321,8 +326,8 @@ const runsServedFor = (list: 'employees' | 'vendors', body: unknown): SealedRun[
   );
 
 /**
- * The months a run has already been raised for, on the list of runs the person is paid on: the company's runs and its
- * live payroll proposals, each believed only as a seat this device believes filed it, read through the wallet.
+ * The months already raised for this kind of payee, from the company's runs and its live payroll proposals. Each is
+ * believed only when a seat this device believes filed it.
  */
 function pastDraftFor(
   r: CompanyReach,

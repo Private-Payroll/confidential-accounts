@@ -26,7 +26,10 @@ interface Sent {
   readonly isAgain: boolean;
 }
 
-/** Where this side stands. It is state of this screen alone: to leave it ends the pairing, and nothing of it is written. */
+/**
+ * Where this device has got to. The step is kept only by this screen: leaving it ends the pairing, and none of it is
+ * saved.
+ */
 type Step =
   | { readonly of: 'scan' }
   | { readonly of: 'commitment'; readonly pending: PendingOffer }
@@ -41,7 +44,10 @@ type Go = (next: Step) => void;
 /** The wallet that was locked in the middle of this, so that its person is told when it is open again. */
 let lockedInTheMiddle: string | null = null;
 
-/** The first step, or that a lock stopped the last try. A page that is left by its links was left on purpose. */
+/**
+ * Starts at the first step, or at the one that says a lock stopped the last try. Leaving the page by a link counts as
+ * leaving on purpose.
+ */
 function useSteps(walletId: string): readonly [Step, Go] {
   const [step, go] = useState<Step>(() => ({ of: lockedInTheMiddle === walletId ? 'locked' : 'scan' }));
   const now = useRef(step);
@@ -166,7 +172,8 @@ function useSending(pending: PendingOffer, secret: Secret, go: Go) {
         return;
       }
       setState('ready');
-      // Records made while a payment leaves could go without it, and the new device would let it be made again.
+      // A payment may be leaving right now. Its record might not go with the wallet, and the new device would then let
+      // it be made again.
       if (isMakingOne(walletId)) setWhy(say('offer.paying'));
       else {
         const sent = await walletSealedFor(proved, pending, secret);

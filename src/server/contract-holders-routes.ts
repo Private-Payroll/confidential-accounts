@@ -1,4 +1,7 @@
-/** Who holds the company's contracts on the chain, and the routes the signatures on a change of it are kept by. */
+/**
+ * Who holds the company's contracts on the chain, and the routes that keep the signatures on a change of who holds
+ * them.
+ */
 import express from 'express';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
@@ -38,8 +41,10 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
 
   /* ---- who holds the company's rules ---- */
 
-  /* Every contract of the company, the account and each vault it lists, with who holds each on the chain now; null, the
-   * request answered, when which vaults it has could not be read. */
+  /*
+   * Every contract of the company, which is its account and each vault the account lists, with who holds each on the
+   * chain now. When the list of vaults could not be read, this answers the request itself and returns null.
+   */
   const companyContracts = async (companyAddress: Hex, res: express.Response) => {
     const listed = await listedVaults(companyAddress);
     if (listed.of === 'unread') {
@@ -56,7 +61,10 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     return out;
   };
 
-  /** Whether the settings screen offers a change, and the sentence beside it, from the list the change view is built from. */
+  /**
+   * Whether the settings screen offers a change, and the sentence beside it. Both come from the same list the change
+   * screen is built from.
+   */
   const changeOffered = (committee: Committee | null, owed: readonly ContractOwingAChange[]) => {
     if (committee === null) {
       return {
@@ -105,11 +113,14 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
   /* ---- a change of who holds the company's contracts ---- */
 
   /*
-   * **THE SIGNATURES KEPT, AND WHO MAY USE THE ROUTES BELOW**: a member, or
-   * a super admin whose signed request `superAdminOrMember` lets in.
+   * The signatures kept, and who may use the routes below: a member, or a super admin whose signed request
+   * `superAdminOrMember` lets in.
    */
   const { keptFor, keep } = committeeSignaturesKept(deps);
-  /* For a vault, which other committees kept for it can still be sent: only the one the account holds on the chain now. */
+  /*
+   * For a vault, which of the other committees kept for it can still be installed: only the one that holds the account
+   * on the chain now.
+   */
   const sendableFor = async (
     contract: 'account' | 'vault',
     companyAddress: Hex
@@ -124,10 +135,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
   };
   const superAdmins = [deps.signedIn, express.json({ limit: '4mb' }), superAdminOrMemberHere];
 
-  /*
-   * One request at a time per contract, on any instance: two devices asking at once would otherwise both read the same
-   * signatures and one would write over the other's, so a second is answered as held while the first holds the contract's claim.
-   */
+  /* One request at a time per contract, across every copy of this service: two devices at once would read the same
+   * signatures, and one overwrite the other's. The second is told that another request is under way. */
   const oneAtATime = async (
     scope: CompanyWriteScopeOf,
     address: string,
@@ -145,8 +154,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
   superAdminChangeRoutes(r, { superAdmins, store: deps.store, company: deps.company, authorityOf });
 
   /*
-   * The vaults not held by the committee holding the company's account, read from the chain each time; nothing taken
-   * from a change in progress is offered.
+   * The vaults not held by the committee that holds the company's account, read from the chain each time. Nothing is
+   * taken from a change still in progress.
    */
   r.get('/api/accounts/:id/committee-change', ...superAdmins, async (_req, res) => {
     const account = await accountOf(res);
@@ -189,10 +198,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
   const KEY = z.object({ tag: z.string().min(1).max(32), value: z.string().regex(/^[0-9a-f]{1,256}$/u) }).strict();
   const TO = z.object({ committee: z.array(KEY).min(1).max(64), threshold: z.number().int() }).strict();
 
-  /*
-   * Signatures on contracts' committee updates kept: only those that verify under the committee holding each on the
-   * chain, at its counter, and only when one this request gave is among them. Nothing is sent.
-   */
+  /* Keeps signatures on changes of who holds contracts, each only when it verifies under the contract's committee on
+   * the chain, at its counter there. Nothing is kept unless this request gave at least one such. Nothing is sent. */
   r.post('/api/accounts/:id/committee-change/signatures', ...superAdmins, async (req, res) => {
     const body = z
       .object({
@@ -324,7 +331,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     res.json({ results });
   });
 
-  /* **EVERY SIGNATURE KEPT FOR THIS COMPANY'S CONTRACTS, HANDED BACK**, for each device to count only where it verifies. */
+  /* Returns every signature kept for this company's contracts. Each device counts only those that verify. */
   r.get('/api/accounts/:id/committee-change/signatures', ...superAdmins, async (_req, res) => {
     const kept = await deps.store.at(companyScopeOf(res)).read((rows) => rows.listCommitteeSignatures());
     res.json({

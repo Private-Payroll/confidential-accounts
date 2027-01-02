@@ -133,7 +133,7 @@ export interface SeatTaken {
 
 let seated = 0;
 /* A person invited by address by the founding seat's wallet, approved by a second seat's wallet, who takes the seat with the link's token, each through the wallet action that does it. */
-const seatTakenIn = async (company: Company): Promise<SeatTaken> => {
+export const seatTakenIn = async (company: Company): Promise<SeatTaken> => {
   seated += 1;
   const name = `seated${seated}`;
   const person = name;

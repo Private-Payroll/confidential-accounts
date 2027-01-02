@@ -142,8 +142,8 @@ const runOpeningsOf = (opened: OpenedRound): NonNullable<AccountPrivateState['ru
 });
 
 /**
- * The record for one call, used once: the signer's three, the account's half this device opened for a raise, the
- * salt a carried-out proposal names; every other account field refuses. No membership path is taken from anything handed in.
+ * The record one call is proved with, used once: the signer's three, and the account's half opened for a raise or the
+ * salt of a proposal carried out. Other account fields refuse; no membership path is taken from the caller.
  */
 export function recordForOneCall(
   order: GovernedCallOrder,

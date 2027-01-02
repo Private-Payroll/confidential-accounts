@@ -32,8 +32,8 @@ import {
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 /**
- * Bo changed the company's key and sealed Ada another one; he was removed, and Ada's change replaced his. No signer who
- * stays holds his key, so it is not one to wait for: a batch Dee anchors under a key of no entry is false on every device.
+ * Bo changed the company's key but sealed Ada a different one; he was removed, and Ada's change replaced his. No signer
+ * who stays holds Bo's key, so a batch that Dee anchors under a key no entry names is false on every device.
  */
 
 /* The pay key a change of the company's key seals for a seat, while a case stands in for a signer who seals another. */

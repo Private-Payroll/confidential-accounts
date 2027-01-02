@@ -12,7 +12,10 @@ import type { DirectoryHere } from './vault-page-doors.js';
 export const removedWithRetirementOwed = (here: DirectoryHere, seat: string): boolean =>
   !here.holders.seats.includes(seat) && here.retiredOnChain(seat) !== null;
 
-/** The version of the newest retirement no rotation has followed yet (`after`), and the version of the newest rotation (`since`); null when every retirement is followed. */
+/**
+ * The version of the newest retirement (`after`) and of the newest key change (`since`), when no key change has
+ * followed that retirement yet; null when every retirement has been followed.
+ */
 export const owedIn = (here: DirectoryHere): { readonly after: number; readonly since: number } | null => {
   const retiredAt = here.dir.seats.flatMap((x) =>
     x.retired !== null && x.retiredAt !== undefined ? [x.retiredAt] : []
@@ -37,8 +40,8 @@ export const filedByARemovedSeat = (here: DirectoryHere, r: DirectoryRotation): 
 };
 
 /**
- * Whether the seats that stay meet the higher of the account's threshold and its seat bar on their own: a retired
- * seat the chain still holds gets no copy of a new key, so it can never approve a proposal sealed under it.
+ * Whether the seats that stay are enough on their own for the account's threshold and its seat bar, whichever is
+ * higher. A retired seat still on the chain gets no copy of a new key, so it cannot approve what is sealed under it.
  */
 const stayersApproveAlone = (here: DirectoryHere): boolean => {
   const staying = here.holders.seats.filter((s) =>
@@ -59,8 +62,8 @@ type KeyChangeOwed =
   { readonly after: number; readonly since: number } | { readonly after: number; readonly repairs: number };
 
 /**
- * Whether a seat the chain holds and the directory has no entry for was admitted by the company's roster: it files its
- * own entry first, so a change made now would leave it out. Waits too when the roster cannot be read. Null when none.
+ * Makes a key change wait for a seat the chain holds and the roster admitted, but that has no directory entry yet:
+ * changed now, the key would leave it out. Waits too when the roster cannot be read. Null when there is none.
  */
 const admittedWaits = async (
   here: DirectoryHere,
@@ -127,8 +130,8 @@ export const removedNotRetired = (here: DirectoryHere): string[] =>
   here.dir.seats.filter((x) => x.retired === null && removedWithRetirementOwed(here, x.seat)).map((x) => x.seat);
 
 /**
- * What the chain still holds that a change of the key waits for: a retired seat, an unentered seat, or, unless
- * `removedFirst` is false, a seat to retire.
+ * What on the chain a key change must wait for: a retired seat still held, a seat with no directory entry, or a removed
+ * seat not retired yet. `removedFirst: false` leaves out the last one.
  */
 const chainWaits = async (
   here: DirectoryHere,
@@ -165,8 +168,8 @@ const chainWaits = async (
 };
 
 /**
- * Whether the company's newest key reached any of `seats`: no change of it is anchored yet, or its newest anchored change
- * wraps the seat or came before the seat's entry, so the seat was seated under that key.
+ * Whether any of `seats` got the company's newest key: no change of the key is anchored yet, the newest one holds a
+ * copy for the seat, or the seat had no directory entry when that change was made and so was seated under it.
  */
 export const newestKeyReachedIn = (
   here: DirectoryHere,
@@ -191,8 +194,8 @@ export const removedHoldingTheKey = (
 };
 
 /**
- * Whether the newest key reached a seat the chain removed with no retirement filed (`reachedRemoved`): a repair is owed
- * then, so the seat's retirement, which its leaver may never file, holds nothing up.
+ * Whether a seat the chain removed, with no retirement filed, had got the newest key (`reachedRemoved`). The key change
+ * is then owed as a repair and does not wait for that retirement, which the leaver may never file.
  */
 const removedReached = async (
   here: DirectoryHere,

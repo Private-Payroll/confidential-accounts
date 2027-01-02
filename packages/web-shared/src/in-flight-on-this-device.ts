@@ -46,13 +46,19 @@ export interface KeptOnThisDevice<T> {
   get(vault: Hex): Promise<Kept<T> | null>;
   /** Keeps this record when none is kept for the vault, and answers its claim; `null` when another is kept. */
   claim(vault: Hex, record: T): Promise<string | null>;
-  /** Puts this record, under a new claim it answers, in the place of the one kept under `claim`; `null` when that is not there. */
+  /**
+   * Replaces the record kept under `claim` with this one and returns its new claim; `null` when nothing is kept under
+   * `claim`.
+   */
   reclaim(vault: Hex, claim: string, record: T): Promise<string | null>;
   /** Replaces the record kept under `claim`, and nothing else. */
   update(vault: Hex, claim: string, record: T): Promise<void>;
   /** Forgets the record kept under `claim`, and nothing else. */
   forget(vault: Hex, claim: string): Promise<void>;
-  /** Changes what is kept in one step with the look at it, whoever kept it: `null` for none. What `decide` throws stops it. */
+  /**
+   * Reads and changes what is kept in one step, whoever kept it. `decide` is given `null` when nothing is kept, and
+   * anything it throws stops the change.
+   */
   change(vault: Hex, decide: (there: T | null) => T | null): Promise<void>;
 }
 

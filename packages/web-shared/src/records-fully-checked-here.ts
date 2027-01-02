@@ -42,8 +42,8 @@ export async function fullCheckHere(
   const { landed } = await doors.onChain();
   const kept = await doors.checked.read(company);
   /*
-   * A device that started from a later head (`CheckedHeads.from`) keeps that start while this check runs, its progress apart,
-   * and holds this check's heads in their place only once it reaches the head on chain whole.
+   * A device that started from a later head (`CheckedHeads.from`) keeps that start while this check runs, and keeps the
+   * check's progress beside it. The check replaces the start only once it has reached the head on the chain.
    */
   const own = kept === null || kept.from === undefined;
   const where = own ? company : `${company}${FULL_CHECK_APART}`;

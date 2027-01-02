@@ -5,11 +5,19 @@ import { describe, expect, it } from 'vitest';
 
 import { WORDS } from './a-company-reach.test-support.js';
 import type { Asks } from './action-run-shapes.js';
-import type { ActionDefinition, ActionStep, Held, StepContext, Words } from './definition.js';
-import { runAction } from './run.js';
+import {
+  type ActionDefinition,
+  type ActionStep,
+  type Held,
+  type StepContext,
+  StepRefused,
+  type Words
+} from './definition.js';
+import { ActionStopped, runAction } from './run.js';
+import { upkeepSteps } from './upkeep.js';
 
 /* The one question asked after a hand-over: whether to pay a network fee from the person's own DUST. It says which question
- * it is, a no holds for the action, a yes covers later fees no larger, and a window that cannot ask answers no. */
+ * it is, a no ends the action, a yes covers later fees no larger, and a window that cannot ask answers no. */
 
 const held = standIn<Held>({ secret: new Uint8Array(32) });
 const request: ActRequest = {
@@ -75,7 +83,7 @@ describe('the fee question comes after a hand-over, once', () => {
     expect(ended).toEqual([expect.objectContaining({ ended: 'done' })]);
   });
 
-  it('a second fee question is answered no without asking, and Stop in the window is a no', async () => {
+  it('Stop in the window is a no, and the step asks no more', async () => {
     let asks = 0;
     const answers: boolean[] = [];
     await ranWith(
@@ -90,10 +98,10 @@ describe('the fee question comes after a hand-over, once', () => {
     );
     /* RED WHEN: the person is asked to pay a fee from their DUST twice in one action, or a Stop is read as yes. */
     expect(asks).toBe(1);
-    expect(answers).toEqual([false, false]);
+    expect(answers).toEqual([false]);
   });
 
-  it("the person's answer holds for every later fee of the action no larger than the one shown: one yes pays each, one no sends none", async () => {
+  it("the person's answer holds for every later fee of the action no larger than the one shown: one yes pays each, one no ends it", async () => {
     for (const said of [true, false]) {
       let asks = 0;
       const answers: boolean[] = [];
@@ -109,7 +117,7 @@ describe('the fee question comes after a hand-over, once', () => {
       );
       /* RED WHEN: a multi-call action asks the fee question again for a fee no larger, or a yes stops paying from the second call on. */
       expect(asks, String(said)).toBe(1);
-      expect(answers).toEqual([said, said, said]);
+      expect(answers).toEqual(said ? [true, true, true] : [false]);
     }
   });
 
@@ -150,7 +158,7 @@ describe('the fee question comes after a hand-over, once', () => {
     expect(await shown(true)).toEqual([own]);
   });
 
-  it('a later fee larger than the one a yes was given for is asked again; a no still holds', async () => {
+  it('a later fee larger than the one a yes was given for is asked again; a no is not', async () => {
     const asked: (bigint | undefined)[] = [];
     const answers: boolean[] = [];
     let n = 0;
@@ -182,7 +190,134 @@ describe('the fee question comes after a hand-over, once', () => {
     );
     /* RED WHEN: a no is asked again for a larger fee. */
     expect(noAsks).toBe(1);
-    expect(noAnswers).toEqual([false, false]);
+    expect(noAnswers).toEqual([false]);
+  });
+
+  /** What an action of these steps comes to where the person says no to every fee. */
+  const saidNo = async (steps: readonly ActionStep[], over: Partial<ActionDefinition> = {}) => {
+    const ended: ActEnded[] = [];
+    await runAction({
+      definition: { ...actionOf(steps), ...over },
+      request,
+      channel: channel(ended),
+      held,
+      stop: new AbortController().signal,
+      confirm: async () => false
+    });
+    return ended;
+  };
+  /** A step that goes on after the no, as the upkeep does when a fee is not paid. */
+  const swallows: ActionStep = {
+    title: { key: 'first' },
+    run: async (c) => {
+      await c.confirmFee!(LINES);
+      await c.sendStraight(async () => undefined).catch(() => undefined);
+    }
+  };
+
+  it('a no in one step starts no later one, though the step goes on, and the action ends as stopped there', async () => {
+    const ran: string[] = [];
+    const proposes: ActionStep = { title: { key: 'propose' }, run: async () => void ran.push('proposed') };
+    const lands: ActionStep = {
+      title: { key: 'lands' },
+      run: async (c) => {
+        await c.sendStraight(async (door) => {
+          await door.ready();
+          door.handedOver();
+        });
+        await swallows.run(c);
+      }
+    };
+    /* RED WHEN: the page is told that nothing was sent, though a transaction had gone through before the no. */
+    expect(await saidNo([lands, proposes])).toEqual([expect.objectContaining({ ended: 'stopped', unconfirmed: 1 })]);
+    const ended = await saidNo([swallows, proposes]);
+    /* RED WHEN: after Stop at a fee the action goes on, so a run is proposed and approved in the person's name. */
+    expect(ran).toEqual([]);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'stopped', step: 1, unconfirmed: 0 })]);
+  });
+
+  it('a no leaves in the window what the step had to say', async () => {
+    const LINE = { key: 'act.remove-signer.end.secrets-to-press' };
+    const says: ActionStep = {
+      title: { key: 'first' },
+      run: async (c) => {
+        await c.confirmFee!(LINES);
+        c.show(LINE);
+      }
+    };
+    const end = await runAction({
+      definition: actionOf([says, swallows]),
+      request,
+      channel: channel([]),
+      held,
+      stop: new AbortController().signal,
+      confirm: async () => false
+    });
+    /* RED WHEN: a removal is carried out, the fee of the new secret is not paid, and nobody is told that the leaver can still open the vault. */
+    expect(end).toMatchObject({ ended: { ended: 'stopped' }, more: [LINE] });
+  });
+
+  it('a no after a payer was given the call says that it may still land', async () => {
+    const handed: ActionStep = {
+      title: { key: 'first' },
+      run: async (c) => {
+        c.sentByTheWallet();
+        await c.confirmFee!(LINES);
+        throw new Error('the fee was not paid');
+      }
+    };
+    /* RED WHEN: what a payer already holds is told as not sent, or the no as a step that failed. */
+    expect(await saidNo([handed])).toEqual([
+      expect.objectContaining({ ended: 'stopped', why: 'stopped', unconfirmed: 1 })
+    ]);
+  });
+
+  it('a step that words its own end for a no keeps its words and its code', async () => {
+    const words: ActionStep = {
+      title: { key: 'first' },
+      run: async (c) => {
+        await c.confirmFee!(LINES);
+        throw new StepRefused({ key: 'act.private-deposit.why.not-paid' }, 'declined');
+      }
+    };
+    /* RED WHEN: the page is no longer told that it was a no to the fee, and until when a deposit may still arrive. */
+    expect(await saidNo([words, swallows])).toEqual([
+      expect.objectContaining({ ended: 'stopped', why: 'check-failed', code: 'declined' })
+    ]);
+  });
+
+  it('a no to the fee of the upkeep after the act leaves the act done', async () => {
+    const pays: ActionStep = { title: { key: 'pay' }, run: async (c) => c.sentByTheWallet() };
+    const { last } = upkeepSteps(
+      {
+        reach: async (c) => {
+          await c.confirmFee!(LINES);
+          throw new ActionStopped('stopped');
+        },
+        renew: () => undefined
+      },
+      {}
+    );
+    const ended = await saidNo([pays, last]);
+    /* RED WHEN: a payment that landed is told as stopped and as one that may still arrive, which leads to paying it again. */
+    expect(ended).toEqual([
+      expect.objectContaining({
+        ended: 'done',
+        unconfirmed: 0,
+        outcome: expect.objectContaining({ upkeep: 'partial' })
+      })
+    ]);
+  });
+
+  it("where the question is the action's whole send, a no is the step's answer and ends nothing", async () => {
+    const answers: boolean[] = [];
+    const converts: ActionStep = {
+      title: { key: 'x' },
+      run: async (c) => void answers.push(await c.confirmFee!(LINES), await c.confirmFee!(LINES))
+    };
+    /* RED WHEN: a conversion the person said no to ends as a stopped action and not as one they declined. */
+    expect(await saidNo([converts], { feeAsks: 'send' })).toEqual([expect.objectContaining({ ended: 'done' })]);
+    expect(answers).toEqual([false, false]);
   });
 
   it('a window that cannot ask answers no', async () => {

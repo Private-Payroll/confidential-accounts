@@ -58,8 +58,8 @@ export class HttpSealedPoolStore extends SealedPoolRead {
   }
 
   /**
-   * Enters `rec` when it is this seat's own filing whose entry the company's records never named, so the read goes on;
-   * false for any other. A seat that is leaving enters nothing (`FiledNotEntered`).
+   * Enters `rec` when it is this seat's own filing and the company's records never named it, so the read can go on.
+   * False for any other filing. A seat that is leaving enters nothing (`FiledNotEntered`).
    */
   protected override async ownEntryEntered(rec: SealedPool, judge: FilingJudge): Promise<boolean> {
     const { joined, signWith } = this;
@@ -74,8 +74,8 @@ export class HttpSealedPoolStore extends SealedPoolRead {
   }
 
   /**
-   * Files `rec` with its entry through the company's view, after its check that nothing moved, both kept or neither;
-   * where the view holds this step's filings back, it is sent with the rest of the batch.
+   * Files `rec` together with its entry through the company's view, after the check that nothing moved: both are kept,
+   * or neither. Where the view is holding this step's filings back, it is sent with the rest of the batch.
    */
   override async put(vault: string, rec: SealedPool): Promise<void> {
     assertWireVault(vault);

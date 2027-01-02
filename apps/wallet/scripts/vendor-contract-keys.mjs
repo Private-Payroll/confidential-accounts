@@ -1,4 +1,4 @@
-// This build's contract keys the wallet serves, copied from each compile into the folder the wallet reads that contract from.
+// Copies this build's contract keys from each compile into the folder the wallet serves that contract's keys from.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -22,8 +22,8 @@ const filesOf = (contract, circuits, kinds) =>
 const MANIFEST = `${ZK_MANIFEST_DIR}/${ZK_MANIFEST_FILE_NAME}`;
 
 /**
- * Every file of this build's contracts the wallet serves, by contract and by its path in that contract's folder: the
- * circuits it proves whole, the token converter's among them, and the verifier key alone of each vault circuit it only deploys.
+ * Every contract file the wallet serves, by contract and path in its folder. A circuit the wallet proves gets all its
+ * files, the token converter's included; a vault circuit it only deploys gets its verifier key alone.
  */
 export const contractFilesServed = ({ account, vaultProved, vaultDeployed, registry, converter = [] }) => [
   ...filesOf('account', account, PROVED),
@@ -43,8 +43,8 @@ export const servedPathsOf = (files) => [
 ];
 
 /**
- * Copies one contract's files from its compile, each read and checked by Midnight.js against the manifest this build
- * pins. A file that is not that compile's is refused by name and not written; a compile that is not this build's gives none.
+ * Copies one contract's files from its compile. Midnight.js checks each against the manifest this build pins. A file
+ * that fails the check is named, refused and not copied; if the compile itself is another one, nothing is copied.
  * @param compiled the folder the contract's compile wrote, from the repository's root
  * @param builtBy the command that brings the right compile, for whoever has another
  * @returns how many files were refused

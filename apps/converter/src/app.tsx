@@ -29,7 +29,7 @@ import { isKept, type Next, type PageWallet, sideOf, type Way } from './wallets/
 export interface AppProps {
   readonly conversions: Conversions;
   readonly wallets: Wallets;
-  /** Fetched when a wallet or a payment first needs it. */
+  /** Loaded the first time a wallet or a payment needs it. */
   readonly tokens: () => PromiseLike<Tokens>;
   readonly asked: AskedFor;
   readonly network: ShownNetwork;
@@ -58,7 +58,10 @@ function usePage({ conversions, wallets, tokens: load, asked }: AppProps) {
   const laceWanted = over === 'chooser' || payments.all.some(({ wallet }) => wallet === 'lace');
   const both = useWallets(wallets, laceWanted);
   const { holdings } = chosen.seen;
-  /* The tokens converted here, and the one chosen, name private tokens the list does not. */
+  /*
+   * A private token that is not on the list can be named only by its public id. Known ids are those this browser
+   * converted before, and the one chosen now.
+   */
   const also = [...payments.state.converted, ...(form.token === null ? [] : [form.token])];
   const rows = holdings === null || tokens === null ? null : tokens.rows(holdings, form.way, also);
   const row = rows?.rows.find(({ token }) => token === form.token);
@@ -68,13 +71,16 @@ function usePage({ conversions, wallets, tokens: load, asked }: AppProps) {
 
 type Page = ReturnType<typeof usePage>;
 
-/* The picker names private tokens converted here as the form does. */
+/* The picker can name the private tokens this browser converted before, as the form can. */
 const withConverted = (tokens: Tokens, converted: readonly string[]): Tokens => ({
   ...tokens,
   rows: (holdings, way) => tokens.rows(holdings, way, converted)
 });
 
-/* The other side's balance of the same token: none held is zero, and a side not read is not known. */
+/*
+ * How much of the same token is held on the other side. Zero where none is held, and null where that side could not be
+ * read.
+ */
 function otherHeld({ chosen, form, row, tokens }: Page): bigint | null {
   const { holdings } = chosen.seen;
   const other: Way = form.way === 'in' ? 'back' : 'in';
@@ -144,14 +150,17 @@ function Ended({ page, app }: { page: Page; app: AppProps }) {
     leave(way, amount);
     if (end.state === 'not-sent') return;
     chosen.outdate();
-    /* Lace remembers a page it was let in by, so it is read again without asking the person anything. */
+    /* Lace has already let this page in, so its balances can be read again without asking the person. */
     if (name === 'lace') chosen.read();
   };
   const again = () => {
     form.setToken(what.token);
     back(what.way, figureOf(what.amount, tokens.listed(what.token)?.decimals ?? 0));
   };
-  /* The balance is on the form, read by the wallet the payment names, straight from this press. */
+  /*
+   * The balance is shown on the form. It is read by the wallet that made the payment, at once from this press, as a
+   * browser requires.
+   */
   const read = () => {
     leave(what.way, '');
     const wallet = both.named(name);
@@ -198,7 +207,7 @@ function Main({ page, app }: { page: Page; app: AppProps }) {
   }
   const declined = now.of === 'ended' && now.end.state === 'not-sent' && now.end.why === 'declined';
   if (now.of === 'ended' && !declined) return <Ended page={page} app={app} />;
-  /* It names the token the no was said to, which the form may no longer hold. */
+  /* Names the token the person refused, because the form may now hold another one. */
   let refused: string | null = null;
   if (declined && tokens !== null) {
     const key = tokens.listed(now.what.token) === null ? 'end.declined.body.nameless' : 'end.declined.body';
@@ -207,7 +216,7 @@ function Main({ page, app }: { page: Page; app: AppProps }) {
   return (
     <>
       {chosen.wallet === null && unfinished.of === 'read' && payments.all.length === 0 ? <Lead /> : null}
-      {/* Without the part that names tokens no kept payment can be shown or looked at: to the person, a record not read. */}
+      {/* Without the code that names tokens, no kept payment can be shown or checked, so the person is told that the record could not be read. */}
       <RecordNotice unfinished={page.failed ? { of: 'not-read' } : unfinished} />
       {(tokens === null ? [] : payments.all).map((conversion) => (
         <UnfinishedNotice
@@ -264,7 +273,7 @@ export function App(app: AppProps) {
           tokens={withConverted(page.tokens, payments.state.converted)}
           onOpenChange={close}
           onChoose={(picked: TokenRow) => {
-            /* A no said of one token does not stand beside another. */
+            /* Choosing another token takes away the note about the one that was refused. */
             if (payments.state.now.of === 'ended') app.conversions.done();
             form.setToken(picked.token);
             close();

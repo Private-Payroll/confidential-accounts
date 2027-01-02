@@ -54,16 +54,17 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
   const authorityOf = (vault: Hex): Promise<AuthorityRead> =>
     readContractAuthority((a) => deps.chain.contractState(a as Hex), vault);
 
-  /* Whether this service's record of a contract's creation holds it as born held; never read from the chain. */
+  /*
+   * Whether this service recorded the account's creation, in which case the account was held by its founding signer
+   * from the start. The chain is not read for this.
+   */
   const accountBornHeld = async (at: CompanyWritesAt, address: string): Promise<boolean> => {
     const d = await at.read((rows) => rows.getAccountDeploy());
     return d !== null && bare(d.address) === bare(address);
   };
 
-  /*
-   * The committee holding the company's account on the chain now, never one this service makes or keeps: null, with why,
-   * when the chain does not answer, one key nobody here can name holds it, or no install rule allows it.
-   */
+  /* The committee holding the account on the chain now; this service never makes or keeps one. Null, with the reason,
+   * when the chain is silent, one unnamed key holds it, or the rules for installing one forbid it. */
   const accountCommittee = async (at: CompanyWritesAt, account: SealedAccount) => {
     const company = await deps.company(account.id);
     if (company === null) return { company: null, committee: null, why: NO_COMPANY };
@@ -79,7 +80,10 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
       committee: read.authority.committee.map((k) => ({ tag: k.tag, value: k.value })),
       threshold: read.authority.threshold
     };
-    /* Made some other way than on its founding signer's device, and held by one key: whose key it is, nothing here knows. */
+    /*
+     * The account was not recorded here as made on its founding signer's device, and one key holds it. This service
+     * cannot know whose key that is.
+     */
     if (held.committee.length === 1 && !(await accountBornHeld(at, company.address))) {
       return { company, committee: null, why: HELD_BY_A_KEY_NOT_KNOWN };
     }
@@ -94,8 +98,10 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
     return { company, committee: held, why: null };
   };
 
-  /* Every vault the company's account lists on the chain, the only thing that makes a vault the company's here; a list that
-   * could not be read is said as that, never as none. */
+  /*
+   * Every vault the company's account lists on the chain, which is the only thing that makes a vault the company's
+   * here. If the list could not be read, the answer says so and never says there are none.
+   */
   const listedVaults = async (companyAddress: Hex): Promise<VaultsListed> => {
     if (deps.chain.accountVaults === undefined) return { of: 'unread', why: 'it is not read here' };
     try {
@@ -131,7 +137,10 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
     authorityOf
   });
 
-  /* The account's state and circuits read afresh, once per request: what the company's account runs, and whether it was recorded at its creation. */
+  /*
+   * The account's state and circuits, read afresh once per request: whether it runs this build's circuits, and whether
+   * its creation was recorded here.
+   */
   const accountFactsOf = async (
     at: CompanyWritesAt,
     companyAddress: Hex

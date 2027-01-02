@@ -20,7 +20,7 @@ function useFiledNames(rows: readonly Named[]): (vault: string) => string | null
     read: new Map()
   });
   const theirs = rows.flatMap((v) => (v.adopted === true || v.retired === true ? [v.vault.toLowerCase()] : []));
-  /* The same vaults as the last drawing's stay the same value, so they are read again only when they change. */
+  /* Keeps the same value while the vaults are the same, so names are read again only when the list changes. */
   const [asked, setAsked] = useState(theirs);
   if (!isSame(asked, theirs)) setAsked(theirs);
   useEffect(() => {

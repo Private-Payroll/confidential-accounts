@@ -4,7 +4,7 @@ import { ContractDeploy, ContractState, Intent, Transaction } from '@midnightntw
 import { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import type * as Submission from '@midnightntwrk/wallet-sdk/capabilities/submission';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
 import { finishedFrom, withItsFeeAdded } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
@@ -138,7 +138,9 @@ describe('a call our payer has paid for', () => {
         (e: unknown) => e
       );
   };
-  const pays: sending.FeeAndSubmit['sponsor'] = async () => ({ tx: toBase64(withItsFeeAdded(call).serialize()) });
+  const pays: sending.FeeAndSubmit['sponsor'] = async (tx) => ({
+    tx: toBase64(withItsFeeAdded(finishedFrom(fromBase64(tx))).serialize())
+  });
 
   it('is sent by the node alone: the wallet is never opened', async () => {
     const log: string[] = [];

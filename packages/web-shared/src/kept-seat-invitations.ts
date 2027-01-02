@@ -11,8 +11,10 @@ const apartFromTheKey = (signed: SignedOffer): string => {
   return canonical({ ...o, inboxPublicKey: null, for: { ...o.for, seat: { nonce } } });
 };
 
-/** Whether `now` is `was` signed again for a new company key: the same in every word apart from those two,
- * and a signature that verifies for the seat that invited. */
+/**
+ * Whether `now` is `was` signed again for a new company key: every field is the same except the key and the signature,
+ * and that signature verifies for the seat that invited.
+ */
 const signedAgain = (was: KeptSeatInvitation, now: KeptSeatInvitation): boolean =>
   was.token === now.token &&
   was.link === now.link &&
@@ -54,8 +56,10 @@ interface KeptByAddress {
   readonly passedOver: readonly string[];
 }
 
-/** The one live kept invitation for `address`, found without the page's token; only unexpired ones `open` still takes.
- * More than one is refused in words, as there is no telling which the person meant. */
+/**
+ * The one live invitation kept for `address`, found without the page's token: not expired, and one `open` still
+ * accepts. When there are several it refuses, because nobody can tell which one the person meant.
+ */
 export async function keptSeatInvitationForAddress(
   k: Keyring,
   company: string,

@@ -42,8 +42,10 @@ import { stepOverItsCall, throughTheGate } from './step-views.test-support.js';
 import type * as Upkeep from './upkeep.js';
 import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
 
-/* A signer is removed from the wallet, raised by one seat and approved and carried out by another, through the shared
- * code stood in for here: every check is the chain's and the records', and the vault secrets change once it is carried out. */
+/*
+ * Removes a signer from the wallet: one seat raises it, another approves and carries it out. The shared code is stood
+ * in for here. Every check reads the chain and the records, and the vault secrets change once it is carried out.
+ */
 
 type RemovalAsked = Parameters<typeof SignerRemoved.removeSignerOnDevice>;
 const t = vi.hoisted(() => ({
@@ -67,13 +69,16 @@ const t = vi.hoisted(() => ({
   withdrawn: [] as string[],
   /* The removal of the seat asked that the chain carried out, as the company's records read, and the seats whose removal was finished. */
   executed: false,
-  finished: [] as string[]
+  finished: [] as string[],
+  /* What the window says of where payments are proved, when this seat leaves. */
+  provedAt: (_leaf: string): { key: string }[] => []
 }));
 /* The company's four seats on the chain; the last is the one removed. */
 const { SEATS, LEAVER } = vi.hoisted(() => {
   const seats = ['a1', 'a2', 'a3', 'a4'].map((x) => x.repeat(32));
   return { SEATS: seats, LEAVER: seats[3]! };
 });
+vi.mock('./proved-at-said.js', () => ({ provedAtSaid: async (_r: unknown, leaf: string) => t.provedAt(leaf) }));
 vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
   ...(await real<typeof SpendingPolicy>()),
   bandsInForceHere: async () => t.bands
@@ -287,7 +292,7 @@ const ctxOf = (i: ActIntent) => {
   });
   return { ctx, told, showed, confirmed, moves };
 };
-const after: { leaf: string; round: unknown }[] = [];
+const after: { leaf: string }[] = [];
 const NONE_CHANGED: VaultsChangedTold = {
   vaultsRotated: 0,
   vaultsAwaiting: 0,
@@ -417,8 +422,32 @@ describe('A SIGNER IS REMOVED IN THE WALLET, AND THE REMOVAL CARRIED OUT AT ITS 
     /* RED WHEN: a removal is raised or carried out again for a seat the chain no longer holds. */
     expect(t.onDevice).toEqual([]);
     /* RED WHEN: the vault secrets the removed signer holds are left as they are, or the page is not told where it ended. */
-    expect(after).toEqual([{ leaf: LEAVER, round: { id: 'prp_done', chainId: CHAIN_ID } }]);
+    expect(after).toEqual([{ leaf: LEAVER }]);
     expect(told).toContainEqual({ state: 'carried-out' });
+  });
+
+  it('a removal finished by another press is not ticked as done while a vault still needs a new secret', async () => {
+    company.seats = SEATS.filter((x) => x !== LEAVER);
+    t.executed = true;
+    const i = intent('remove-signer', { ...BASE, leaf: LEAVER, threshold: '0' });
+    const { ctx, showed } = ctxOf(i);
+    const owing = { ...reach(), afterCarried: async () => ({ ...NONE_CHANGED, vaultsOwed: 1 }) };
+    const ends: unknown[] = [];
+    for (const step of removeSignerAction(owing).steps(i)) ends.push((await step.run(ctx)) ?? 'done');
+    /* RED WHEN: the press that finishes a removal says Done while the person removed can still open a vault. */
+    expect(ends).toContain('not-finished');
+    expect(showed.map((w) => w.key)).toContain('act.remove-signer.end.secrets-to-press');
+  });
+
+  it('the window where the removal is confirmed says where payments are proved once this seat leaves', async () => {
+    const line = { key: 'act.remove-signer.confirm.proved-at-ends' };
+    t.provedAt = (leaf) => (leaf === LEAVER ? [line] : []);
+    const i = intent('remove-signer', { ...BASE, leaf: LEAVER, threshold: '2' });
+    const { ctx, confirmed } = ctxOf(i);
+    await run(removeSignerAction(reach()), i, ctx);
+    t.provedAt = () => [];
+    /* RED WHEN: a signer is removed and nobody is told which server stops proving the company's payments, or whose it was. */
+    expect(confirmed[0]!.lines).toContainEqual(line);
   });
 
   it('the first half of another act asks once, with the lines of both, and tells it of the yes before anything is handed over', async () => {
@@ -695,7 +724,7 @@ describe("THE VAULT SECRET'S ROTATION HAS ONE PLACE, RUN ONLY ONCE THE REMOVAL I
     const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
     await run(removeSignerAction(reach()), i, ctxOf(i).ctx);
     /* RED WHEN: the rotation's hook is not run once the removal is carried out, or is run with another seat or proposal. */
-    expect(after).toEqual([{ leaf: LEAVER, round: { id: 'prp_1', chainId: CHAIN_ID } }]);
+    expect(after).toEqual([{ leaf: LEAVER }]);
     after.length = 0;
     t.chain[CHAIN_ID] = { held: 'open', approvals: 1, needed: 1, raisedAt: 1 };
     t.opened = { chainId: CHAIN_ID, governance: { kind: 'remove-signer', leaf: LEAVER } };
@@ -814,6 +843,33 @@ describe('A REMOVAL CARRIED OUT CHANGES THE VAULT SECRETS ON THE COMPANY READ AG
     });
   });
 
+  const AWAIT = 'act.remove-signer.end.secrets-await-approvals';
+  const PRESS = 'act.remove-signer.end.secrets-to-press';
+  it.each([
+    ['a new secret that waits for approvals', { vaultsAwaiting: 1 }, 'needs-approvals', [AWAIT]],
+    ['a secret somebody has to press for', { vaultsOwed: 1 }, 'not-finished', [PRESS]],
+    ["a vault that waits for the company's key", { vaultsWaiting: 1 }, 'not-finished', [PRESS]],
+    ['a change that failed', { vaultsNotChanged: 1 }, 'not-finished', [PRESS]],
+    ['one of each', { vaultsAwaiting: 1, vaultsOwed: 1 }, 'not-finished', [AWAIT, PRESS]],
+    ['every secret changed', { vaultsRotated: 1 }, 'done', []]
+  ] as const)(
+    'a removal carried out with %s says who has to act, and is not ticked as done before it is',
+    async (_, left, end, says) => {
+      const counts = { vaultsRotated: 0, vaultsAwaiting: 0, vaultsOwed: 0, vaultsWaiting: 0, vaultsNotChanged: 0 };
+      const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
+      const { ctx, told, showed } = ctxOf(i);
+      const steps = removeSignerAction({ ...reach(), afterCarried: async () => ({ ...counts, ...left }) }).steps(i);
+      const ends: unknown[] = [];
+      for (const step of steps) ends.push([step.title.key, (await step.run(ctx)) ?? 'done']);
+      /* RED WHEN: the step is ticked done while the person removed can still open what a vault holds. */
+      expect(ends).toContainEqual(['act.remove-signer.step.carry', end]);
+      /* RED WHEN: the window says that a wallet finishes by itself what somebody has to press for, or the other way round. */
+      expect(showed.map((w) => w.key).filter((k) => k === AWAIT || k === PRESS)).toEqual(says);
+      /* RED WHEN: the page is told that a removal the chain carried out still waits. */
+      expect(told.map((x) => x['state'])).toContain('carried-out');
+    }
+  );
+
   it('a hook that cannot start leaves the removal carried out and says the vault secrets were not started', async () => {
     const failing = {
       ...reach(),
@@ -826,8 +882,8 @@ describe('A REMOVAL CARRIED OUT CHANGES THE VAULT SECRETS ON THE COMPANY READ AG
     await run(removeSignerAction(failing), i, ctx);
     /* RED WHEN: a removal the chain carried out is told as not carried, or the vault secrets left unchanged are not said. */
     expect(told).toContainEqual({ vaultSecrets: 'not-started', vaultSecretsWhy: 'error' });
-    /* RED WHEN: the person is shown a removal done, and never that the leaver may still open what the vaults hold. */
-    expect(showed.map((w) => w.key)).toContain('act.remove-signer.end.secrets-owed');
+    /* RED WHEN: nobody is told that the leaver may still open a vault, or a vault is said to owe a secret though none was read. */
+    expect(showed.map((w) => w.key)).toContain('act.remove-signer.end.secrets-unfinished');
     expect(told.map((x) => x['state'])).toContain('carried-out');
   });
 

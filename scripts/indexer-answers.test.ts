@@ -1,4 +1,7 @@
-/** The indexer is asked before the paying wallet's DUST read, over its own socket, and a silent one is named instead of waited out. */
+/**
+ * The indexer is asked before the paying wallet reads its DUST, over its own socket. A silent indexer is named instead
+ * of waited for.
+ */
 import { anIndexerOverItsSocket } from 'vaults-core/testing/an-indexer-over-its-socket.test-support.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

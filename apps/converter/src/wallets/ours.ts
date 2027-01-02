@@ -1,4 +1,7 @@
-/** Our own wallet, shown in a frame of this page. It makes, signs and sends a conversion itself, and pays its own person alone. */
+/**
+ * Our own wallet, shown in a frame on this page. The wallet makes, signs and sends each conversion itself, and pays
+ * only its own person.
+ */
 import { CONVERSION_STEPS, type ConversionStep, conversionTold } from 'midnight-identity/profile/act-intents-converter';
 import type { Visibility } from 'midnight-identity/profile/addresses-and-balances';
 import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
@@ -42,7 +45,7 @@ const SHOWN_AT: Readonly<Record<ConversionStep, RunStep>> = {
   arrive: 'waiting'
 };
 
-/** What a wallet that never took an ask is told as. */
+/** What the page is told when the wallet never took an ask. */
 const NOT_TAKEN = {
   declined: 'declined',
   unreadable: 'not-understood',
@@ -55,7 +58,7 @@ type NotTaken = (typeof NOT_TAKEN)[keyof typeof NOT_TAKEN] | 'too-late';
 
 const isNamed = (of: string): of is keyof typeof NOT_TAKEN => Object.hasOwn(NOT_TAKEN, of);
 
-/** Why the wallet did not take the ask, or null where it may have taken it: a window that was lost, closed or silent. */
+/** Why the wallet did not take the ask. Null where it may have taken it: its window was lost, closed or went silent. */
 function notTaken(refusal: WalletRefusal): NotTaken | null {
   if (refusal.of === 'expired') return refusal.while === 'open' ? null : 'too-late';
   return isNamed(refusal.of) ? NOT_TAKEN[refusal.of] : null;
@@ -66,11 +69,11 @@ const whyNotConnected = (e: unknown): ConnectStop => {
   return e instanceof WalletClosed ? (notTaken(e.refusal) ?? 'no-answer') : 'failed';
 };
 
-/** What the page may say of a payment the wallet was asked for once and never answered about. */
+/** What the page may say when the wallet was asked about a payment and gave no answer. */
 function unanswered(e: unknown, isLook: boolean): ConversionEnd {
   const refusal = e instanceof WalletClosed ? e.refusal : null;
   const why = refusal === null ? null : notTaken(refusal);
-  /* A look that was not taken says nothing of the payment, which stays as it was. */
+  /* This look was not taken, so nothing new is known about the payment. */
   if (why !== null) return isLook ? endOf('not-known', why, ['look']) : endOf('not-sent', why, ['new']);
   if (refusal?.of === 'answer-not-read') return endOf('not-known', refusal.of, ['look']);
   return endOf('not-known', refusal?.of === 'gave-up' ? 'stopped-by-you' : 'window-lost', ['look']);
@@ -90,7 +93,10 @@ function told(outcome: ActOutcome, isLook: boolean): ConversionEnd {
     case 'not-sent':
       return endOf(state, why, ['new']);
     case 'another-open':
-      /* Told of a first ask, this one was not begun. Told of a look, it says nothing of what became of it before. */
+      /*
+       * After a first ask, this payment was not started. After a look, it does not say what became of this payment
+       * earlier.
+       */
       return endOf(state, why, isLook ? ['look', 'clear'] : ['new']);
     case 'no-record':
       return endOf(state, why, ['look', 'clear']);
@@ -133,7 +139,10 @@ export function ourWallet(
     }
   };
 
-  /** Asks the wallet about one payment. Only `convert` asks with `isLook` false, once, for a number it has just kept. */
+  /**
+   * Asks the wallet about one payment. `convert` is the only caller that passes `isLook` as false, once for each
+   * payment, right after keeping it.
+   */
   const ask = async (
     conversion: Conversion,
     isLook: boolean,
@@ -153,7 +162,10 @@ export function ourWallet(
           purpose: isLook ? PURPOSE.look : PURPOSE.convert,
           intent: { name: INTENT[way], token, amount: String(amount), payment: id, lookAgain: isLook ? 'yes' : 'no' },
           onStep: (at) => {
-            /* A wallet that counts its steps otherwise says nothing this page can show, so what is shown stays. */
+            /*
+             * If the wallet counts a different number of steps, its step cannot be matched to one here, so the screen
+             * does not change.
+             */
             const its = at.steps === steps.length ? steps[at.step - 1] : undefined;
             if (its !== undefined) step(SHOWN_AT[its]);
           }
@@ -181,7 +193,10 @@ export function ourWallet(
     };
     void askToBeKept();
     try {
-      /* Kept before the window opens: whatever becomes of this page then, the payment is only ever looked for. */
+      /*
+       * The payment is kept before the window opens. Whatever happens to this page after that, the payment is only
+       * looked for and never asked for again.
+       */
       await keepAsked(conversion);
     } catch (e) {
       return notBegun(conversion, e);

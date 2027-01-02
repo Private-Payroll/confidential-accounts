@@ -66,8 +66,10 @@ import { holdsMoney, MONEY, useVaultMoney, type VaultMoney } from './vault-money
 import { VaultName } from './vault-names.js';
 import { isPending, PendingPill, useStandingSays } from './vault-pending.js';
 
-/* The pieces the pages that read are made of: the records opened or why not, one read's rows or why not, and what is
- * shown on more than one page. */
+/*
+ * Pieces shared by the pages that show a company's records: the records or why they did not open, a list or why it
+ * could not be read, and the amounts, dates and badges used on more than one page.
+ */
 
 /** How a day and a month are written: in the person's language. A run's month is read as written, in no time zone, so it is the same month everywhere. */
 const DAY = { dateStyle: 'medium' } as const;
@@ -340,7 +342,10 @@ export function WaitingName({ one }: { one: WaitingOne }) {
   );
 }
 
-/** THE FINGERPRINT CHECK, FROM A LIST: opens the one admit control (`AdmitPerson`) in the right-hand panel, where its answer survives the records being read again. Named for what the person is asked to do: check a fingerprint, or admit on a wallet's signed claim. */
+/**
+ * Opens the one admit form (`AdmitPerson`) in the right-hand panel, where its answer stays while the records are read
+ * again. The button says to check a fingerprint, or to admit on the wallet's signed claim.
+ */
 export function CheckFingerprint({ one, size = 'default' }: { one: WaitingOne; size?: 'default' | 'sm' }) {
   const t = useText();
   const panel = usePanel();
@@ -562,7 +567,7 @@ export function ProposalStatus({ row }: { row: ProposalRow }) {
   );
 }
 
-/** Says that some proposals were left out of the list's details for want of a key this device believes; nothing when none were. */
+/** Says that some proposals could not be read with the keys this device believes. Shows nothing when all were read. */
 export function ProposalsNotRead({ rows }: { rows: readonly ProposalRow[] }) {
   const t = useText();
   const count = proposalsNotRead(rows);
@@ -717,8 +722,9 @@ function VaultMoneyLines({ money }: { money: VaultMoney }) {
   );
 }
 
-/** The company's vaults as tiles: every adopted vault's name record is named to the view before the tiles read them, so
- * one held read proves every name drawn. */
+/**
+ * The company's vaults as tiles. Each tile reads its own name and money through the page's shared view.
+ */
 export function VaultTiles({ company, rows }: { company: string; rows: readonly VaultRow[] }) {
   return (
     <StatTiles>

@@ -71,8 +71,8 @@ export const headOn = (landed: readonly AnchorLanded[]): Hex =>
   landed.length === 0 ? EMPTY_HEAD : (landed[landed.length - 1]!.head.toLowerCase() as Hex);
 
 /**
- * What this device keeps once a header is checked; a head it had not checked, at or below its latest's seq, is where a
- * recovery moved it back to, and the write names the latest it gave up (`gaveUp`).
+ * What this device keeps after checking a header. A head new to this device, at or below the sequence of its latest,
+ * means a recovery moved the record back; the write then names the head it gave up (`gaveUp`).
  */
 export const keptAfter = (kept: CheckedHeads | null, c: CheckedHead, fromZero: boolean): CheckedHeads => {
   const checkedBefore = kept?.heads.includes(c.head) ?? false;

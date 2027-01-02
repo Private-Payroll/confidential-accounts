@@ -26,7 +26,10 @@ it('answers a refusal by our own rules as final, and a failure nobody marked as 
     status: 422,
     body: { nothingWasSent: true, error: refusal.message }
   });
-  /* RED WHEN: a read that failed after the write is told as a no, so the person does over what already stands. */
+  /*
+   * RED WHEN: a read that failed after the write is reported as a refusal, so the person does again what was already
+   * done.
+   */
   expect(await answered(() => Promise.reject(new Error('the database went away')))).toEqual({
     status: 502,
     body: { nothingWasSent: false, error: 'the database went away' }

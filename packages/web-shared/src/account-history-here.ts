@@ -3,7 +3,7 @@
  * off it; nothing here is taken from the company's service.
  */
 import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
-import { removalsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import { lastRemovalIn, removalsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
 import type { ContractHistory } from 'vaults-core/midnight/contract-history.js';
 
 import {
@@ -99,7 +99,8 @@ async function anchorsOnChainHere(
     seatsNow: seatsNamedBy(d, now.signers),
     deployed,
     vouching: vouchingRunsIn(d, steps, ask.account),
-    removals: removalsOnChainIn(d, steps, seatBarIn, ask.account)
+    removals: removalsOnChainIn(d, steps, seatBarIn, ask.account),
+    lastRemoval: lastRemovalIn(d, steps)
   };
   history.anchors = read;
   return read;

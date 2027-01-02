@@ -59,8 +59,10 @@ function adoptedForTheFirstTime(doors: Doors, p: SealedProposal): Hex | null {
   return vault as Hex;
 }
 
-/** The vaults whose adoption the account holds open, and why any other open proposal says nothing of a vault: what a
- * record our service left out would have named is not known. */
+/**
+ * The vaults whose adoption is still open on the account. Also says why, when some other open proposal may hide one:
+ * our service may have left out the record that would name its vault.
+ */
 async function withAnOpenAdoption(doors: Doors): Promise<Looked> {
   const open = (await doors.making.openRounds()).map((id) => id.toLowerCase());
   if (open.length === 0) return { waiting: [], unread: null };

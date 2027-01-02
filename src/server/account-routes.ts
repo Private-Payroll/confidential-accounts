@@ -50,13 +50,19 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
   };
 
   // Scoped to the caller: the list endpoint, not a directory of the estate.
-  /* A company as served: its account record and its newest roster, sealed as filed; the readers the gate keeps are left out. */
+  /*
+   * A company as served: its account record and its newest roster, sealed as filed. The list of its readers, which the
+   * gate keeps, is left out.
+   */
   const withRoster = async <T extends { id: string }>(rec: T, scope: CompanyWriteScopeOf) => ({
     ...withoutReaders(rec),
     roster: await store.at(scope).read((rows) => rows.newestRoster())
   });
 
-  /* The companies a person sits in, oldest first, each read under the scope its check makes: as a member, or as awaited. */
+  /*
+   * The companies a person belongs to, oldest first. Each is read under the scope its own check gives: as a member, or
+   * as somebody waiting for a seat.
+   */
   const companiesOf = async (res: express.Response) => {
     const signed = signedInOf(res);
     if (signed === null) throw new Error("this route lists a person's companies only after the sign-in check.");
@@ -81,7 +87,10 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     authed,
     wrap(async (req, res) => {
       const u = userSignedInOf(res);
-      /* The sign-in answer carries a list, so it is held to the list rule and refuses as the list route does, in the same words. */
+      /*
+       * The sign-in answer carries a list of companies, so the list rule applies to it, and it refuses in the same
+       * words as the list route.
+       */
       const verdict = decideList(chosen.name, await companiesOf(res));
       if (!verdict.listed) {
         res.status(409).json({ error: verdict.message, code: verdict.refusal, counts: verdict.counts });
@@ -212,7 +221,10 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     })
   );
 
-  /* The chain's own view of the open proposal and its approvals, apart from our records: answering from the database offers a button the chain rejects. */
+  /*
+   * The chain's own view of the open proposals and their approvals, kept apart from our records. Answering from the
+   * database would offer a button for something the chain would refuse.
+   */
   app.get(
     '/api/accounts/:id/ledger',
     authed,
@@ -223,8 +235,8 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
   );
 
   /**
-   * Which company this sign-in may ask a wallet to open: its label and account address, both public, looked up from the
-   * company's own record. Never read the body here: it is where a claim would go. No key passes through.
+   * Which company this sign-in may ask a wallet to open: its label and account address, both public, from the company's
+   * own record, never the request's body, where a caller could claim another's. No key passes through here.
    */
   app.post(
     '/api/accounts/:id/unlock',

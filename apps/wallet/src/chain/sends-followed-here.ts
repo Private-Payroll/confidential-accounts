@@ -2,7 +2,7 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 
 import { LOOK_EVERY_MS } from './seen-on-the-chain.js';
-import type { PendingOutcome, PendingSend, SendAsked } from './send-record.js';
+import type { PendingOutcome, SendAsked } from './send-record.js';
 import { theWalletsWorker } from './the-wallets-worker.js';
 import type { WalletAsks } from './wallet-asks.js';
 
@@ -18,16 +18,6 @@ export interface FollowsSends {
   /** Asks the chain once more of a payment not confirmed; null when it did not say. */
   readonly lookOnceMore: (send: SendAsked) => Promise<PendingOutcome | null>;
 }
-
-/** What is asked about a payment, taken from its record. */
-export const askedOf = ({ identifiers, kind, parts, ttlAt, feeSpent, fromBlock }: PendingSend): SendAsked => ({
-  identifiers,
-  kind,
-  ...(parts !== undefined && { parts }),
-  ttlAt,
-  ...(feeSpent !== undefined && { feeSpent }),
-  ...(fromBlock !== undefined && { fromBlock })
-});
 
 export const followedByTheWorker = (identity: Identity, againAfterMs = LOOK_EVERY_MS): FollowsSends => ({
   follow: (account, sends, heard) => {

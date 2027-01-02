@@ -11,11 +11,14 @@ export const creationLife = (deps: Pick<AccountCreationDeps, 'readers'>, now: ()
       const lands = deadlineOf(await deps.readers.proven(new Uint8Array(Buffer.from(base64, 'base64'))));
       return lands === null ? null : new Date(lands);
     } catch {
-      /* A step this service cannot read has no time to live to judge it by, so it is never called run out. */
+      /* A step this service cannot read has no deadline to be judged by, so it is never called expired. */
       return null;
     }
   };
-  /* A transaction that may still land is never counted as one that cannot, so nothing is told over while it could arrive. */
+  /*
+   * A transaction that may still land is never counted as expired, so nobody is told to start again while it could
+   * still arrive.
+   */
   const ranOut = async (base64: string): Promise<boolean> => {
     const ttl = await expiresAt(base64);
     return ttl !== null && canNoLongerLand(ttl.getTime(), now().getTime());

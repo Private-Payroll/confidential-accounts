@@ -1,5 +1,7 @@
-/** Where a proposal stands, read off the chain and kept in plain text beside its sealed record: its count only rises, and
- * whether that meets the bar is worked out on a signer's device, which opens the record. */
+/**
+ * Where a proposal stands, read from the chain and kept in plain text beside its sealed record. The approval count only
+ * rises; whether it is enough is worked out on a signer's device, which can open the record.
+ */
 import type { LedgerStatus } from './ledger.js';
 import type { ProposalStatus, SealedProposal } from './types.js';
 
@@ -12,8 +14,10 @@ export const CANNOT_ASK_THE_CHAIN =
 /** Whether the chain holds a proposal open: `unknown` when the ledger did not answer. */
 export type ChainHold = 'present' | 'absent' | 'unknown';
 
-/** Whether the chain holds this proposal open, from one captured read: one already seen is present without asking, and a
- * ledger that did not answer is `unknown`, never `absent`. */
+/**
+ * Whether the chain holds this proposal open, from one read. A proposal already seen on the chain is `present` without
+ * asking; when the ledger did not answer, the result is `unknown`, never `absent`.
+ */
 export const chainHoldsIt = (
   rec: Pick<SealedProposal, 'chainId' | 'raisedAt'>,
   status: LedgerStatus | null
@@ -23,8 +27,10 @@ export const chainHoldsIt = (
   return status.openProposals.some((p) => p.id.toLowerCase() === rec.chainId.toLowerCase()) ? 'present' : 'absent';
 };
 
-/** The record with what one read of the chain says of it: marked seen once, at `now`, its count raised to the chain's and
- * never lowered; one no longer open here is returned as it is. */
+/**
+ * The record updated from one read of the chain: marked as seen at `now` the first time, and its count raised to the
+ * chain's, never lowered. A record that is not open, or that the chain does not list, is returned unchanged.
+ */
 export const withTheChainsCount = (rec: SealedProposal, status: LedgerStatus | null, now: string): SealedProposal => {
   if (status === null || rec.status !== 'open') return rec;
   const open = status.openProposals.find((p) => p.id.toLowerCase() === rec.chainId.toLowerCase());
@@ -45,7 +51,10 @@ export interface ProposalStanding {
   readonly approvalCount: number;
   readonly createdAt: string;
   readonly txRef?: string;
-  /** When the chain was first seen to hold it. Absent is not confirmed, never not raised. */
+  /**
+   * When the chain was first seen to hold it. If absent, it was never confirmed; that does not mean it was never
+   * raised.
+   */
   readonly raisedAt?: string;
   readonly executedAt?: string;
 }

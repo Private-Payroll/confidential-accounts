@@ -73,8 +73,8 @@ const heldAsCreated = (company: Company): void => {
 };
 
 /*
- * The founding seat gives its vault keys from its own wallet, so the roster holds its keys and directory entry before a
- * vault is created: each creation counted after it is the one every later creation is, which offers nothing.
+ * The founding seat first gives its vault keys from its own wallet, so the roster holds its keys and directory entry
+ * before any vault is created. Each creation counted is then like every later one, which has no keys to give.
  */
 const keysGivenByTheFoundingSeat = async (company: Company): Promise<void> => {
   heldAsCreated(company);
@@ -171,8 +171,8 @@ const proverChosen = async (company: Company): Promise<IntentCount> => {
 };
 
 /**
- * Counts the one action of the ones counted here that the count file at `url` lists, on a company of its own, at its
- * first size and at twice it. Call it where the file's tests are declared, once.
+ * Counts the one action that the count file at `url` lists from this file, on a company of its own, at its first size
+ * and at twice that size. Call it once, where the file's tests are declared.
  */
 export function countedOnACompanyOfItsOwn(url: string): void {
   const listed = runsOfThisCountFile(url);

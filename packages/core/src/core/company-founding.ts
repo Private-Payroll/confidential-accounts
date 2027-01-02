@@ -28,8 +28,8 @@ export interface FoundingSeat {
 }
 
 /**
- * **WHAT LEAVES THE FOUNDING SIGNER'S DEVICE WHEN A COMPANY IS MADE THERE.**
- * Public halves, a leaf, and three things sealed under a key that does not leave.
+ * What leaves the founding signer's device when a company is made there: public halves, a leaf, and three things sealed
+ * under a key that never leaves the device.
  */
 export interface CompanyFounded {
   readonly seat: FoundingSeat;
@@ -54,8 +54,10 @@ export interface AccountStartCommitments {
   readonly payKeyCommitment: Hex;
 }
 
-/** Makes a company around the founding signer's own seat, whose public halves and leaf `seat` names; every secret
- * of the company but its first pay key is made inside this call, sealed and dropped. */
+/**
+ * Makes a company around the founding signer's own seat; `seat` gives that seat's public halves and leaf. Every secret
+ * of the company except its first pay key is made inside this call, sealed and dropped.
+ */
 export function foundTheCompanyHere(input: {
   readonly name: string;
   readonly signer: { readonly name: string };
@@ -95,7 +97,7 @@ export function foundTheCompanyHere(input: {
     wrappedKeys: [{ signerId: seat.signerId, ...wrapKey(viewingKey, seat.wrappingPublicKey) }],
     createdAt: (input.now?.() ?? new Date()).toISOString()
   });
-  /* The signers are the roster record and nothing else: the sealed account is sent without them. */
+  /* The signers are kept only in the roster record, so the sealed account is sent without them. */
   const { sealedRoster: _theRosterRecord, ...sealed } = sealAccount(
     { ...account, companyLabel: input.label },
     viewingKey,

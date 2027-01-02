@@ -31,8 +31,8 @@ export interface ManifestRefusal {
 const FOUNDING_KEYS: ReadonlySet<string> = new Set(FOUNDING_RECORDS.map(recordKeyOf));
 
 /**
- * Which of `entries` are new, or the first refused; an exact repeat is skipped, so a retried filing changes nothing.
- * A founding record's first version may arrive after a later one until the company files its first tree header.
+ * Which of `entries` are new, or the first refused. An exact repeat is skipped, so filing again changes nothing. Until
+ * the company's first tree header, a founding record's first version may arrive after a later one.
  * @param aRepeatIsRefused refuse a version already held, for entries that must be entered under their own id.
  */
 export const admitted = async (

@@ -11,7 +11,10 @@ export function useWallet() {
   const [seen, setSeen] = useState<Seen>(NOTHING);
   const [laceCannot, setLaceCannot] = useState(false);
 
-  /* Which ask is the newest. A wallet answers when the person does, perhaps after another was chosen or a payment was made. */
+  /*
+   * Counts asks, so that only the newest one's answer is used. A wallet answers when the person does, and by then
+   * another may have been chosen or a payment made.
+   */
   const newest = useRef(0);
   const ask = useCallback((asked: Promise<Connected>) => {
     newest.current += 1;
@@ -19,12 +22,12 @@ export function useWallet() {
     void asked.then((answer) => {
       if (mine !== newest.current) return;
       if (answer.of === 'connected') return setSeen({ holdings: answer.holdings, stale: false, stop: null });
-      /* A wallet that cannot convert here is no wallet chosen, and is not offered again this visit. */
+      /* A wallet that cannot convert here is not kept as the chosen one, and is not offered again on this visit. */
       if (answer.why === 'cannot-convert') {
         setWallet(null);
         setLaceCannot(true);
       }
-      /* A person who said no to being read is left where they were, with why. */
+      /* If the person refused to be read, the page stays as it was and says why. */
       return setSeen((was) => ({ ...was, stop: answer.why }));
     });
   }, []);

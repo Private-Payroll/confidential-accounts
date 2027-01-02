@@ -45,6 +45,7 @@ import {
   callWasOutrun,
   handedOver,
   type HandOver,
+  ONLY_BY_ITS_IDENTIFIERS,
   RECORDED_ALREADY,
   refusedBeforeSending,
   saysNothingWasSent
@@ -194,8 +195,8 @@ async function ownProposalsEntered(doors: AnchorDoors): Promise<void> {
 }
 
 /**
- * The records this seat founded the company with (first state and roster, each signed by it as founder), offered by version
- * each time: the first anchor must hold them and an entered one answers as entered. Any other seat enters nothing here.
+ * Enters the first state and roster this seat founded the company with, each signed by it as founder. Offered every
+ * time, as the first anchor must hold them and entering one twice does no harm. Any other seat enters nothing.
  */
 async function foundingRecordsEntered(doors: AnchorDoors): Promise<void> {
   const company = doors.accountId;
@@ -279,8 +280,8 @@ const eachRecordInVersionOrder = (entries: readonly ManifestEntry[]): ManifestEn
 };
 
 /**
- * Every entry this page signed that the served manifest does not name, entered again; one the service says a newer version
- * superseded is returned, and kept until the header's own read shows nothing took its number (`ownFilingsSettled`).
+ * Enters again every filing this page signed that the served manifest does not name. Those the service says a newer
+ * version replaced are returned, and kept until a read shows nothing took their number (`ownFilingsSettled`).
  */
 async function ownFilingsEntered(doors: AnchorDoors): Promise<readonly ManifestEntry[]> {
   const company = doors.accountId;
@@ -323,7 +324,10 @@ const ownFilingsLeftOut = (doors: AnchorDoors, read: ReadHere): string | null =>
   );
 };
 
-/** What one attempt came to: what it anchored, nothing to anchor, or raced - another device anchored first or the holders moved. */
+/**
+ * What one attempt came to: what it anchored, which may be nothing, or 'raced' when another device anchored first or
+ * the account's holders changed.
+ */
 type Attempted = Anchored | 'raced';
 
 /**
@@ -468,7 +472,8 @@ async function anchorSent(
     await handedOver(doors.handOver, {
       tx,
       call: { kind: 'account-call', contract: chain.account, circuit: 'anchor' },
-      before: RECORDED_ALREADY
+      before: RECORDED_ALREADY,
+      shown: ONLY_BY_ITS_IDENTIFIERS
     });
     /* A beaten call in the fallible section may be told as sent, so its entries are kept until a read shows them anchored. */
     if (placement !== 'fallible') {

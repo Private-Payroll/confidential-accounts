@@ -75,8 +75,8 @@ export const takenVersionHolds = async (
 };
 
 /**
- * A read judged, and judged once more over a fresh held answer when the judge says it may be behind
- * (`FilingJudge.heldBehind`). A refusal that stands is given to `settle`, which throws, or resolves for one last judging.
+ * Judges a read, and once more over a fresh held answer when the judge says the first may be behind
+ * (`FilingJudge.heldBehind`). A refusal that stands goes to `settle`, which throws, or resolves for one last judging.
  */
 export const judgedOnce = async <T>(
   judge: FreshJudge,

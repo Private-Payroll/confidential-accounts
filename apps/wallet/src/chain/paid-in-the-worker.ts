@@ -24,7 +24,7 @@ const doorOf = (ask: AskTheScreen, saveNow: () => Promise<unknown>): TheDoorOut 
   saveNow
 });
 
-/** Has `pay` pay from the wallet that runs for an account, which is let go once it has ended. */
+/** Runs `pay` with the running wallet of an account, and releases that wallet when `pay` has ended. */
 export async function paidFrom<T>(
   { wallet, askTheScreen }: Pick<Answering<AskName>, 'wallet' | 'askTheScreen'>,
   account: number,
@@ -38,7 +38,10 @@ export async function paidFrom<T>(
   }
 }
 
-/** Pays a deposit and hands its finished bytes to the screen's side, their coins held until it says it did not use them. */
+/**
+ * Pays a deposit and hands the finished bytes to the screen's side. The coins stay set aside until the screen's side
+ * says that it did not use them.
+ */
 export const depositPaid = (
   { account, transaction, vault, company }: WalletAsks['deposit']['ask'],
   by: Answering<'deposit'>
@@ -67,7 +70,7 @@ export const depositPaid = (
       throw new BalanceRefused('you stopped, so this wallet added nothing. Nothing has been paid.');
     });
     const isUsed = await by.askTheScreen('finished', finished).catch(() => {
-      /* A side that has ended does not say that it never used them. */
+      /* If the screen's side ended without answering, it may have used them, so they count as used. */
       return true;
     });
     if (isUsed) coins.over();

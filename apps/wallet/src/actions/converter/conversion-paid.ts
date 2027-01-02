@@ -1,4 +1,4 @@
-/** One conversion made whole in the wallet's worker, from its kept request to what the chain shows of it. */
+/** Makes one whole conversion in the wallet's worker: from the kept request to what the chain shows of it. */
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { ClosedRequest, ConverterError, LostRequest, type RequestStore, send } from 'native-token-converter';
 import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
@@ -14,7 +14,9 @@ import { type ConversionWallet, notGivenBack, NothingWasPaid, walletThatPaysFor 
 import { conversionDoors } from './providers.js';
 import { whatBecameOfIt } from './what-became-of-it.js';
 
-/** The row on the screen's side, as the library asks for it. */
+/**
+ * The record of the conversion is kept on the screen's side. This lets the library read and write it from the worker.
+ */
 function rowOnTheScreen(ask: Answering<'conversion'>['askTheScreen']): RequestStore {
   const kept = async (asked: AskedOfTheRow): Promise<readonly string[]> => {
     const answer = await ask('conversion-row', asked);
@@ -40,7 +42,10 @@ const stoppedBy = (error: ConverterError, { hasLeft }: ConversionWallet): Conver
   };
 };
 
-/** Sends one conversion, paid by and to the account that is asked for, or only looks for one that was sent before. */
+/**
+ * Sends one conversion, paid by and to the account named in the ask. With `look`, it only looks for one that was sent
+ * before.
+ */
 export async function conversionPaid(
   { account, request, look }: ConversionAsk,
   by: Answering<'conversion'>

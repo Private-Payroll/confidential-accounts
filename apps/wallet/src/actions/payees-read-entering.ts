@@ -5,8 +5,8 @@ import type { CompanyReach } from './company-reach.js';
 import { ActionStopped } from './run.js';
 
 /**
- * `read`, and where it does not believe somebody, `read` once more after the entries their records carry are entered:
- * any seat may enter those, since each is its own filer's signature, and the second read judges them as any other.
+ * Reads people or vendors. When some are not believed, it enters the signed entries their records carry and reads once
+ * more. Any seat may enter them, because each carries the signature of whoever filed it.
  */
 export async function readEnteringTheirs<T extends { readonly notBelieved: readonly string[] }>(
   r: Pick<CompanyReach, 'accountId' | 'stepView'>,

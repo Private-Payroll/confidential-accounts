@@ -1,4 +1,7 @@
-/** Why a company's records did or did not open on this page. */
+/**
+ * How this page reads a company: it opens views of it, and builds the checks that decide which records, signers and
+ * keys are believed.
+ */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
 import type { CompanyKeys } from 'vaults-core/core/company-key.js';
@@ -45,15 +48,20 @@ import { treeKeptOnThisPage } from './kept-on-this-page.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
 
-/* Why a company did not open here, as a code: handed on with the company read, so a list loads it with this file. */
+/*
+ * The codes for why a company did not open here, exported from this file so that a list of companies loads only one.
+ */
 export { ACT_REFUSAL, refusalOf } from './refusals.js';
 
-/* The judges every device reads a company with, built for one view of it from this page's doors: the view, the vault worker and what the wallet read from the saved keys. */
+/*
+ * The checks every device reads a company with, built for one view from what this page has: the view, the vault worker,
+ * and what the wallet read from the saved keys.
+ */
 
 /** One company as one opening of a screen on this page reads it. */
 export type PageView = JudgeView;
 
-/* Why this page ends a view, as the view says it to whoever reads through it afterwards. */
+/* The reason given to whoever goes on reading through a view this page has ended. */
 export const ENDED = {
   keyReleased: "the wallet released the company's key",
   readDone: 'its read is done',
@@ -80,7 +88,7 @@ export const sealedAccountOf = (answered: unknown): SealedAccount => {
 /** The company's account as the service keeps it, read once for the view; it does not wait for the wallet. */
 export const sealedIn = async (view: PageView): Promise<SealedAccount> => sealedAccountOf(await accountOnPage(view));
 
-/** What the shared judges are told to keep the wallet out of the read. */
+/** Tells the shared checks not to open the wallet. */
 const QUIETLY = 'not-opened';
 
 /* Each door reaches its module at the moment it is used, never when this file loads. */
@@ -222,7 +230,10 @@ export const vaultReadAgainIn = (view: PageView): number => vaultRoundOnPage(vie
 /** What a roster is read with on this page. */
 export const rosterReadsIn = (view: PageView, where: OnTheChain): RosterReads =>
   judgesOf(view).rosterReadsFor(view.company, where.company, where.account);
-/** The company as this page believes it, its signers read from its roster record only; a refusal is written to the console report, then thrown, and a company with no account yet is said once as that. */
+/**
+ * The company as this page believes it, with its signers from the roster record only. A refusal is written to the
+ * console report and then thrown.
+ */
 export const openedHere = (view: PageView, sealed: SealedAccount): Promise<OpenedAccount | null> =>
   signersCheckNoted(() => judgesOf(view).openedHere(sealed), sealed.id);
 /** The company opened as a page load reads it: the wallet is never asked (`openedQuietlyHere`). */

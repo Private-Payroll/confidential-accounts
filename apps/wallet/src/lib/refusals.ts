@@ -5,7 +5,7 @@ import { useText } from 'vaults-ui';
 
 import { whyIn } from './storage-words.js';
 
-/** The words for each refusal. Out of time has a page of its own. */
+/** The words for each refusal. Running out of time has a page of its own. */
 export const WHY_REFUSED: Readonly<Record<Exclude<PairingFailure, 'expired'>, string>> = {
   'not-an-offer': 'pair.why.wrong-code',
   'lives-too-long': 'pair.why.clocks',
@@ -41,7 +41,10 @@ export function useRefusals(
   return [why, tried, setWhy];
 }
 
-/** Tells once when the time of a pairing is out. Its end moves on when the numbers are said to match, so it is read afresh. */
+/**
+ * Tells once when a pairing's time has run out. The end moves later when the numbers are said to match, so it is read
+ * again each time.
+ */
 export function useTimeOut(of: { readonly expiresAt: number } | null, outOfTime: () => void): void {
   const tell = useRef(outOfTime);
   useEffect(() => {

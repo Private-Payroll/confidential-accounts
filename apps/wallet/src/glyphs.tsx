@@ -57,15 +57,17 @@ export const GLYPH = {
   qr: QrCode01Icon,
   earn: ChartUpIcon,
   contacts: ContactBookIcon,
-  /* Who you are, and never `contacts`, who others are, nor `passkey`, which opens something. */
+  /* The person's own details. Not `contacts`, which is other people, and not `passkey`, which opens something. */
   details: IdCardIcon,
-  /* The place a card is a preview of: a chevron with no shaft, which would read as going elsewhere. */
+  /*
+   * Goes to the place a card previews. A plain chevron, because an arrow with a shaft would read as going elsewhere.
+   */
   next: ArrowRight01Icon,
   lock: LockIcon,
   chosen: Tick02Icon,
   switcher: UnfoldMoreIcon,
 
-  /* themes — one per entry in `shell/themes.ts`, plus the machine */
+  /* Themes: one for each entry in `shell/themes.ts`, and one for the device's own setting. */
   themeDark: Moon02Icon,
   themeLight: Sun03Icon,
   themeSystem: MonitorIcon,
@@ -96,7 +98,7 @@ export const GLYPH = {
   wallet: Wallet01Icon
 } satisfies Record<string, IconSvgElement>;
 
-/** A glyph by a name read from data; a name with no glyph is drawn as the machine's theme, never thrown on. */
+/** The icon for a name read from data. An unknown name gets the device-theme icon, and never an error. */
 export function glyphFor(name: string): IconSvgElement {
   const found = (GLYPH as Record<string, IconSvgElement | undefined>)[name];
   return found ?? GLYPH.themeSystem;

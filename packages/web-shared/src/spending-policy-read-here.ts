@@ -93,7 +93,10 @@ export const policiesOf = (records: CompanyRecordsHere): SpendingPoliciesHere =>
 const blindingHere = async (doors: SpendingPolicyDoors): Promise<string> =>
   assetBlindingHere(doors.records, doors.accountId, doors.viewingKey);
 
-/** The contract's own keys for this vault and currency, with `opening` the commitment it makes, and with `total` too the approvals its band needs. */
+/**
+ * The keys the contract itself makes for this vault and currency. With `opening`, also the commitment it makes; with
+ * `total` too, the approvals its band needs.
+ */
 export const keysHere = async (
   doors: SpendingPolicyDoors,
   vault: string,
@@ -310,7 +313,10 @@ const heldOnTheChain = async (
   return held;
 };
 
-/** The version of policy `id` in force: the first opened here whose keys name it and whose opening makes the chain's commitment. */
+/**
+ * The version of policy `id` in force: the first one opened here whose keys name it and whose opening makes the
+ * commitment the chain holds.
+ */
 const inForceAmong = (
   id: string,
   onChain: string,
@@ -444,7 +450,10 @@ export interface PolicyPair {
   readonly asset: AssetId;
 }
 
-/** The commitment the chain holds for a pair's policy, or where a pair stands that has none: no policy, or none for its currency. */
+/**
+ * The policy commitment the chain holds for a vault and currency. When it holds none, says whether the vault has no
+ * policy at all or only none for this currency.
+ */
 const committedUnder = (
   keys: SpendingPolicyKeys,
   held: ReadonlyMap<string, string | null>

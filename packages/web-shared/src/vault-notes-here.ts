@@ -186,8 +186,8 @@ const stepWire = (a: {
 });
 
 /**
- * The second pass, for a note the first left unnamed: every believed version of the pool and the payment journal, and
- * the walk from the chain's deposits through every amount paid. `whole` is false when any version was not read, so what is left unnamed may yet be named.
+ * The second pass, for a note the first could not name: every believed version of the pool and payment journal, and the
+ * chain's deposits walked through every amount paid. `whole` is false when a version was not read.
  */
 async function rebuiltFromEveryVersion(
   doors: RebuildDoors,

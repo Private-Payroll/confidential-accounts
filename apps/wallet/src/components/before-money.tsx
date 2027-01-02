@@ -59,7 +59,7 @@ export function useBeforeMoney(request: Ask, walletId: string, check: CompanyChe
   const about = aboutOf(request, check);
   const tells = about !== null && back === 'no';
   if (tells && told !== walletId) setTold(walletId);
-  // Where the notice says itself that nothing was read, the note does not say it again.
+  // Where the notice already says that nothing was read, the note does not say it again.
   const note = isDeposit(request) && !(tells && about === 'deposit-not-known') && (
     <OneKeyNote request={request} check={check} />
   );

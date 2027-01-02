@@ -7,6 +7,7 @@ import {
   type HandOver,
   MayStillLand,
   NotHandedOver,
+  ONLY_BY_ITS_IDENTIFIERS,
   RECORDED_ALREADY,
   THE_CHAIN_IS_THE_RECORD
 } from './hand-over.js';
@@ -34,7 +35,8 @@ const handing = async (over: Omit<HandOver, 'toChain'>, sends?: () => Promise<vo
       before: async () => {
         did.push('record kept');
         await files?.();
-      }
+      },
+      shown: ONLY_BY_ITS_IDENTIFIERS
     }
   ).then(
     () => null,
@@ -68,7 +70,10 @@ describe('A FINISHED CALL IS HANDED OVER', () => {
   it('a step whose record is the chain, or was kept already, goes at once', async () => {
     for (const before of [THE_CHAIN_IS_THE_RECORD, RECORDED_ALREADY] as const) {
       const sent: string[] = [];
-      await handedOver({ path: 'chain', toChain: async (tx) => void sent.push(tx) }, { tx: 'T', call: CALL, before });
+      await handedOver(
+        { path: 'chain', toChain: async (tx) => void sent.push(tx) },
+        { tx: 'T', call: CALL, before, shown: ONLY_BY_ITS_IDENTIFIERS }
+      );
       expect(sent, before).toEqual(['T']);
     }
   });

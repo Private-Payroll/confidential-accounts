@@ -1,6 +1,6 @@
 /**
- * A proposal withdrawn from the person's own wallet behind one passkey, sent only where the chain would take it.
- * It refuses a vault's set-up, the pay-record key until outrun, and a held one-off; a recovery is not withdrawn here.
+ * Withdraws a proposal from the person's own wallet with one passkey, only where the chain would take it. It never
+ * withdraws a vault's set-up, a one-off the chain holds, a recovery, or a pay key change no removal has outrun.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
@@ -45,14 +45,14 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
 });
 const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 
-/** The sealed kinds refused whatever the chain holds: a vault's set-up, never withdrawn once raised. */
+/** The sealed kinds never withdrawn, whatever the chain holds: a vault's set-up. */
 const SEALED_NEVER: Readonly<Record<string, string>> = Object.fromEntries(
   Object.values(KINDS_IN_THE_WALLET).flatMap((k) =>
     k.sealedAs !== undefined && k.never !== undefined && neverWithdrawn(k) ? [[k.sealedAs, k.never] as const] : []
   )
 );
 
-/** What the step says of each outcome: only a proposal the chain shows withdrawn is said as withdrawn. */
+/** How the step ends for each outcome. Only a proposal the chain shows withdrawn ends as done. */
 const ENDS_AS: Readonly<Record<WithdrawalOutcome, StepEnd>> = {
   withdrawn: 'done',
   'withdrawn-or-closed': 'not-finished',
@@ -63,8 +63,10 @@ const ENDS_AS: Readonly<Record<WithdrawalOutcome, StepEnd>> = {
 const NAMED = ['record', 'proposal', 'kind'] as const;
 const kindAsked = (intent: ActIntent): KindInTheWallet | null => kindInTheWallet(intent.fields['kind'] ?? '');
 
-/* The refusal of the kind opened, run before anything is built or sent: a vault's set-up, a held one-off,
- * and the pay-record key until a removal has outrun it, are never withdrawn. */
+/*
+ * Checks the kind the proposal opened as, before anything is built or sent. A vault's set-up, a one-off payment the
+ * chain holds, and a pay key change no removal has outrun are never withdrawn.
+ */
 const kindRefusal =
   (shown: KindInTheWallet) =>
   (opened: OpenedRound, onChain: RoundOnChain): void => {

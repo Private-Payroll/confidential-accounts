@@ -10,8 +10,8 @@ import { keptPaymentSettled, payDoorsFor } from './one-off-payment-doors.js';
 import { onTheChain, stopOfAClose } from './proposal-kinds.js';
 
 /**
- * `paid` when the account shows the proposal closed by its payments, the refusal to give while this browser still holds one
- * of them on its way, and null when neither is so. Nothing is sent.
+ * Whether another window or device paid this proposal first: `paid` when the account shows it closed by payment, a
+ * refusal while this browser still has one of its payments on the way, and null otherwise. Sends nothing.
  */
 export async function paidMeanwhile(
   ctx: StepContext,

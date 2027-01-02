@@ -38,8 +38,11 @@ const byFolder = (stale) =>
     ([folder, files]) => `${folder}: ${files.length} file(s)`
   );
 
-/** A stale key file is refused unless the run was told to prune; a run `refused` anything is offered neither.
- * @returns the refusals so far, one more when stale files were left */
+/**
+ * Refuses the run when stale key files are left, or moves them out when told to prune; does neither once anything else
+ * in the run was refused.
+ * @returns the number of refusals so far, one more when stale files were left
+ */
 export function pruneOrRefuse({
   keysDir,
   folders,

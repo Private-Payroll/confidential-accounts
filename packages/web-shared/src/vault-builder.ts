@@ -1,5 +1,5 @@
-/** A company vault's transactions, built and proved in the proving worker on the signer's own device; none carries a
- * coin of the device's, and the keys the call builder asks for come from randomness nobody keeps. */
+/** A company vault's transactions, built on the signer's own device and proved there, except a payment that goes to a
+ * proof server. None carries a coin of the device's, and the call builder's keys come from randomness nobody keeps. */
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import type * as Ledger from '@midnightntwrk/ledger-v9';
 import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';

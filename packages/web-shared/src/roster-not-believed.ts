@@ -47,13 +47,13 @@ type RosterCheck = (typeof ROSTER_CHECK)[keyof typeof ROSTER_CHECK];
 /** Why the company's roster was not read on this device. Nothing was shown from it. */
 export class RosterNotBelieved extends Error {
   /**
-   * The read a version filed from here follows: set only where the version is refused for who filed it, or for a seat the
-   * chain holds that it leaves out and nobody invited waits for; null for every other refusal.
+   * The read that a next version filed from here builds on. Set only when this version is refused for who filed it, or
+   * for leaving out a seat the chain holds that nobody is waiting to admit; null for every other refusal.
    */
   readonly followable: RosterReadHeld | null;
   /**
-   * Set only where the version is this device's own seat's filing, signed by it, newer than any the company's records
-   * name, and never entered in them: a refusal this seat lifts by entering it again (`rosterHere`).
+   * Set only when this seat itself filed and signed the version, it is newer than any the company's records name, and
+   * it was never entered in them. This seat lifts the refusal by entering it again (`rosterHere`).
    */
   readonly ownUnentered: OwnUnentered | null;
   /** The check that refused, or null where the refusal was made outside the checks named in `ROSTER_CHECK`. */
@@ -69,8 +69,8 @@ export class RosterNotBelieved extends Error {
    */
   readonly because: string | null;
   /**
-   * For a roster refused for its filer, the company's records as the refusing read held them: what another seat's
-   * device enters the version's carried entry against (`carriedEntriesEntered`). Null for every other refusal.
+   * For a roster refused for its filer, the company's records as that read held them. Another seat's device checks the
+   * version's own entry against them before entering it (`carriedEntriesEntered`). Null for every other refusal.
    */
   readonly records: RecordsHeld | null;
   constructor(

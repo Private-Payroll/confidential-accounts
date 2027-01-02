@@ -229,10 +229,18 @@ access to their funds, say so in the title.
 - **The wallet does reach the network later, and here is every party it reaches.** **PINNED:**
   `packages/identity/src/security-claims.test.ts`, which derives this list from the source rather than trusting
   the prose below, and fails if any file of the application but the rehearsal's writes an address of its own.
-  - **The indexer**, for balances — `apps/wallet/src/config.ts`. Asked **only when the person
-    presses _Check the balance_**, and named on screen for that reason: asking it tells its
-    operator this wallet's address.
+  - **The indexer**, for balances — `apps/wallet/src/config.ts`. Its operator learns each
+    address it is asked about. It is asked when the person checks a balance, pays or acts for a
+    company, and **by itself** in two cases: after a wallet is brought back, about every account,
+    which ties those addresses together; and after a payment, until it is
+    known how it ended, or up to an hour past its deadline where a node refused it. The screen says so.
   - **The network's own node**, through the SDK facade — `apps/wallet/src/chain/facade.ts`.
+  - **A proof server the company chose**, for that company's payments only —
+    `apps/wallet/src/chain/proof-server.ts`. It is given each payment to prove, so it sees who is paid and how much.
+    Its address is the company's record and is written in no file here.
+  - **The company's own service**, for that company's actions only —
+    `apps/wallet/src/chain/sent-to-the-companys-service.ts`. It is handed the finished transaction so that its fee can
+    be paid. Its address is written in no file here.
   - **`rehearsal.invalid`** — `apps/wallet/src/chain/rehearsal.ts`, deliberately unresolvable, so a rehearsal
     reaches nothing.
     **AND SEPARATELY, FROM THIS WALLET'S OWN ORIGIN:** the proving-key manifest and the key artefacts

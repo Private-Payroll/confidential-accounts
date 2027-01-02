@@ -1,4 +1,7 @@
-/** The wallet as the converter's library asks for one: it pays for one conversion that it has read, and sends that alone. */
+/**
+ * The wallet, in the form the converter's library asks for. It pays for the one conversion it was given, after reading
+ * it, and sends nothing else.
+ */
 import { ErrorCodes } from '@midnightntwrk/dapp-connector-api';
 import { Transaction } from '@midnightntwrk/ledger-v9';
 import {
@@ -32,7 +35,10 @@ import { nameOf } from '../../lib/failure-text.js';
 import type { WhyNotPaid } from './conversion-asked.js';
 import { onlyThisConversion } from './only-this-conversion.js';
 
-/** This wallet paid nothing. `code` is the connector's, which the library reads as a try that no wallet finished. */
+/**
+ * This wallet paid nothing. `code` is one of the wallet connector's codes, from which the library knows that no
+ * finished payment exists.
+ */
 export class NothingWasPaid extends Error {
   readonly code: string;
   readonly why: WhyNotPaid;
@@ -54,7 +60,7 @@ export interface ConversionPayer {
     'adoptTransaction' | 'balanceUnboundTransaction' | 'signRecipe' | 'finalizeRecipe' | 'submitTransaction' | 'revert'
   >;
   readonly untilRead: RunningWallet['untilRead'];
-  /** Chooses the coins, held under whoever runs the wallet. */
+  /** Chooses the coins and sets them aside, so that no other payment of this wallet uses them. */
   readonly inHand: RunningWallet['send'];
   readonly refused: RunningWallet['refused'];
   readonly own: OwnMoney;
@@ -71,12 +77,12 @@ interface Finished {
   readonly bytes: Uint8Array;
 }
 
-/** Says that coins were not given back. The payment they were for did not leave all the same. */
+/** Logs that coins could not be given back. The payment they were for was still not sent. */
 export const notGivenBack = (why: unknown): void => {
   console.warn('The coins of a conversion that was not sent were not given back.', nameOf(why));
 };
 
-/** Does one step with coins in hand, which are given back once when it fails. */
+/** Runs one step while coins are set aside. If the step fails, the coins are given back once. */
 async function orGivenBack<T>(coins: CoinsInHand<unknown>, step: () => Promise<T>): Promise<T> {
   try {
     return await step();
@@ -95,11 +101,16 @@ async function paidFor(payer: ConversionPayer, request: ConverterRequest, handed
   const expires = deadlineOf(call);
   if (expires === null)
     throw new BalanceRefused('this wallet could not read until when it can be sent. Nothing has been paid.');
-  /* The record of this try was just given its time from the same clock, and may not end before the call does. */
+  /*
+   * The time this try can land by was just recorded from the same clock. The call must not be able to land after that
+   * time.
+   */
   if (expires > mayLandUntil(Date.now() + INTENT_LIFETIME_MS))
     throw new BalanceRefused('the clock of this device was set back while it was being made. Nothing has been paid.');
   await payer.untilRead([pays, 'dust']);
-  /* What the wallet adds expires with the call, so that no part of it outlives the time that is kept of this try. */
+  /*
+   * What the wallet adds expires together with the call, so no part of the payment can land after the recorded time.
+   */
   const coins = await payer.inHand(
     () =>
       facade.balanceUnboundTransaction(facade.adoptTransaction(handed, 'Unbound'), {
@@ -144,7 +155,7 @@ const nothingWasPaid = (cause: unknown): NothingWasPaid => {
 export interface ConversionWallet extends Pick<ConverterProviders, 'walletProvider' | 'midnightProvider'> {
   /** Whether the finished transaction was handed to the network. */
   readonly hasLeft: () => boolean;
-  /** The same indexer, whose waits for a transaction end at once when this run is over and nothing of it has left. */
+  /** The same indexer, but waiting for a transaction stops at once when this run has ended and nothing was sent. */
   readonly heardBy: (indexer: PublicDataProvider) => PublicDataProvider;
   /** Lets nothing more leave, and gives back the coins of what was finished and did not. */
   readonly end: () => Promise<void>;
@@ -177,7 +188,10 @@ export function walletThatPaysFor(request: ConverterRequest, payer: ConversionPa
       await end().catch(notGivenBack);
       throw cause;
     });
-    /* The run may have ended while the person or the save was waited for, and its coins were given back then. */
+    /*
+     * The run may have ended while the person was asked or the wallet was saved. Its coins were then already given
+     * back.
+     */
     if (isOver) {
       await payer.door.notLeft?.();
       throw new Error('this conversion was over before it left');

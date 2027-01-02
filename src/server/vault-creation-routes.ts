@@ -60,8 +60,10 @@ export function vaultCreationRoutes(r: express.Router, reads: CompanyVaultReads)
     return refusal === null ? null : { status: 409, error: refusal };
   };
 
-  /* A vault a member's wallet made, recorded on the chain's word alone: the account lists it, or it is new and held by
-   * today's super admins. It sends nothing, and asking again changes nothing. */
+  /*
+   * Records a vault that a member's wallet made, on the chain's word alone: either the account lists it, or it is new
+   * and held by today's super admins. Nothing is sent, and asking again changes nothing.
+   */
   r.post('/api/accounts/:id/vaults', ...guard, async (req, res) => {
     const body = z.object({ vault: z.string().max(80) }).safeParse(req.body);
     const vault = body.success ? bare(body.data.vault) : '';

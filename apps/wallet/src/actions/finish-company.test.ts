@@ -17,7 +17,7 @@ import { foundingSeatOf } from '../keyring/founding-seat.js';
 import { aBuilderAnswering, keptFor as keptAs } from './a-company-kept-to-be-finished.test-support.js';
 import type { ActionStep, StepContext, WalletRecord } from './definition.js';
 import { StepRefused } from './definition.js';
-import { finishCompanyAction } from './finish-company.js';
+import { finishCompanyAction, stepLanded } from './finish-company.js';
 import type { FinishCompanyReach } from './finish-company-run.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 
@@ -232,6 +232,17 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
   });
 
   /* RED WHEN: a company this wallet did not start, or whose account it did not pin as one it created, is finished from a page's ask. */
+  it('a step of the creation landed only once the account is past it', () => {
+    /* RED WHEN: an indexer a block behind makes a step pass for sent, and the creation waits for what nobody sent. */
+    expect([null, { owed: 1 }, { owed: 2 }, { owed: 3 }, { owed: null }].map((seen) => stepLanded(seen, 2))).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true
+    ]);
+  });
+
   it("names the founding seat's registry entry owed once the account is seen finished and pinned to it, and never otherwise", async () => {
     const label = drawCompanyLabel();
     const named = async (over: {

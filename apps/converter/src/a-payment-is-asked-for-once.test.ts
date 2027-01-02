@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** The one rule of the page with our wallet: a payment is asked for once, and from then on it is only looked for. */
+/** The main rule for payments with our wallet: the page asks for a payment once, and from then on only looks for it. */
 import { type TestBrowser, testBrowser } from 'midnight-identity/store/browser-store.test-support';
 import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ import {
 import { ourWallet } from './wallets/ours.js';
 import type { Conversion, PageWallet } from './wallets/wallet.js';
 
-/* What is kept, read as the page reads it, which one test holds up. */
+/* Reads what is kept as the page does. One test makes this read wait. */
 vi.mock('./kept.js', async (original) => {
   const kept = await original<typeof Kept>();
   return { ...kept, allKept: vi.fn(kept.allKept) };
@@ -118,7 +118,7 @@ describe('a payment whose end the page never heard', () => {
     const tab = aTab();
     await tab.its.start(tab.ours, wanted);
     const lost = await unfinishedIn(tab);
-    /* The wallet's site data was cleared: it would begin this payment anew if it were asked for it. */
+    /* The wallet's site data was cleared. If it were asked for this payment, it would start it as a new one. */
     wallet.says = ({ fields }) => (fields['lookAgain'] === 'yes' ? stoppedAs('no-record', 'no-record') : LANDED);
     for (const press of [tab, aTab(), aTab()]) {
       await press.its.read();

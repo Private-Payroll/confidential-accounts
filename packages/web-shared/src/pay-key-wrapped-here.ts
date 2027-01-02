@@ -1,4 +1,4 @@
-/** A seat holding the company's newest pay key seals it on the chain to every seat owed it. */
+/** Seals the company's newest pay key on the chain to every seat owed it, from a seat that holds it. */
 import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
 import { saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import {
@@ -29,9 +29,15 @@ export interface PayKeyWrapDoors {
   readonly sealed: (wrap: PayKeyWrap) => Promise<void>;
   /** Whether an error ends the whole step, rather than the one seal it was thrown from. */
   readonly stops: (e: unknown) => boolean;
-  /** The pay keys this seat holds from the company's key changes: the carrier's own before any wrap of it is on the chain. */
+  /**
+   * The pay keys this seat holds from the company's key changes. The seat that carried a change out needs them until
+   * its own copy is on the chain.
+   */
   readonly held?: () => Promise<readonly Hex[]>;
-  /** Each seat's copy in the company's newest change of key: a seat whose copy is the seal seals it to itself. */
+  /**
+   * Each seat's copy in the company's newest key change. A seat whose copy there is the very seal it is owed seals it
+   * to itself.
+   */
   readonly selfSealing?: () => Promise<ReadonlyMap<string, string>>;
 }
 
@@ -77,7 +83,7 @@ async function newestHeldIn(doors: PayKeyWrapDoors, read: PayKeyWrapsRead): Prom
   return key === undefined ? null : { epoch: newest.epoch, key };
 }
 
-/** The seats owed that this seat seals to: itself, and each seat with no copy of its own that is the very seal owed. */
+/** The owed seats this seat seals to: itself, and each seat that has no copy of its own equal to the seal owed. */
 async function ownedHere<T extends { readonly leaf: Hex; readonly sealed: Hex }>(
   doors: PayKeyWrapDoors,
   owed: readonly T[]
@@ -87,7 +93,10 @@ async function ownedHere<T extends { readonly leaf: Hex; readonly sealed: Hex }>
   return owed.filter((x) => x.leaf === doors.leaf || selfSealing.get(x.leaf)?.toLowerCase() !== x.sealed);
 }
 
-/** Whether this seal went and is over, so it may have failed on the chain; one that may still land would be paid for twice. */
+/**
+ * Whether a failed seal was sent and is over, so it may have failed on the chain. One that may still land is left out,
+ * or its fee would be paid twice.
+ */
 const mayHaveGone = (e: unknown): boolean => !saysNothingWasSent(e) && !(e instanceof MayStillLand);
 
 /**

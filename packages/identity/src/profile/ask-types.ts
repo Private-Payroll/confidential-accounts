@@ -428,8 +428,8 @@ export interface ActIntent {
   readonly fields: Readonly<Record<string, string>>;
 }
 
-/** Asking this wallet to run one action whole (`act-intents.ts`): it builds every transaction from its own reads and
- * hands each back to send. It carries only the intent, the sealed saved keys and served key. */
+/** Asking this wallet to run one action whole (`act-intents.ts`): the wallet builds every transaction from its own reads
+ * and sends it itself. The ask carries only the intent, the sealed saved keys and the served key. */
 export interface ActRequest extends Asking {
   readonly kind: 'act';
   readonly intent: ActIntent;

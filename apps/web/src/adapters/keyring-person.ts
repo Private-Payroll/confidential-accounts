@@ -9,8 +9,10 @@ import {
 import { readSignIn } from './kept-sign-in.js';
 import { tabStorage } from './kept-skips.js';
 
-/* After a reload the keyring knows nobody. The service does not say again which address signed in, so the one this tab
- * kept is handed back with it, and is taken only for the person the service names. */
+/*
+ * After a reload the keyring knows nobody, and the service does not repeat which address signed in. The address this
+ * tab kept is handed back, and is used only for the person the service names.
+ */
 
 /** Whether the keyring now acts for `personId`: true, or false when the service says somebody else, or nobody, is signed in. It throws when the service cannot be asked. */
 export async function keyringFor(personId: string): Promise<boolean> {

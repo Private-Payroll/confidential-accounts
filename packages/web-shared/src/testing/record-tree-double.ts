@@ -372,7 +372,9 @@ const heldAsAsked = async (
     seatsNow: now.signers.filter((x) => removals[x] === undefined),
     deployed: founded === undefined ? null : deployedAs(founded),
     vouching: [],
-    removals
+    removals,
+    /* The last of them landed with the newest batch at the latest. */
+    lastRemoval: after.removals.length === 0 ? null : Date.parse(built.headers.at(-1)?.at ?? new Date(0).toISOString())
   });
   const directory =
     reader === undefined
@@ -509,10 +511,11 @@ export const onChainOf = (
   held: Pick<AccountHeld, 'approvals' | 'seats'>,
   deployed: AccountDeployed | null = null,
   vouching: readonly VouchingRun[] = [],
-  removals: AnchorsOnChain['removals'] = {}
+  removals: AnchorsOnChain['removals'] = {},
+  lastRemoval: number | null = null
 ): AnchorsOnChain => {
   const now = holdersOf(held);
-  return { landed, now, seatsNow: [...now.signers], deployed, vouching, removals };
+  return { landed, now, seatsNow: [...now.signers], deployed, vouching, removals, lastRemoval };
 };
 
 /** One account's anchor on a test's chain: moved only by a call naming the head and holders the account holds, each landing
@@ -911,7 +914,8 @@ export const aTreeCompany = (
     seatsNow: [],
     deployed: null,
     vouching: [...vouching],
-    removals: {}
+    removals: {},
+    lastRemoval: null
   });
   /** Keeps a header filed, as the service keeps one that follows a header it keeps; refused as the service refuses. */
   const keep = async (h: TreeHeader): Promise<void> => {

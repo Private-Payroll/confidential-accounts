@@ -51,7 +51,7 @@ import { CompanyNotListed } from '../shell/company-not-listed.js';
 import { PanelFooter, useHolds, usePanel } from '../shell/right-panel.js';
 import { Approve } from './approve.js';
 
-/** The payee select's choice for an address typed in, which no vendor entry can be called. */
+/** The payee list's value for an address typed in. No vendor entry can have this id. */
 const TYPED = '*';
 
 /** Pays someone from a vault, in the panel, which keeps the answer while the records are read again. With `pay` it approves
@@ -195,7 +195,7 @@ function usePayee(preset: string | undefined) {
 type Payee = ReturnType<typeof usePayee>;
 type Says = (field: OneOffField) => string | null;
 
-/** One choice of the form, with what is wrong with it; what was chosen stays named when it can no longer be paid or paid from. */
+/** One list to choose from, with what is wrong with the choice. A choice that can no longer be used stays named. */
 function ChoiceField({
   label,
   value,

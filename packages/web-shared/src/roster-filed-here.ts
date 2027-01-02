@@ -56,8 +56,10 @@ import {
 import { vaultKeysOfferOpened } from './vault-keys-offer-opened.js';
 import { attestedIn, directoryHere, kindAsked } from './vault-page-doors.js';
 
-/* Whether this read found nothing anchored; a read stopped at a header it could not check counts as anchored, so the
- * roster goes in alone and the founding seat's device enters the founding records at its first anchor. */
+/*
+ * Whether this read found nothing anchored. A read stopped at a header it could not check counts as anchored: the
+ * roster then goes in alone, and the founding seat's device enters the founding records at its first anchor.
+ */
 const nothingAnchoredIn = (held: RosterReadHeld): boolean =>
   held.here.records.reached.seq < 0 && held.here.records.stopped === null;
 
@@ -122,8 +124,10 @@ export async function fileTheRosterFollowedHere(d: RosterDoors): Promise<number 
   return filing.roster.version;
 }
 
-/* The coin key of the address a seat was invited at: from the believed proposals under its id, which must carry this very
- * signed invitation and no other, the one key that makes the invitation's commitment under its salt. */
+/*
+ * The coin key of the address a seat was invited at. It comes from the believed proposals under its id that carry
+ * exactly this signed invitation: the one key that makes the invitation's commitment under its salt.
+ */
 const coinKeyOfTheSeatHere = async (
   d: RosterDoors,
   invited: SignedSeatInvitation,

@@ -1,5 +1,7 @@
-/** How a window names a vault: by the name the page gives it and the one the company's records hold, never by its
- * address, which nobody can compare and which money sent to by hand would be lost at. */
+/**
+ * How a window names a vault: by the name the page gives and the name in the company's records, never by its address.
+ * Nobody can compare an address, and money sent to it by hand would be lost.
+ */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
@@ -9,8 +11,10 @@ import type { CompanyReach } from './company-reach.js';
 import type { ShownLine, Words } from './definition.js';
 import { ActionStopped } from './run.js';
 
-/** The vault's name as the page gave it, shown before the passkey; `checked` where the action then reads the company's
- * own name for it and asks the person if they differ. */
+/**
+ * The vault's name as the page gave it, shown before the passkey. `checked` when the action will compare it with the
+ * company's own name and ask the person if they differ.
+ */
 export const vaultCalled = (intent: ActIntent, checked = false): ShownLine => {
   const called = intent.fields['called'];
   const line = `act.vault.shown.${called === undefined ? 'not-called' : 'called'}${checked ? '-checked' : ''}`;

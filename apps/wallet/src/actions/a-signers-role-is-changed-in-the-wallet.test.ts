@@ -28,7 +28,9 @@ import { stepOverItsCall } from './step-views.test-support.js';
  * what the removal does. Both acts are stood in for here: each has its own tests. */
 const t = vi.hoisted(() => ({
   ran: [] as { act: string; fields: Record<string, string>; token?: string }[],
-  notFinished: null as Error | null
+  notFinished: null as Error | null,
+  finishedAs: 'done' as 'done' | 'not-finished',
+  carries: false
 }));
 vi.mock('./remove-signer.js', async (real) => ({
   ...(await real<typeof Removal>()),
@@ -48,7 +50,13 @@ vi.mock('./remove-signer.js', async (real) => ({
           t.ran.push({ act: 'remove-signer', fields: { ...i.fields } });
         }
       },
-      { title: { key: 'act.remove-signer.step.carry' }, run: async () => 'needs-approvals' }
+      {
+        title: { key: 'act.remove-signer.step.carry' },
+        run: async (ctx: StepContext) => {
+          if (t.carries) ctx.tell({ state: 'carried-out' });
+          return 'needs-approvals';
+        }
+      }
     ]
   })
 }));
@@ -71,6 +79,7 @@ vi.mock('./removal-finished-here.js', async (real) => ({
   finishTheRemoval: async (_ctx: unknown, _read: unknown, _reach: unknown, leaf: string) => {
     t.ran.push({ act: 'finish', fields: { leaf } });
     if (t.notFinished !== null) throw t.notFinished;
+    return t.finishedAs;
   }
 }));
 const { changeRoleAction, dropRoleChangeAction } = await import('./change-role.js');
@@ -215,6 +224,8 @@ const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: stri
 beforeEach(() => {
   t.ran.length = 0;
   t.notFinished = null;
+  t.finishedAs = 'done';
+  t.carries = false;
   saved = { accounts: {} };
   company = { held: [OTHER, LEAF], role: 'admin', retired: null, coin: coinOf(DEES), rights: { every: true } };
 });
@@ -281,7 +292,10 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     await runOf(intentOf('approver'));
     t.ran.length = 0;
     company = { ...company, held: [OTHER], retired: null };
-    const { confirmed } = await runOf(intentOf('approver'));
+    t.finishedAs = 'not-finished';
+    const { confirmed, ends } = await runOf(intentOf('approver'));
+    /* RED WHEN: the step that finished the removal is ticked as done while a vault still needs a new secret. */
+    expect(ends).toContain('not-finished');
     /* RED WHEN: the person is invited while the directory still holds their former seat, so no device believes the new one. */
     expect(t.ran.map((x) => [x.act, x.fields['leaf'] ?? x.fields['role']])).toEqual([
       ['finish', LEAF],
@@ -301,6 +315,17 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     expect((await refusalOf(runOf(intentOf('approver')))).key).toBe('act.change-role.why.removal-not-finished');
     expect(t.ran.map((x) => x.act)).toEqual(['finish']);
     expect(Object.keys(saved.roleChangesKept ?? {})).toHaveLength(1);
+  });
+
+  it('a first press that carried the removal says to press again to invite, though a new secret still waits for approvals', async () => {
+    const AGAIN = 'act.change-role.end.press-again';
+    /* RED WHEN: a removal still short of its approvals is told as carried out. */
+    expect((await runOf(intentOf('approver'))).shown).not.toContain(AGAIN);
+    t.carries = true;
+    const { shown, ends } = await runOf(intentOf('approver'));
+    /* RED WHEN: nobody is told that the seat is gone and that a second press sends the invitation. */
+    expect(shown).toContain(AGAIN);
+    expect(ends).toContain('needs-approvals');
   });
 
   it('an approver promoted to admin is removed at the first press and invited as an admin at the second', async () => {

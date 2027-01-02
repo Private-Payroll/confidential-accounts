@@ -12,8 +12,8 @@ import type { MidnightConfig } from './ledger.js';
 import { entryPointsAtFrom, remoteProverOfNoSecret } from './remote-prover.js';
 
 /**
- * What midnight-js stamps on every transaction it builds: the network, named by its record's key, and the intent
- * lifetime this application builds every transaction with. Refuses a network with no record.
+ * The settings midnight-js puts on every transaction it builds: the network, by the key of its record, and how long a
+ * transaction built here may wait to land. Refuses a network that has no record.
  */
 export const transactionSettingsFor = (network: string): TransactionSettings => ({
   networkId: networkRecord(network).id,

@@ -8,8 +8,8 @@ import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 const CLOSED_UNPAID = new Set(['cancel', 'closeDeadProposal']);
 
 /**
- * How the chain closed a proposal from its closing calls: `expired` when nothing could carry it out any longer, `closed`
- * when none was read, they were a mix or one is not known, since then it cannot be told whether it was carried out.
+ * How the chain closed a proposal, from its closing calls. `expired`: nothing could carry it out any longer. `closed`:
+ * no call was read, they were mixed, or one is unknown, so nobody can tell whether it was carried out.
  */
 export type ClosedAs = 'executed' | 'cancelled' | 'expired' | 'closed';
 
@@ -24,8 +24,8 @@ export function closedAs(closedBy: readonly string[]): ClosedAs {
 const PAYING_CIRCUITS: ReadonlySet<string> = new Set(['recordBatchFromVault', 'recordPaymentFromVault']);
 
 /**
- * How the chain closed a proposal that pays: paid whole, over (null) when every call that may have closed it is one that
- * pays nobody, or unsaid. A run that is over may have paid some of its people before it was closed.
+ * How the chain closed a proposal that pays: `paid` whole; null when every call that may have closed it pays nobody;
+ * otherwise `closed-unsaid`. Even one answered null may have paid some of its people before it was closed.
  */
 export const closedAsPaid = (closedBy: readonly string[]): 'paid' | 'closed-unsaid' | null => {
   if (closedBy.length === 0 || !closedBy.every((c) => PROPOSAL_CLOSING_CIRCUITS.includes(c))) return 'closed-unsaid';

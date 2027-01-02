@@ -117,7 +117,7 @@ export function depositWalletFor(
       if (toChain === undefined) return over;
       return {
         ...over,
-        toChain: async (tx, call, kept) => {
+        toChain: async (tx, call, kept, shown) => {
           const before = isHandedOver;
           isHandedOver = true;
           let isPayerAsked = false;
@@ -126,7 +126,7 @@ export function depositWalletFor(
             await kept?.feeAdded(until);
           };
           try {
-            await toChain(tx, call, kept === undefined ? undefined : { ...kept, feeAdded });
+            await toChain(tx, call, kept === undefined ? undefined : { ...kept, feeAdded }, shown);
           } catch (e) {
             isHandedOver = before || (!proofWasRefused(e) && (isPayerAsked || !neverLeft(e)));
             throw e;

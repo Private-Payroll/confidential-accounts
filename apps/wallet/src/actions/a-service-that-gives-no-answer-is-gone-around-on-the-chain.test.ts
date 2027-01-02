@@ -17,6 +17,7 @@ import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import {
   handedOver,
+  ONLY_BY_ITS_IDENTIFIERS,
   ServiceNotReached,
   serviceNotReached,
   THE_CHAIN_IS_THE_RECORD
@@ -178,7 +179,7 @@ const sponsorshipUnreached = (log: unknown[]) => async () => {
 
 /** Hands one call over, and says what refused it, if anything did. */
 const handing = async (over: ReturnType<typeof handOverFor>) =>
-  handedOver(over, { tx: CALL, call: APPROVE, before: THE_CHAIN_IS_THE_RECORD }).then(
+  handedOver(over, { tx: CALL, call: APPROVE, before: THE_CHAIN_IS_THE_RECORD, shown: ONLY_BY_ITS_IDENTIFIERS }).then(
     () => 'handed over' as const,
     (x: unknown) => ({ refused: messageOf(x), nothingWasSent: fieldOf(x, 'nothingWasSent') })
   );

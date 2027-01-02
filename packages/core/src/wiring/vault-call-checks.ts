@@ -1,4 +1,4 @@
-/** The one table of what each vault call must look like before the company's fee payer or the wallet sends it. */
+/** What each kind of vault call must look like, in one table, checked before its fee is paid or the wallet sends it. */
 import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import { refusalForSecretCopy, refusalForSetNonceSecret } from './calls-moving-nothing.js';
 import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from './payout-submission.js';

@@ -100,8 +100,8 @@ export class VaultRecordUnreadable extends Error {
 }
 
 /**
- * Refuses a vault's first version when the operator tools' registries on this machine keep that vault in files: two
- * sources of truth could each spend a note the other thinks unspent. The address is compared, never printed.
+ * Refuses a vault's first version when the operator tools on this machine already keep that vault in files. With two
+ * records, each could spend a note the other believes unspent. The vault's address is compared, never printed.
  */
 export const refuseVaultsTheOperatorToolsKeep =
   (stateDir: string) =>
@@ -143,7 +143,10 @@ export const refuseVaultsTheOperatorToolsKeep =
 const isASealedPool = (parsed: unknown, vault: string): parsed is SealedPool =>
   whyThisIsNotASealedPool(parsed, vault) === null;
 
-/** Files `body`, or finds the newest version filed already holding exactly it: the same filing sent again. */
+/**
+ * Files `body`. If the version is taken, it also succeeds when the newest filed version already holds exactly `body`,
+ * which means the same filing was sent again.
+ */
 const filedOrThere = async (
   body: string,
   file: () => Promise<void>,
@@ -221,7 +224,10 @@ class RecordInTheDatabase implements SealedPoolStore {
     return this.filed(vault, rec, (_s, _key, _body, file) => file());
   }
 
-  /** Files `rec` and enters `entries` in one write, or neither; the newest version sent again as it is stays one version. */
+  /**
+   * Files `rec` and enters `entries` in one write, or does neither. Sending the newest version again unchanged files no
+   * second version.
+   */
   putEntered(vault: string, rec: SealedPool, entries: readonly ManifestEntry[]): Promise<void> {
     return this.filed(vault, rec, async (s, key, body, file) => {
       await filedOrThere(body, file, () => vaultRows(s, key, this.record, 'newest'));
@@ -360,7 +366,10 @@ export const companyRecordsIn = async (
 ): Promise<SealedCompanyRecord[]> =>
   (await companyRows(s, kind, id, which)).map((row) => companyRecordOf({ company: s.company, kind, id }, row));
 
-/** The roster the account was founded with goes once the roster is a filed record, so no stale roster stays readable. */
+/**
+ * Once the roster is a filed record, the copy the account was founded with is removed, so that no stale roster can be
+ * read.
+ */
 const dropTheAccountsRosterCopy = async (s: CompanyWrite): Promise<void> => {
   const kept = await getAccount(s);
   if (kept?.sealedRoster === undefined) return;
@@ -396,7 +405,10 @@ export const fileCompanyRecordIn = async (s: CompanyWrite, rec: SealedCompanyRec
   }
 };
 
-/** What a filing of a company record was refused by, named as the store names it; a write that may have happened says so. */
+/**
+ * The error to give for a refused filing of a company record, named as the store names it. A write that may still have
+ * happened says so.
+ */
 const filingRefused = (rec: SealedCompanyRecord, cause: unknown): unknown => {
   if (cause instanceof VersionMoved || cause instanceof RowTaken || cause instanceof NotEntered) return cause;
   if (cause instanceof OwnRefusal) return cause.error;
@@ -445,10 +457,12 @@ export const eachAskedIn = async (
 const peopleIn = async (s: CompanyScope): Promise<readonly SealedCompanyRecord[]> =>
   (await peopleRows(s)).map((row) => companyRecordOf({ company: s.company, kind: 'person', id: row.record_id }, row));
 
-/** A company's records as either seat reads them: a member under its scope, or a reader under its grant's. */
+/** A company's records as they can be read: by a member under the company's scope, or by a reader under their grant. */
 export type CompanyRecordsRead = Pick<CompanyRecordsUnder, 'get' | 'versions' | 'at' | 'readEach'>;
 
-/** A company's records under a check's scope, each filing written with what `also` writes beside it, in one transaction. */
+/**
+ * A company's records under a checked scope. Each filing and whatever `also` writes beside it go in one transaction.
+ */
 export interface CompanyRecordsFiledUnder extends CompanyRecordsUnder {
   put(rec: SealedCompanyRecord): Promise<void>;
   /**
@@ -494,7 +508,10 @@ export class PostgresCompanyRecords {
     };
   }
 
-  /** The records either seat reads: a member's under its scope, a reader's each refused for a kind its grant does not name. */
+  /**
+   * The records either kind of caller reads: a member's under the company's scope, and a reader's, each refused when
+   * their grant does not name its kind.
+   */
   readsUnder(scope: CompanyWriteScopeOf | ReaderScopeOf): CompanyRecordsRead {
     if (!isReaderScope(scope)) return this.under(scope);
     const granted = (kind: CompanyRecordKind, id: string): void => {

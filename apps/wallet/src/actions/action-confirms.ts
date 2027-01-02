@@ -16,6 +16,8 @@ export interface ActionConfirmsDoors {
   readonly deadline: number;
   readonly latched: () => ActStop | null;
   readonly closed: () => boolean;
+  /** Ends the run here: nothing more is sent or called, and no later step starts. */
+  readonly close: () => void;
   /** How many transactions or writes the action has handed over so far. */
   readonly handedOver: () => number;
   /** Where the action is, as its log lines name it. */
@@ -29,6 +31,8 @@ export interface ActionConfirms {
   confirmFee(lines: readonly Words[], fee?: bigint): Promise<boolean>;
   confirmItsOwnFee(lines: readonly Words[]): Promise<boolean>;
   proveHereInstead(lines: readonly Words[]): Promise<boolean>;
+  /** Whether the person said no to a fee, which ended the action. */
+  saidNoToAFee(): boolean;
 }
 
 /** Said with a fee question whose yes also pays the action's later fees. */
@@ -43,8 +47,8 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     if (latched !== null) throw new ActionStopped(latched);
     if (doors.closed() || stop.aborted) throw new ActionStopped('stopped');
   };
-  /* The one Confirm comes before anything is handed over to be sent or written, and is asked once; Stop, the end and
-   * the deadline answer no. Not counted: a keep of the person's own sealed saved keys, and an entry of what was filed before. */
+  /* The one Confirm, asked once, before anything is handed over to be sent or written. Stop, the end of the action and
+   * the deadline answer no. Only the person's sealed saved keys and what was filed earlier may be written before. */
   let confirmAsked = false;
   const askedInTheWindow = async (lines: readonly Words[], asks: Asks): Promise<boolean> => {
     const yes = await new Promise<boolean>((resolve) => {
@@ -72,8 +76,9 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     if (!(await askedInTheWindow(lines, about ?? 'read'))) throw new ActionStopped('stopped');
     doors.log(`${doors.where()}: confirmed in the window`);
   };
-  /* The one ask after a hand-over, a fee from the person's own DUST: a no answers every later ask no, a yes covers
-   * later fees no larger than `fee`. Stop, a window that cannot ask, or an ask while one is open answers no. */
+  /* A fee from the person's own DUST: a no ends the run, a yes covers later fees no larger than `fee`. Where `feeAsks` is
+   * set, the question is the payment itself, and a no is its own answer and ends nothing. */
+  let saidNo = false;
   let feeAnswer: { readonly yes: boolean; readonly fee: bigint | undefined } | undefined;
   const confirmFee = async (lines: readonly Words[], fee?: bigint): Promise<boolean> => {
     stoppedYet();
@@ -87,6 +92,10 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     const covers = fee === undefined || doors.run.definition.sendsOnce === true ? [] : [COVERS_THE_REST];
     const yes = await askedInTheWindow([...lines, ...covers], doors.run.definition.feeAsks ?? 'fee');
     feeAnswer = { yes, fee };
+    if (!yes && doors.run.definition.feeAsks === undefined) {
+      saidNo = true;
+      doors.close();
+    }
     doors.log(`${doors.where()}: the fee ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;
   };
@@ -98,7 +107,7 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     doors.log(`the registry write's fee ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;
   };
-  /* A yes holds for the action: whoever asks keeps it, and asks no more. */
+  /* The answer holds for the rest of the action. Whoever asks this remembers the yes and does not ask again. */
   const proveHereInstead = async (lines: readonly Words[]): Promise<boolean> => {
     stoppedYet();
     if (asked === undefined) return false;
@@ -106,5 +115,5 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     doors.log(`${doors.where()}: proving on this device ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;
   };
-  return { confirm, confirmFee, confirmItsOwnFee, proveHereInstead };
+  return { confirm, confirmFee, confirmItsOwnFee, proveHereInstead, saidNoToAFee: () => saidNo };
 }

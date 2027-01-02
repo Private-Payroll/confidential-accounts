@@ -33,12 +33,12 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   ...(values === undefined ? {} : { values })
 });
 
-/** The shared code's answers that mean nothing was changed by this seat, each refused in this act's words. */
+/** The shared code's answers that mean this seat changed nothing. Each is refused in this act's words. */
 const DECLINED: ReadonlySet<string> = new Set(['not-rotated', 'waits', 'not-this-seat', 'not-needed']);
 
 /**
- * Confirmed by the person, then asked of the shared code as a repair between the upkeep's two steps; a change of the
- * key filed during that upkeep is the repair already. Tells `state` and the new key's `epoch`.
+ * Asks the person to confirm, then has the shared code repair the key between the upkeep's two steps. If the key was
+ * already changed during that upkeep, that is the repair. Tells the page `state` and the new key's `epoch`.
  */
 export function repairCompanyKeyAction(reach: RepairCompanyKeyReach): ActionDefinition {
   return Object.freeze({

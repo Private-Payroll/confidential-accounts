@@ -18,7 +18,7 @@ import type * as InItsOwnWordsModule from './in-its-own-words.js';
 import type { CompanyReadAgain, StepViews, StraightDoor, ViewFor } from './step-views.js';
 
 /* What one action is for the wallet that runs it: what the window shows before the passkey, what is checked after it, and its steps.
- * Each step hands its transactions to the page; the page's answer means only that the service has them, so a step that needs what landed reads the chain. */
+ * A step sends its own transactions. A step that needs to know what landed reads the chain. */
 
 /** Words on a screen: a key into the wallet's language files, and what goes into it. */
 export interface Words {
@@ -92,7 +92,7 @@ export interface ActKeyring {
 
 /**
  * What a step is given: the action, the opened wallet, where it is, how to hand a transaction over, its one view of a company and the asks made before there is one, and the saved keys.
- * A step taken up again works out what is done from the chain, never from an earlier run's counts: a transaction the page refused or left unanswered may still land.
+ * A step taken up again works out what is done from the chain, never from an earlier run's counts: a transaction that was sent and not yet seen may still land.
  */
 export interface StepContext {
   readonly intent: ActIntent;
@@ -147,10 +147,12 @@ export interface StepContext {
    */
   confirm(lines: readonly Words[], about?: 'earlier'): Promise<void>;
   /**
-   * Asks the person, in this window, whether this wallet pays a network fee (`fee`, in SPECKs) from their own DUST, and resolves true only when they press its button; a no holds for the rest of the action, a yes pays every later fee no larger than `fee`.
+   * Asks the person, in this window, whether this wallet pays a network fee (`fee`, in SPECKs) from their own DUST, and resolves true only when they press its button; a no ends the action here as Stop does, a yes pays every later fee no larger than `fee`.
    * A window that cannot ask resolves false. @throws ActionStopped when the action is stopped or runs out of time while it waits.
    */
   confirmFee?(lines: readonly Words[], fee?: bigint): Promise<boolean>;
+  /** Whether the person said no to a network fee, after which every send and call is refused. */
+  saidNoToAFee?(): boolean;
   /**
    * Asks the person, in this window, whether to prove a payment on this device after its proving service failed, and resolves
    * true only when they press its button. @throws ActionStopped when the action is stopped or runs out of time meanwhile.
@@ -220,13 +222,16 @@ export interface OwnWords {
   /** What draws them. */
   readonly parts: Pick<typeof InItsOwnWordsModule, 'OwnHeadline' | 'OwnWordsShown'>;
   readonly title: Words;
-  /** Why the ask is refused before anybody is asked to approve it, or null. */
+  /** Why this wallet refuses the ask before the person is asked to approve it, or null where it does not. */
   readonly refused: Said | null;
   /** What is checked after the passkey, as the window lists it before. */
   readonly checks: readonly Words[];
   /** What stands beside Approve, before the passkey. */
   readonly approving: Words;
-  /** What stands over the accounts to pick from before the passkey, where the common words do not say all that the pick decides. */
+  /**
+   * The words above the list of accounts, before the passkey, where the common words do not say all that the choice
+   * decides.
+   */
   readonly paysFrom?: Words;
   /** What stands over the steps while they run. */
   readonly running: Words;
@@ -247,7 +252,7 @@ export interface ActionDefinition {
   check(intent: ActIntent, held: Held): Promise<Words | null>;
   /** (c) The steps, in order. */
   steps(intent: ActIntent): readonly ActionStep[];
-  /** It never sends a second transaction, so its fee question says nothing of later fees. */
+  /** The action sends one transaction at most, so its fee question does not mention later fees. */
   readonly sendsOnce?: true;
   /** It asks the person, with the account, the receiver and the fee, right before it sends. */
   readonly asksBeforeItSends?: true;
@@ -255,6 +260,9 @@ export interface ActionDefinition {
   paysNothingFor?(intent: ActIntent): boolean;
   /** What its fee question asks: whether to send what it shows, fee and all, in place of whether to pay a fee alone. */
   readonly feeAsks?: 'send';
-  /** Its own words for an ask, loaded once it is asked for. Until they are read `headline` stands, and nothing can be approved. */
+  /**
+   * The action's own words for this ask, loaded when it is asked for. Until they have loaded, the common headline is
+   * shown and nothing can be approved.
+   */
   own?(intent: ActIntent): Promise<OwnWords>;
 }

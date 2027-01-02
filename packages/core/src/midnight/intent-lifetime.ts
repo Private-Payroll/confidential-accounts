@@ -1,16 +1,21 @@
-/** How long a transaction this application builds, and a fee added to one, may wait to land, and when it no longer can. */
+/** How long a transaction built here, or a fee added to one, may wait to land, and when it can no longer land. */
 import type { Bindingish, Proofish, Signaturish, Transaction } from '@midnightntwrk/ledger-v9';
 
 /** The life a built transaction's intents are stamped with, from the builder's clock. */
 export const INTENT_LIFETIME_MS = 30 * 60_000;
 
-/** The longest a fee added to a finished transaction holds good; never longer than the transaction it pays for. */
+/**
+ * The longest time a fee added to a finished transaction stays valid. It never outlasts the transaction it pays for.
+ */
 export const FEE_LIFETIME_MS = 20 * 60_000;
 
-/** How far past a deadline a block's time must be before a transaction no block shows is taken as never landing. */
+/** A transaction that no block shows is taken as never landing once a block's time is this far past its deadline. */
 export const LANDS_BY_MARGIN_MS = 5 * 60_000;
 
-/** The life a built transaction must still have to be sent at all: room for the send and for clocks that differ. */
+/**
+ * The least life a built transaction must have left to be sent at all, which leaves time for the send and for clocks
+ * that differ.
+ */
 const A_STEP_NEEDS_LEFT_MS = 15 * 60_000;
 
 /** Below this much life left, the device builds a step again before sending it. */
@@ -38,5 +43,5 @@ export function deadlineOf<S extends Signaturish, P extends Proofish, B extends 
 export const canNoLongerLand = (landsBy: number, blockTime: number): boolean =>
   blockTime > landsBy + LANDS_BY_MARGIN_MS;
 
-/** The time a person is told a transaction may still land until: `canNoLongerLand` holds for any block after it. */
+/** The time a person is told a transaction may still land until. `canNoLongerLand` is true for any block after it. */
 export const mayLandUntil = (landsBy: number): number => landsBy + LANDS_BY_MARGIN_MS;

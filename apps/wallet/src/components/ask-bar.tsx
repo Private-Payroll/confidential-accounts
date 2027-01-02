@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import { cn } from 'vaults-ui/lib/utils';
 
-/** The buttons that answer a window, kept in sight at the bottom of its frame however long it is; `app.css` keeps what
- * is brought into view clear of it. */
+/**
+ * The buttons that answer a window, kept in sight at the bottom however long the window is. `app.css` keeps what is
+ * scrolled into view from ending up behind them.
+ */
 export function AskBar({
   buttons,
   className,
@@ -27,7 +29,10 @@ export function AskBar({
   );
 }
 
-/** The bar that holds Stop, the same height while steps run and while one asks, so a press meant for Stop finds it. */
+/**
+ * The bar that holds Stop. It is the same height while steps run and while one asks, so a press meant for Stop does not
+ * miss it.
+ */
 export function StopBar({
   buttons,
   children

@@ -15,21 +15,22 @@ import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { entriesSentWith, notEnteredSaid } from './entered-with-its-filing.js';
 import { answerAChange, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 
-/** What a raise is written down with beside its proposal: the run it raises, or the vault of a one-off's, and the salt. */
+/**
+ * What comes with a proposal when it is written down: the run it raises, or the vault of a one-off payment, and the
+ * salt.
+ */
 interface RaiseGiven {
   readonly run?: SignedRunFiling;
   readonly vault?: string;
   readonly salt: string;
 }
 
-/** Mounts the route a proposal is written down through; its raise goes from the person's own wallet. */
+/** Adds the route that writes a proposal down. The person's own wallet sends the raise. */
 export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, requireProposal, actingSeat, parsed } = steps;
 
-  /*
-   * A run raised from a device is filed with its proposal or not at all: re-filed by the same seat, the company's run for the
-   * same period, unpaid, adding exactly this proposal. What it pays is checked on the raising device, never sent here.
-   */
+  /* A run raised from a device is filed with its proposal or not at all: signed by the same seat, the unpaid run kept
+   * for that period, adding only this proposal. What it pays is checked on that device, never sent here. */
   const runRaisedWith = async (
     ops: CompanyOps,
     company: string,
@@ -56,7 +57,7 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
         'a run is raised while it is unpaid, and is kept as raised. Nothing was written down or sent.'
       );
     }
-    /* Only a withdrawn proposal, whose leg this raises again, may leave the run's list. */
+    /* Only a withdrawn proposal may leave the run's list, because this raise replaces it. */
     const before = new Set(kept.proposalIds ?? []);
     const after = new Set(run.proposalIds ?? []);
     const dropped = await Promise.all([...before].filter((id) => !after.has(id)).map((id) => ops.getProposal(id)));
@@ -101,7 +102,10 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       await ops.putProposal(proposal, 0);
       return;
     }
-    /* The run and its proposal are written in one write or neither: only while the run is as read and the name is free. */
+    /*
+     * The run and its proposal go in one write, which happens only if the run is still as it was read and no proposal
+     * has this name.
+     */
     if (
       !(await ops.putRaisedRunAndProposal({ ...raised.run, wiring: deps.wiring() }, versionOf(raised.kept), proposal))
     ) {
@@ -113,8 +117,8 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
   };
 
   /*
-   * The record of the same change, closed first when the chain already closed its proposal: a message lost after a change was
-   * carried out or withdrawn never stops the change from being raised again.
+   * If the chain already closed an earlier proposal for the same change, its record is closed first. A lost message
+   * after a change was carried out or withdrawn therefore never stops the change from being raised again.
    */
   const closedIfTheChainClosedIt = async (scope: CompanyWriteScopeOf, filing: SignedProposalFiling): Promise<void> => {
     const live = await deps.store.at(scope).read((ops) => ops.liveProposalForChange(filing.digest));
@@ -124,7 +128,9 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     if (read === 'carried' || read === 'withdrawn') await steps.closedAsRead(scope, live, read);
   };
 
-  /** The parts of a filing a retry of it carries the same, as the proposal they were written down in keeps them. */
+  /**
+   * The parts of a filing that stay the same when it is sent again, to compare with the proposal already written down.
+   */
   const filingOf = (p: SignedProposalFiling | SealedProposal): string =>
     canonical({
       id: p.id,
@@ -137,7 +143,10 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       filedBy: { publicKey: p.filedBy?.publicKey, signature: p.filedBy?.signature }
     });
 
-  /** Whether a filing written down already was written with the same run as this retry of it carries, or with none as it carries none. */
+  /**
+   * Whether a proposal already written down was written with the same run this retry carries, or with no run when the
+   * retry carries none.
+   */
   const sameRunKept = async (
     ops: CompanyOps,
     company: string,
@@ -149,10 +158,8 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     return kept !== null && sameRunFiling(company, kept, given);
   };
 
-  /*
-   * The filing's checks of what the company holds and its write, in one of the company's transactions, so two filings of one
-   * change, or two raises of one run, cannot both be written; a retry of a filing written already answers as written.
-   */
+  /* Checks the filing against what the company holds and writes it in one transaction, so two filings of one change, or
+   * two raises of one run, cannot both be written. Sending a written one again gives the same answer. */
   const fileTheRaise = async (
     ops: CompanyOps,
     company: string,
@@ -179,10 +186,8 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
           'written down beside it. Raise or approve that one. Nothing was written down or sent.'
       );
     }
-    /*
-     * A proposal filed with no run is a change to the company, or a one-payee run for the vault named; no run record is kept.
-     * That vault is not signed: it shows the filing is consistent, never that the vault is this company's.
-     */
+    /* A proposal filed without a run is a change to the company, or a one-off payment from the vault named; no run is
+     * kept. The vault's name is not signed: it shows the filing agrees with itself, not whose vault it is. */
     if (
       b.run === undefined &&
       (filing.pays !== undefined ||
@@ -217,7 +222,10 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     return given.entries;
   };
 
-  /** The raise and its entries written in one transaction, so no run or proposal is kept that the company's records do not name. */
+  /**
+   * The raise and its entries go in one transaction, so no run or proposal is kept that the company's records do not
+   * name.
+   */
   const writtenAndEntered = async (
     scope: CompanyWriteScopeOf,
     filing: SignedProposalFiling,
@@ -237,8 +245,8 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
   };
 
   /*
-   * Files a proposal a signer's device wrote down only when its filing key is the one the directory holds for the signed-in
-   * person's seat now; a proposal already open for the same change is not filed beside it.
+   * Files a proposal written on a signer's device. It must be signed with the filing key the directory holds now for
+   * the signed-in person's seat, and no open proposal may already exist for the same change.
    */
   router.post('/api/accounts/:id/proposals', deps.signedIn, deps.member, json, async (req, res) => {
     const b = parsed(
@@ -246,9 +254,15 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       z
         .object({
           proposal: z.unknown(),
-          /* The proposal's salt, holding a change's or a vault's secret run's chain identity to its vault (or none); a run's is not used here. */
+          /*
+           * The proposal's salt. For a change, or a vault's secret run, it is used to check that the proposal's
+           * identity on the chain matches its vault, or no vault. For a payroll run it is not used here.
+           */
           salt: z.string().regex(HEX64),
-          /* A run's raise: the run re-filed with it and nothing it pays; a body naming its payments is refused like any unknown field. */
+          /*
+           * For a payroll run: the run, filed again with this proposal. A body that also lists the run's payments is
+           * refused, as any unknown field is.
+           */
           run: z.unknown().optional(),
           vault: z.string().regex(HEX64).optional(),
           /* The signed entry of the run, when there is one, then the proposal's: written with them, or nothing is. */

@@ -1,4 +1,7 @@
-/** The rule a conversion is held to before it is signed: what leaves, and what its call makes, are that conversion alone. */
+/**
+ * The check a conversion must pass before it is signed: what it takes from this wallet, and what its call makes, are
+ * this conversion and nothing else.
+ */
 import { type ConverterRequest, wrappedColour } from 'native-token-converter';
 import { NIGHT } from 'vaults-core/core/assets.js';
 import { fromHex, toHex } from 'vaults-core/core/crypto.js';
@@ -36,7 +39,10 @@ function oneCall(tx: ProvenTransaction, { converter, kind }: ConverterRequest): 
     throw refused('it does something other than this conversion');
 }
 
-/** The one private coin a call makes, with the token and the amount it makes of it. It spends none. */
+/**
+ * The one private coin the call makes, with the token and amount it adds. Null if the call makes another number of
+ * coins or spends any.
+ */
 function onlyPrivateCoin(tx: ProvenTransaction) {
   const offers = privateOffers(tx);
   const outputs = offers.flatMap((offer) => offer.outputs);
@@ -45,8 +51,10 @@ function onlyPrivateCoin(tx: ProvenTransaction) {
   return isAlone ? { output: outputs[0], offers } : null;
 }
 
-/** A wrap's coin must open with this wallet's own keys. The library compares its commitment, which is the same for a coin
- * locked for somebody else's eyes. */
+/**
+ * The private coin of a wrap must open with this wallet's own keys. The library compares only the coin's commitment,
+ * which is the same even when the coin is encrypted for somebody else.
+ */
 function makesOurCoin(tx: ProvenTransaction, request: ConverterRequest, own: OwnMoney): boolean {
   const [coin] = onlyPrivateCoin(tx)?.offers.flatMap((offer) => ownCoinsMade(own, offer)) ?? [];
   return (
@@ -57,7 +65,7 @@ function makesOurCoin(tx: ProvenTransaction, request: ConverterRequest, own: Own
   );
 }
 
-/** An unwrap's coin goes to the converter, which owns it. */
+/** The coin that an unwrap spends goes to the converter, as a coin the converter owns. */
 function paysTheConverter(tx: ProvenTransaction, request: ConverterRequest): boolean {
   const made = onlyPrivateCoin(tx);
   const deltas = made?.offers.flatMap((offer) => [...offer.deltas]) ?? [];
@@ -68,7 +76,7 @@ function paysTheConverter(tx: ProvenTransaction, request: ConverterRequest): boo
   );
 }
 
-/** A wrap moves no public coin of its own, and an unwrap makes one, to this wallet. */
+/** A wrap's call makes no public coin. An unwrap's call makes one, paid to this wallet. */
 function onlyPaysUs(tx: ProvenTransaction, { kind, token, amount }: ConverterRequest, { address }: OwnMoney): boolean {
   const parts = [...publicParts(tx).values()];
   const outputs = parts.flatMap((part) => part.outputs);

@@ -581,7 +581,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
         }
       )
     ).rejects.toThrow(/could not be read/u);
-    /* RED WHEN: a close no call of its block's transactions explains is answered as closed by no call - read as withdrawn, or as carried out. Asked at another indexer, so the worker reads this history afresh. */
+    /* Asked at another indexer, so the worker reads this history afresh. */
     const unexplained: ContractHistory = {
       latest: history.latest,
       of: async () =>
@@ -589,8 +589,8 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
           x.block.height === 13 ? { ...x, raw: steps.find((y) => y.transaction === '53'.repeat(32))!.raw } : x
         )
     };
-    await expect(
-      answerVaultAsk(
+    const told = answeredTo(
+      await answerVaultAsk(
         async () =>
           workerDepsWith({
             ledger: unprovenLedger,
@@ -602,10 +602,14 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
           ask: 'rounds-on-chain',
           account: sim.address,
           indexer: { ...INDEXER, indexerUri: 'https://another.indexer.example' },
-          chainIds: [hex(carried.id)]
+          chainIds: [hex(carried.id), hex(withdrawn.id)]
         }
-      )
-    ).rejects.toThrow(/no call read from that block's transactions closed it/u);
+      ),
+      'rounds-on-chain'
+    ).rounds;
+    /* RED WHEN: one close that no call explains stops every other answer, or is put down to a call that did not make it. */
+    expect(told[hex(carried.id)]).toMatchObject({ held: 'closed', closedBy: [] });
+    expect(told[hex(withdrawn.id)]).toMatchObject({ held: 'closed', txRef: '52'.repeat(32) });
   });
 
   it('A CLOSED PROPOSAL IS READ AT THE LAST STATE THAT HELD IT: APPROVALS GIVEN IN THE BLOCK THAT CLOSED IT ARE NOT SEEN', async () => {

@@ -1,4 +1,5 @@
-// A passkey asked again inside an open wallet, as a value that only that ask can make and that serves once.
+// Proof that a passkey was asked again inside an open wallet: a value that only that request can make, and that can be
+// used once.
 import type { ChallengeStore, Passkey } from 'midnight-identity';
 import { PasskeyError } from 'midnight-identity';
 import type { useText } from 'vaults-ui';

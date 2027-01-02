@@ -1,5 +1,7 @@
-/** One approved leg's payments as a signer's device hands them to its builder, every value a string. It carries no
- * key, but each payment's blinding, nonce and path are all a vault asks for to send it to its approved payee. */
+/**
+ * One approved leg's payments, as a signer's device hands them to the code that builds them, every value a string. They
+ * carry no key, but a payment's blinding, nonce and path are all a vault needs to send it to its approved payee.
+ */
 import { symbolOf } from '../core/assets.js';
 import { fromHex, type Hex, toHex } from '../core/crypto.js';
 import { type PaymentFacts, PAYOUT_TREE_DEPTH, type PayrollRun, type SumStep } from './payout-tree.js';
@@ -43,8 +45,10 @@ export interface PrivatePaymentOrderOnTheWire {
   /** Seconds since the Unix epoch, as decimal digits. */
   readonly opensAt: string;
   readonly closesAt: string;
-  /** The approvals the proposal was raised needing, as decimal digits: the account makes its identity again with them.
-   * Absent for a round raised needing none beyond its vault's own. */
+  /**
+   * The approvals the proposal needed when it was raised, as decimal digits; its identity is worked out from them
+   * again. Absent when it needed no more than its vault's own bar.
+   */
   readonly required?: string;
   readonly payments: readonly PrivatePaymentOnTheWire[];
 }
@@ -109,8 +113,10 @@ export const pathFromWire = (hex: readonly string[]): SumStep[] => {
   return path;
 };
 
-/** One leg's payments, answered only when `built` has the leaves and root recorded at its raise and they make the
- * identity the chain opened it under: any others pay people nobody approved. */
+/**
+ * One leg's payments. They are given only when `built` has the leaves and root recorded when the leg was raised, and
+ * those make the identity the chain opened the proposal under; any other payments would pay people nobody approved.
+ */
 export function assemblePrivatePayments(input: {
   readonly order: {
     readonly asset: string;
@@ -152,10 +158,14 @@ export function assemblePrivatePayments(input: {
         'the payments this run would make now are not the ones its signers approved, so nothing is ' + 'offered to pay.'
     };
   }
-  /* Each payment goes out in the form its payee's address is: its leaf was built by that kind, and the device refuses
-   * an address whose kind disagrees. */
-  /* EVERY PAYMENT IS THE LEG'S TOKEN, IN THE LEG'S FORM. A payment in another token or another form is one this
-   * proposal's root does not commit to, so nothing is offered to pay. */
+  /*
+   * Each payment goes out in the form of its payee's address. Its leaf was built from that kind of address, and the
+   * device refuses an address of another kind.
+   */
+  /*
+   * Every payment must be in the leg's token and form. The proposal's root commits to no other, so if one differs
+   * nothing is offered to pay.
+   */
   const mixed = input.facts.some(
     (fact, i) => fact.payee.kind !== order.form || built.payeeArgs(i).token.toLowerCase() !== order.asset
   );

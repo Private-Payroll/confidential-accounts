@@ -21,7 +21,10 @@ const KEY = /^[0-9a-f]{64}$/u;
 /** One committee key as text, by which two spellings of it compare equal. */
 export const idOf = (k: CommitteeKey): string => `${k.tag.toLowerCase()}:${k.value.toLowerCase()}`;
 
-/** The same tag and hex, in either case. One written with 0x is never the same as the bare one, which is all the service takes. */
+/**
+ * Whether two keys have the same tag and hex, ignoring case. A key written with 0x never equals the one without it, and
+ * the service takes only the one without.
+ */
 export const sameCommitteeKey = (a: CommitteeKey, b: CommitteeKey): boolean => idOf(a) === idOf(b);
 
 /** The refusal a company's signers read, for each way a committee value can be wrong. */

@@ -28,7 +28,10 @@ import type { ChainAnswer } from './seen-on-the-chain.js';
 import { type FeeAndSubmit, sentFromTheOwnWallet } from './sent-straight-to-the-chain.js';
 import { arrivesFinished } from './what-is-sent-straight.js';
 
-/* What each kind must be is held elsewhere: these tests are about how a send of any kind ends. */
+/*
+ * The check of what each kind of transaction must be is replaced here; it has tests of its own. These tests are about
+ * how a send of any kind ends.
+ */
 vi.mock(import('./what-is-sent-straight.js'), async (real) => ({
   ...(await real()),
   notWhatIsSentRefusal: () => null

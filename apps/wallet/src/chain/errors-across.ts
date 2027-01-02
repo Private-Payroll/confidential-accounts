@@ -21,8 +21,10 @@ export interface CrossedError {
   readonly errors?: readonly CrossedError[];
 }
 
-/** The errors whose class a caller asks for, by the name each carries; any other is made again as a plain one. Warning: each
- * says itself whether anything was sent, since after a yes only an error that is not here is told as one that does not know. */
+/**
+ * The errors callers check by class, by name; any other arrives as a plain `Error`. Each class here must say whether
+ * anything was sent, because after the person's yes an unlisted error is treated as one that does not know.
+ */
 const CLASSES: ReadonlyMap<string, object> = new Map<string, object>(
   Object.entries({
     BalanceRefused: BalanceRefused.prototype,
@@ -54,7 +56,7 @@ export function acrossAs(thrown: unknown, deep = 0): CrossedError {
       ([key, value]) => !TOLD_APART.has(key) && plain(value)
     )
   );
-  /* A failed effect hides what it failed with, which is told as its cause. */
+  /* A failed Effect wraps the error it failed with, so that inner error is passed on as the cause. */
   const [failure] = causesOf(thrown);
   const cause = failure === thrown ? thrown.cause : failure;
   return {

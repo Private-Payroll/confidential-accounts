@@ -198,7 +198,10 @@ export function ApproveWindow({
   readonly request: Ask;
   readonly channel: Channel | null;
   readonly framing: Framing;
-  /** Whether it is still being looked at that this page is the wallet being served: nothing is approved before that. */
+  /**
+   * Whether the wallet is still checking that this page is its current version. Nothing can be approved until that is
+   * known.
+   */
   readonly looking: boolean;
   readonly readLabel?: LabelReader;
 }): ReactNode {
@@ -216,7 +219,10 @@ export function ApproveWindow({
   const action = useMemo(() => (acting === null ? null : actionFor(acting.intent.name)), [acting]);
   const shown = useShown(acting, action);
   const notRun = acting !== null && action === null;
-  /* A page that still sends a deploy it built for this wallet to sign is refused at once: finishing a company is an action. */
+  /*
+   * A page that still sends a deploy it built for this wallet to sign is refused at once. A company is finished by an
+   * action instead.
+   */
   const retired = request.kind === 'creation';
   useEffect(() => {
     if (notRun || retired) channel?.refuse('unreadable');

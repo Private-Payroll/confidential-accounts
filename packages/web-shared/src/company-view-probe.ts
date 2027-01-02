@@ -43,7 +43,7 @@ export const holdersStandingOf = (held: HoldersStanding): string =>
     held.policyBar
   ]);
 
-/** The seats a standing written by `holdersStandingOf` names. */
+/** The seats named in a standing that `holdersStandingOf` wrote. */
 const seatsIn = (standing: string): string => {
   const parts: unknown = JSON.parse(standing);
   return JSON.stringify(Array.isArray(parts) ? parts[0] : null);
@@ -131,8 +131,8 @@ export class Baseline {
   }
 
   /**
-   * A record an earlier step read at `version`: the check compares with the lower of that and what this view served, so a
-   * read before can only make the check stricter.
+   * Notes that an earlier step read this record at `version`. The check compares with the lower of that and what this
+   * view served, so an earlier read can only make the check stricter.
    */
   readBefore(name: RecordName, version: number): void {
     const key = recordKeyOf(name);
@@ -197,8 +197,8 @@ interface ProbeReads<H extends HoldersStanding> {
 const paused = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * Who holds the company now, read again while it still shows the reading before this side's own send, for as long as a
- * call sent is waited for on the chain; still not shown after that, the read stands and the check stops on it.
+ * Who holds the company now. While the answer still shows it as before this side's own send, it is read again, as long
+ * as a call is waited for. If it never catches up, the old answer stands and the check stops on it.
  */
 async function holdersCaughtUp<H extends HoldersStanding>(
   reads: ProbeReads<H>,
@@ -219,7 +219,7 @@ async function holdersCaughtUp<H extends HoldersStanding>(
   return { holders: now, waited: waited > 0 };
 }
 
-/** The key the view keeps an answer with no version under, and the facts the check compares of it, by what it is. */
+/** The key the view keeps each answer under when that answer carries no version. */
 export const FACT_KEY = Object.freeze({
   account: 'account',
   invites: 'list:invites',

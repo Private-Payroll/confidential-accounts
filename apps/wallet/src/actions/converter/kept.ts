@@ -1,4 +1,7 @@
-/** The wallet's own record of each conversion, one for a direction and token, by which none is ever paid twice. */
+/**
+ * The wallet's own record of conversions, one row for each direction and token. It is what stops a conversion from
+ * being paid twice.
+ */
 import type { ConversionState } from 'midnight-identity/profile/act-intents-converter';
 import { isConversion, type RecordsOfOne, WalletKinds } from 'midnight-identity/store';
 import type { ConverterRequest, KeptRequest, RequestDatabase } from 'native-token-converter';
@@ -89,7 +92,10 @@ const entryOf = ({ request, txIds, ended }: KeptConversion): KeptRequest => ({
   closed: ended !== null
 });
 
-/** What a change of the library's makes of a row. Its time only ever moves on, and is written with the id it is for. */
+/**
+ * The row after the library has changed it. The time a try can land by only ever moves later, and is written together
+ * with the try's id.
+ */
 function changedRow(here: KeptConversion, next: KeptRequest, ending: ConversionEnding): KeptConversion {
   const isTriedAgain = next.txIds.some((id) => !here.txIds.includes(id));
   const landsBy = isTriedAgain ? Math.max(here.landsBy ?? 0, Date.now() + INTENT_LIFETIME_MS) : here.landsBy;
@@ -101,7 +107,9 @@ function changedRow(here: KeptConversion, next: KeptRequest, ending: ConversionE
   };
 }
 
-/* The library is loaded when a conversion is asked for: a screen that names this file as it loads does not wait for it. */
+/*
+ * The library is loaded only when a conversion is asked for, so a screen that imports this file does not wait for it.
+ */
 const library = () => import('native-token-converter');
 
 /**
@@ -116,7 +124,10 @@ async function databaseOf(
 ): Promise<RequestDatabase> {
   const { ClosedRequest, LostRequest } = await library();
   const row = rowOf(request);
-  /** A row changes hands only once what was in it has ended, so a request that is no longer in it was closed. */
+  /**
+   * A row is given to another conversion only once the one in it is closed. So if this request is no longer there, it
+   * was closed.
+   */
   const its = (rows: Found | undefined, nonce: string): KeptConversion | null => {
     const here = inRow(rows);
     if (here !== null && here.request.nonce !== nonce) throw new ClosedRequest();
@@ -134,7 +145,7 @@ async function databaseOf(
     update: (nonce, change) =>
       records.change([row], ([rows]) => {
         const here = its(rows, nonce);
-        /* A row is made only as its conversion is begun, so one that is not there now was lost. */
+        /* A row is made only by `begin`, so one that is missing here was lost. */
         if (here === null) throw new LostRequest();
         return { put: [{ ...row, value: changedRow(here, change(entryOf(here)), ending) }], answer: undefined };
       })
@@ -145,16 +156,24 @@ async function databaseOf(
 export interface ConversionsKept {
   /** @throws ConversionNotReadHere for one that is there and cannot be read */
   readonly at: (place: ConversionPlace) => Promise<KeptConversion | null>;
-  /** Keeps a conversion before it is built. The same payment again gets the one that is kept, however that stands, and
-   * another that was never tried gives way. @throws AnotherConversionOpen, AnotherUnderThisPayment, ConversionNotReadHere */
+  /**
+   * Keeps a conversion before it is built: the kept one for the same payment, else in place of one over or never tried.
+   * @throws AnotherConversionOpen, AnotherUnderThisPayment, ConversionNotReadHere
+   */
   readonly begin: (asked: ConversionToKeep) => Promise<KeptConversion>;
   /** @throws ClosedRequest or LostRequest of the library */
   readonly attempts: (request: ConverterRequest) => Promise<readonly string[]>;
   /** Keeps the id of a try, with until when it can land. @throws ClosedRequest or LostRequest of the library */
   readonly save: (request: ConverterRequest, txId: string) => Promise<void>;
-  /** Takes back a try that never left this wallet, and closes the conversion where no other is left. Says whether it closed. */
+  /**
+   * Removes a try that never left this wallet, and closes the conversion if it has no other try. Says whether it
+   * closed.
+   */
   readonly notSent: (request: ConverterRequest, txId: string | null) => Promise<boolean>;
-  /** Closes a conversion that ended. `seen` are the ids it was looked for by. Says whether it closed: not when one was added. */
+  /**
+   * Closes a conversion that has ended. `seen` are the ids that were looked for. Says whether it closed: it does not if
+   * another try was saved meanwhile.
+   */
   readonly over: (request: ConverterRequest, seen: readonly string[], ending: ConversionEnding) => Promise<boolean>;
 }
 

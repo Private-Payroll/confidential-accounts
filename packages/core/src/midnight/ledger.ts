@@ -95,10 +95,12 @@ export interface FeePayer {
   release?(finalisedTransaction: unknown): Promise<void>;
 }
 
-/** Where the sealed state blob lives, since the chain holds only its commitment; behind an interface because
- * withholding it is the one way the operator can still hurt a customer. */
+/**
+ * Where the sealed state is stored, since the chain holds only a commitment to it. It is an interface because
+ * withholding this data is the one way the operator could still hurt a customer.
+ */
 export interface SealedStateStore {
-  /** Filed under the commitment and the key epoch, since the commitment alone separates nothing. */
+  /** Filed under the commitment and the key epoch together, because the commitment alone does not tell two entries apart. */
   put(accountId: string, commitment: Hex, keyEpoch: number, sealed: Sealed): Promise<void>;
   get(accountId: string, commitment: Hex, keyEpoch: number): Promise<Sealed | null>;
 }
@@ -131,7 +133,7 @@ export class MidnightLedger extends AccountReads implements Ledger {
     if (!s) return null;
     return {
       assets: s.assets,
-      /* Every proposal open at once; one closed is removed from the map, so presence is the answer. */
+      /* Every proposal open now. A closed proposal is removed from the map, so being in the map means it is open. */
       openProposals: s.openProposals,
       threshold: Number(s.threshold),
       /* Absence means inherit, so an account with no exceptions reports
@@ -152,7 +154,9 @@ export class MidnightLedger extends AccountReads implements Ledger {
     return ledger === null ? null : ledger.signerLeaves.member(fromHex(leaf));
   }
 
-  /** Which of these payees the account has recorded paid, one membership test each, never a walk of the whole set. */
+  /**
+   * Which of these payees the account has recorded as paid. Each is one membership test; the whole set is never walked.
+   */
   async paidAmong(accountId: string, leaves: Hex[]): Promise<PaymentsAmong | null> {
     const movements = await this.movementsOf(accountId);
     if (!movements) return null;
@@ -198,8 +202,7 @@ export class MidnightLedger extends AccountReads implements Ledger {
     if (!state) return null;
 
     const sealed = await this.blobs.get(accountId, viewDigestOf([]), keyEpoch);
-    // A commitment with no retrievable blob is the failure mode worth naming
-    // loudly rather than returning null and letting it read as "empty account".
+    // A commitment whose sealed state cannot be found is an error, never null: null would read as an empty account.
     if (!sealed) {
       throw new Error(
         `committed state could not be retrieved for "${accountId}" at key epoch ${keyEpoch}. ` +

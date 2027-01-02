@@ -1,7 +1,7 @@
-/* What the trace is drawn with, beside `styles.css`, for an application that draws it. */
+/* The trace's styles, for an application that draws it. Load them beside `styles.css`. */
 @source "./components/trace.tsx";
 
-/* The title of a step under way: a light passing over it, and nothing for a person who asked for less motion. */
+/* The title of a running step: a light passes over it, unless the person asked for less motion. */
 @utility shimmer {
   @media (prefers-reduced-motion: no-preference) {
     background: linear-gradient(110deg, currentcolor 40%, var(--muted-foreground) 50%, currentcolor 60%) 0 0 / 250% 100%;

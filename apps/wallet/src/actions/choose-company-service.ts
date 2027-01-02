@@ -1,5 +1,7 @@
-/** Files the company's choice of service from the person's wallet: ours, their own at an https address, or none. A
- * version is one seat asking; it is in force once as many seated signers as a policy change needs filed it. */
+/**
+ * Files the company's choice of service: ours, its own at an https address, or none. Each filing is one seat asking. A
+ * choice is in force once as many seated signers as a policy change needs have filed it.
+ */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { canonical, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
@@ -78,7 +80,7 @@ const shownChoice = (intent: ActIntent): ShownLine => {
   return { key: 'act.choose-company-service.shown.not-a-choice', values: { service }, from: 'page' };
 };
 
-/** Whether a version opens, for this seat, as exactly `choice`. */
+/** Whether this seat can open a version and finds exactly `choice` in it. */
 const asks = (rec: SealedCompanyRecord, opener: ServiceOpener, choice: CompanyService): boolean => {
   try {
     return canonical(openCompanyService(rec, opener)) === canonical(choice);
@@ -87,8 +89,10 @@ const asks = (rec: SealedCompanyRecord, opener: ServiceOpener, choice: CompanySe
   }
 };
 
-/** Files `choice` as the next version, sealed to every signer believed seated and to the company's key. Refused first
- * when this seat may not file it; its own version never entered is entered again. */
+/**
+ * Files `choice` as the next version, sealed to the company's key and every signer believed seated. A seat that may not
+ * file is refused first. If its own earlier filing of this choice was never entered, that one is entered instead.
+ */
 async function filedHere(r: CompanyReach, choice: CompanyService, filed: ServiceFiled): Promise<ServiceAsked> {
   const read = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   let once: Promise<DirectoryHere> | null = null;
@@ -123,8 +127,10 @@ async function filedHere(r: CompanyReach, choice: CompanyService, filed: Service
   return serviceAsked([...filed.versions, { version: rec.version, filer, choice }], filed.needed)!;
 }
 
-/** CHOOSING THE COMPANY'S SERVICE, IN THE WALLET: one window and one passkey. The wallet reads the company and this
- * seat, does what the company owes first (the upkeep), files this seat's choice and ends with the upkeep's anchor. */
+/**
+ * Chooses the company's service, in one window with one passkey. The wallet reads the company and this seat, does the
+ * upkeep the company owes, files this seat's choice, and ends with the upkeep's anchor.
+ */
 export function chooseCompanyServiceAction(reach: ChooseCompanyServiceReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.choose-company-service.headline',

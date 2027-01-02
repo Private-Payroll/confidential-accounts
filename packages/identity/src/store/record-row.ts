@@ -17,7 +17,10 @@ export const OF_THE_BROWSER = '';
 export const OF_THE_PAGE = 'page';
 
 declare const storedBrand: unique symbol;
-/** The name a found row is kept under. A sealed kind's says nothing of what it was made from, and is the same everywhere. */
+/**
+ * The name a found row is kept under. For a sealed kind it says nothing of what it was made from, and it is the same in
+ * every browser.
+ */
 export type StoredName = readonly string[] & { readonly [storedBrand]: true };
 type Parts = readonly string[] & { readonly [storedBrand]?: never };
 
@@ -56,7 +59,10 @@ export interface Owner {
 const DAY_MS = 86_400_000;
 /** One day past the last time a thing can happen: how long what is kept of it still counts. */
 export const aDayPast = (ms: number): number => ms + DAY_MS;
-/** The last time a thing can happen, from the day what is kept of it counts until: up to a day later than it was. */
+/**
+ * The reverse of `aDayPast`: the last time a thing can happen, worked out from the day its record counts until. It may
+ * be up to a day later than the real one.
+ */
 export const aDayBefore = (ms: number): number => ms - DAY_MS;
 
 const keyFor = (owner: Owner, kind: Kind): RecordsKey => {
@@ -186,7 +192,7 @@ export function dropRows<T>({ store }: Step<T>, owner: Owner, named: Named): voi
   store(RECORDS).delete(placeOf(owner, named));
 }
 
-/** Whether a change of `name` was among the rows it read, so nothing is written over unseen. */
+/** Whether a change read `name` before writing it, so that nothing is written over unseen. */
 export function wasRead(owner: Owner, names: readonly Named[], name: Named): boolean {
   const parts = storedName(owner, name);
   return names.some((read) => {
@@ -208,8 +214,8 @@ function isSame(a: unknown, b: unknown): boolean {
 }
 
 /**
- * How a row that arrived met what was here: nothing was, it was joined to it, it brought nothing new, or it is not the same
- * and what is here stayed.
+ * What became of a row that arrived: there was none here (`new`), it was `joined` to the one here, it added nothing
+ * (`stayed`), or it `differs` and the one here was kept.
  */
 export type Met = 'new' | 'joined' | 'stayed' | 'differs';
 
@@ -219,8 +225,8 @@ interface Written {
 }
 
 /**
- * What a row that arrives leaves to be written, by its kind's own rule where one is here already. A row here that a newer
- * version wrote stays; one that does not open is replaced.
+ * What to write for a row that arrives. If one is here already, its kind's own rule decides. A row that a newer version
+ * wrote stays, and one that does not open is replaced.
  */
 function met({ kind, value, until = null }: RowToKeep, here: FoundRow | undefined): { met: Met; write?: Written } {
   if (here === undefined || ('why' in here && here.why.code !== 'newer'))

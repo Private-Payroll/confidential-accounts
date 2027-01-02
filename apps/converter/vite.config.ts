@@ -21,7 +21,7 @@ const { NETWORK } = await import('midnight-identity/network').catch(sharedPackag
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 
-/* The repository's address, from the one manifest that states it. */
+/* The repository's address, read from the one package manifest that states it. */
 const manifest = readFileSync(join(packageFolder('midnight-identity', ROOT), 'package.json'), 'utf8');
 const { repository }: { repository: { url: string } } = JSON.parse(manifest);
 const SOURCE_URL = repository.url.replace(/^git\+/u, '').replace(/\.git$/u, '');
@@ -36,7 +36,7 @@ interface Served {
   ): unknown;
 }
 
-/** Serves the list in development as the build leaves it. */
+/** In development, serves the token list exactly as a build would. */
 export function serveList(served: Served): void {
   const { listPath } = SHOWN;
   if (TOKEN_LIST === null || listPath === null) return;

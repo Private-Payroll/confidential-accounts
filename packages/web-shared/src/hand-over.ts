@@ -48,13 +48,25 @@ export type ChainCall = NamedSend &
 export interface CallKept {
   /** Set when an earlier press handed these very bytes over, so no ending of this one says the call was not sent. */
   readonly heldBefore: boolean;
-  /** Set while no payer is asked for these bytes again, and why: a fee it may have added can still land, or it named when. */
+  /**
+   * Set while no payer is to be asked for these bytes again, and why: a fee it may already have added can still land,
+   * or it said when it can pay again.
+   */
   readonly payerNotAsked?: string;
-  /** Kept before a fee payer is asked (null, no answer yet), and again with when the fee it added ends, epoch ms. */
+  /**
+   * Called before a fee payer is asked, with null because there is no answer yet, and again once it has added a fee,
+   * with the time that fee ends, epoch ms.
+   */
   readonly feeAdded: (until: number | null) => Promise<void>;
-  /** Kept in its place once the payer said no, so it added none: when it said it can pay again, epoch ms, or null. */
+  /**
+   * Called instead when the payer said no and so added no fee: with the time it said it can pay again, epoch ms, or
+   * null.
+   */
   readonly payerSaidNo: (again: number | null) => Promise<void>;
 }
+
+/** Whether the chain shows what a call does, whichever copy of it landed: the read its step waits on. */
+export type ShownAlready = () => Promise<boolean>;
 
 export interface HandOver {
   readonly path: HandOverWay;
@@ -66,10 +78,10 @@ export interface HandOver {
    */
   readonly refused?: string;
   /**
-   * Sends a finished call, its fee only paid (by a fee payer, or the person's own DUST when it cannot pay): from the
-   * person's own wallet, or to the company's own service. Absent where neither is reached.
+   * Sends a finished call with its fee paid, from the person's own wallet or through the company's own service; absent
+   * where neither is reached. `shown` is looked at before the person is asked for a fee from their own DUST.
    */
-  readonly toChain?: (tx: string, call: ChainCall, kept?: CallKept) => Promise<void>;
+  readonly toChain?: (tx: string, call: ChainCall, kept?: CallKept, shown?: ShownAlready) => Promise<void>;
 }
 
 /** The company's service could not be reached: no answer came back at all. `nothingWasSent` only when the call carried
@@ -146,16 +158,21 @@ export class MayStillLand extends Error {
 /** The step keeps no record of its own before it sends: what the chain holds is the record. */
 export const THE_CHAIN_IS_THE_RECORD = 'the-chain-is-the-record';
 
+/** The step names no read of its own, so the call is looked for on the chain by its own identifiers alone. */
+export const ONLY_BY_ITS_IDENTIFIERS = 'only-by-its-identifiers';
+
 /** The step wrote its record before it handed the call over. */
 export const RECORDED_ALREADY = 'recorded-already';
 
-interface HandOverStep {
+export interface HandOverStep {
   readonly tx: string;
   readonly call: ChainCall;
   /** What is kept before anyone is asked to pay for the call or to send it, or why there is nothing to keep. */
   readonly before: (() => Promise<unknown>) | typeof THE_CHAIN_IS_THE_RECORD | typeof RECORDED_ALREADY;
   /** For a call whose finished bytes the step keeps, what is said and told as they are sent. */
   readonly kept?: CallKept;
+  /** How the chain shows what the call does, so nobody is asked to pay for it again. */
+  readonly shown: ShownAlready | typeof ONLY_BY_ITS_IDENTIFIERS;
 }
 
 /**
@@ -164,7 +181,7 @@ interface HandOverStep {
  *
  * @throws `nothingWasSent` before the call leaves this device, and `MayStillLand` once it may have left.
  */
-export async function handedOver(over: HandOver, { tx, call, before, kept }: HandOverStep): Promise<void> {
+export async function handedOver(over: HandOver, { tx, call, before, kept, shown }: HandOverStep): Promise<void> {
   if (over.refused !== undefined) throw new NotHandedOver(over.refused);
   if (over.toChain === undefined) {
     throw new NotHandedOver(
@@ -174,5 +191,5 @@ export async function handedOver(over: HandOver, { tx, call, before, kept }: Han
     );
   }
   if (typeof before === 'function') await before();
-  await (kept === undefined ? over.toChain(tx, call) : over.toChain(tx, call, kept));
+  await over.toChain(tx, call, kept, shown === ONLY_BY_ITS_IDENTIFIERS ? undefined : shown);
 }

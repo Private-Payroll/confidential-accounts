@@ -38,8 +38,10 @@ export interface ActionSavedKeys {
   savedKeysAt(at: StepAt): ActKeyring | null;
   /** The saved keys the action's end tells the page of, or null where none was opened or what the page keeps is not known. */
   toldAtTheEnd(): HeldHere | null;
-  /** Lets go of the seats the steps named, last of all: one that cannot be kept so stays for the next act, said in the
-   * console, and never changes how the action ends. `outside` settles when the action is cut short. */
+  /**
+   * Takes the seats the steps named out of the saved keys, last of all. A failure is left to the next action and
+   * written to the console, and never changes how this one ends. `outside` settles when the action is cut short.
+   */
   seatsLetGo(at: StepAt, outside: Promise<ActStop>): Promise<void>;
   /** Waits until this device has noted the copy it opened; nothing to wait for before one is. @throws ActionStopped */
   noted(): Promise<void> | null;

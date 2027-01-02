@@ -9,7 +9,10 @@ import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import { FILER, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 import { companyScopeOf } from './request-scope.js';
 
-/** A secret run's public parts, as the call that set its secret disclosed them; `previous` only for one that replaced a secret. */
+/**
+ * The public parts of a secret run, as the call that set the vault's secret disclosed them. `previous` is given only
+ * when that call replaced a secret.
+ */
 const SECRET_RUN_PARTS = z
   .object({
     root: z.string().regex(HEX64),
@@ -23,12 +26,18 @@ const SECRET_RUN_PARTS = z
   })
   .strict();
 
-/** Mounts the routes that write down where a proposal stands, from this service's own read of the chain, and send nothing. */
+/**
+ * Adds the routes that record where a proposal stands, from this service's own read of the chain. None of them sends
+ * anything.
+ */
 export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, now, requireProposal, actingSeat, onTheNewest, parsed, readTheChain, written } = steps;
   const gate = steps.proposalGate;
 
-  /* Where a proposal stands on the chain now, read and written down: a device tells this service here that the chain moved. */
+  /*
+   * Reads where a proposal stands on the chain now and records it. A device calls this to tell the service that the
+   * chain moved.
+   */
   router.post('/api/accounts/:id/proposals/:proposal/standing', deps.signedIn, json, ...gate, async (req, res) => {
     if (parsed(res, z.object({}).strict(), req.body, 'a question about a proposal') === null) return;
     const { id, scope } = steps.proposalAsked(req, res);
@@ -141,10 +150,8 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     return shown;
   };
 
-  /*
-   * A vault's adoption or secret run the chain carried out, written down as carried out: only for a seat that may act, once
-   * this server's own read no longer holds it open, and only when the chain shows it done; absence alone writes nothing.
-   */
+  /* Records that the chain carried out a vault's adoption or secret run. It needs a seat that may act, the chain
+   * showing the work done, and the proposal no longer open by this server's own read, which alone is not enough. */
   router.post('/api/accounts/:id/proposals/:proposal/carried', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,
@@ -179,7 +186,10 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       );
       return;
     }
-    /* One this service never saw raised: the account's own history says whether this very proposal was carried out. */
+    /*
+     * This service never saw this proposal raised, so the account's own history must show that this very proposal was
+     * carried out.
+     */
     const history = async (): Promise<ClosedOnChain> =>
       p.raisedAt === undefined
         ? ((await deps.closedOnChain?.(scope.company, p.chainId).catch(() => {
@@ -213,7 +223,10 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       );
       return;
     }
-    /* Written on the version read before the chain was; one written since is read again, and carried only while still open. */
+    /*
+     * Written over the version read before the chain was asked. If another write came since, the record is read again
+     * and marked carried out only if it is still open.
+     */
     const carried = await onTheNewest(
       scope,
       p.id,
@@ -223,10 +236,8 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     res.json(standingOf(carried));
   });
 
-  /*
-   * A proposal a wallet carried out or withdrew straight on the chain, closed here on this service's own read of the account's
-   * history, never the device's word; while the chain still holds it, the record is answered as it stands.
-   */
+  /* Closes the record of a proposal a wallet carried out or withdrew directly on the chain, by this service's own read
+   * of the account's history, never the device's word. While the chain still holds it, the record is returned as is. */
   router.post('/api/accounts/:id/proposals/:proposal/closed', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,

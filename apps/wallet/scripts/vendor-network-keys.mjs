@@ -18,13 +18,22 @@ export const networkFilesServed = Object.values(NETWORK_CIRCUITS).flatMap((c) =>
   Object.keys(KINDS).map((kind) => `${c}.${kind}`)
 );
 
-/* One provider an ask: it keeps what it read, and the parameters alone are hundreds of megabytes. */
+/*
+ * A new provider for each request: a provider keeps everything it has read in memory, and the parameters alone are
+ * hundreds of megabytes.
+ */
 const provider = (source) => WasmProver.makeV9KeyMaterialProvider(source === undefined ? undefined : { source });
 
-/** Reads one thing and writes its files; what cannot be had is refused by name and nothing of it is written. */
+/**
+ * Fetches one item and writes its files. If the fetch fails, it logs which item was refused and writes none of its
+ * files.
+ */
 async function written({ name, read, into, log }) {
   let files;
-  /* The provider fetches with the global `fetch` and says nothing while it does, so that is watched while it reads. */
+  /*
+   * The provider downloads with the global `fetch` and reports no progress, so the global is replaced with a watched
+   * one while it reads.
+   */
   const plain = globalThis.fetch;
   globalThis.fetch = watched(plain, { log });
   try {

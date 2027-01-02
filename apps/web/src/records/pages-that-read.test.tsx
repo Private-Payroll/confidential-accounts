@@ -626,8 +626,10 @@ describe('home', () => {
     window.localStorage.clear();
   });
 
-  /* RED WHEN: pending approval loses its proposals or its people section, a section its count or its actions, or an
-   * action not built yet (creating inviting, letting a person in) is missing, pressable. */
+  /*
+   * RED WHEN: pending approval loses its proposals or its people, or a part loses its count or its actions, or an
+   * action not built yet (inviting, letting a person in) is missing or can be pressed.
+   */
   it('shows pending approval: proposals and people, with their counts and actions', async () => {
     const c = await draw('home');
     const pending = q(c, '[data-part=pending-approval]')!;
@@ -1462,8 +1464,10 @@ describe('payroll and a run', () => {
     expect((await says(run(undefined, null))).slice(0, 1)).toEqual([EN['payroll.status.draft']]);
   });
 
-  /* RED WHEN: a run's page offers Pay before the chain shows the leg's proposal approved, for a leg the chain shows
-   * paid in full, or in the shell's panel for anything but the leg on the line. */
+  /*
+   * RED WHEN: a run's page offers Pay before the chain shows the leg's proposal approved, or for a leg the chain shows
+   * paid in full, or opens the panel on another leg than the one on the line.
+   */
   it('offers Pay on a leg once the chain shows its proposal approved, and shows a retry on it with its own presses', async () => {
     const retry = {
       proposal: 'p3',
@@ -2417,8 +2421,10 @@ describe('vaults and a vault', () => {
     expect(q(notAdopted, '[data-part=approvals]')).toBeNull();
   });
 
-  /* RED WHEN: a vault's page leaves a raised leg of a run whose proposal the chain shows approved without its Pay,
-   * offers Pay before the chain shows it approved, for a leg the chain shows paid in full. */
+  /*
+   * RED WHEN: a vault's page shows no Pay for a raised leg whose proposal the chain shows approved, or offers Pay
+   * before it is approved or after the chain shows the leg paid in full.
+   */
   it("pays a raised leg from the shell's panel, with what it makes public shown first, and keeps the answer", async () => {
     const adopted = { ...vaultOf('held-by-committee'), adopted: true as const };
     const legs = [

@@ -281,9 +281,9 @@ export function ActionRunner({
   const { request, action, channel } = ran;
   const shown = useShown(request, action);
   const [pressed, setPressed] = useState(false);
-  /* An action that pays coins starts only on a press here, once `payingFrom` names the account; one that pays only a
-   * call's network fee, from the account picked before the passkey, starts on the press before it. */
   const own = shown.of === 'read' ? shown.own : null;
+  /* An action that pays coins waits for a press here, once `payingFrom` names the account, unless it asks again right
+   * before it sends. One that pays only a network fee starts on the Approve before the passkey. */
   const isApproved = (atOnce && !pressOnceOpen) || pressed;
   /* An action with its own words runs once they are here: the first of them may be that it does not. */
   const go = isApproved && !own?.refused && (action.own === undefined || own !== null);

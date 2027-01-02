@@ -15,7 +15,10 @@ type WriteOnASource = 'direct' | 'door';
 
 export const THROUGH_A_DOOR = ' through a door';
 
-/* A test file that writes on a record source, each with how and why; one named for a way it no longer writes is refused as stale. */
+/*
+ * The test files that write straight to a record source, each with how and why. An entry for a way its file no longer
+ * writes is refused as out of date.
+ */
 export const WRITES_ON_A_SOURCE: Readonly<
   Record<string, { readonly how: readonly WriteOnASource[]; readonly why: string }>
 > = Object.freeze({

@@ -5,6 +5,7 @@ import { messageOf } from '../core/what-was-thrown.js';
 import { type ActionsWording, everyActionOf, latestActionOf } from './contract-actions.js';
 import { theGlobalSocket } from './indexer-queries.js';
 import { bare, type IndexerSocket } from './note-index.js';
+import { type PartResult, partResultsIn } from './part-results.js';
 
 const HEX = /^([0-9a-f]{2})*$/u;
 
@@ -12,24 +13,29 @@ const HEX = /^([0-9a-f]{2})*$/u;
 export interface ContractHistoryEntry {
   readonly kind: 'deploy' | 'call' | 'update';
   readonly transaction: string;
-  /** The contract's state after the whole block the step is in, as bytes; every step in that block has the same. Steps
-   * of transactions that failed are listed too. */
+  /** The contract's state after the whole block the step is in, as bytes; every step in that block has the same. */
   readonly state: Uint8Array;
   /** The block the step's transaction is in: its height, and the time its author set for it, in milliseconds. */
   readonly block: { readonly height: number; readonly at: number };
   /** For a call, the name of the circuit it called, as the indexer names the call's entry point; absent for a deploy or an update. */
   readonly entryPoint?: string;
-  /** Whether the step's transaction succeeded in full: false for one that failed, one whose result the indexer does not
-   * give, and one that succeeded only in part, since it does not say in which part each step is. */
+  /** Whether the step's transaction succeeded in full: false too for one whose result the indexer does not give. */
   readonly succeeded: boolean;
-  /** For a call, its whole transaction as its bytes, as the indexer serves them: the same for every step of that
-   * transaction. */
+  /** For a transaction applied only in part, the result of each of its parts as far as the indexer serves them. */
+  readonly parts?: readonly PartResult[];
+  /**
+   * For a call, the bytes of its whole transaction, as the indexer serves them. Every step of one transaction carries
+   * the same bytes.
+   */
   readonly raw?: Uint8Array;
 }
 
 export interface ContractHistory {
   of(address: string): Promise<ContractHistoryEntry[]>;
-  /** The hash of the contract's latest transaction, as the indexer names it: a history read again only when it moves. */
+  /**
+   * The hash of the contract's latest transaction, as the indexer names it. A caller reads the history again only when
+   * this changes.
+   */
   latest(address: string): Promise<string>;
 }
 
@@ -42,7 +48,7 @@ const KINDS: Readonly<Record<string, ContractHistoryEntry['kind']>> = {
 /** What the history asks the indexer for on each action. */
 const HISTORY_FIELDS =
   '{ __typename state stateAt { height } transaction { hash raw block { height timestamp } ' +
-  '... on RegularTransaction { transactionResult { status } } } ... on ContractCall { entryPoint } }';
+  '... on RegularTransaction { transactionResult { status segments { id success } } } } ... on ContractCall { entryPoint } }';
 
 /** How a contract's history words each refusal. */
 const HISTORY_WORDING: ActionsWording = {
@@ -122,8 +128,8 @@ export function indexerContractHistory(
             step.short('a step whose block has no height or time');
             return;
           }
-          /* At a ledger hard fork the indexer serves the latest action again, its state translated and dated at the fork block.
-           * It is no step the chain took, so it is not counted; that transaction's steps carry its state from then on. */
+          /* At a ledger hard fork the indexer serves the latest action again, translated and dated at the fork block.
+           * No new step is added, as the chain took none; that transaction's steps take the new state. */
           const dated = action?.stateAt?.height;
           if (typeof dated !== 'number' || !Number.isSafeInteger(dated) || dated < 0) {
             step.short('a step whose state is not dated at a block');
@@ -142,7 +148,9 @@ export function indexerContractHistory(
             step.short("a call whose transaction's bytes are not hex");
             return;
           }
-          const succeeded = action?.transaction?.transactionResult?.status === 'SUCCESS';
+          const result = action?.transaction?.transactionResult;
+          const succeeded = result?.status === 'SUCCESS';
+          const parts = result?.status === 'PARTIAL_SUCCESS' ? (partResultsIn(result.segments) ?? []) : undefined;
           if (reEmitted) {
             const translated = fromHex(state);
             step.seen.forEach((s, i) => {
@@ -155,7 +163,8 @@ export function indexerContractHistory(
               state: fromHex(state),
               block: { height, at },
               ...(kind === 'call' ? { entryPoint, raw: fromHex(raw) } : {}),
-              succeeded
+              succeeded,
+              ...(parts === undefined ? {} : { parts })
             });
           /* One transaction can act on a contract more than once, and the latest may be such a one, so the list is
            * closed a moment after the latest transaction's actions stop arriving rather than at the first of them. */
